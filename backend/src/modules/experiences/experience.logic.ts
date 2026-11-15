@@ -106,8 +106,18 @@ export const artifactSceneSchema = z.object({
 }).refine((value) => value.endTime > value.startTime, 'El final de la escena debe ser posterior al inicio.');
 
 export const artifactTemplateSchema = z.object({
+  /** Tipo de medio que abre el artefacto desde el QR. */
+  kind: z.enum(['VIDEO', 'AUDIO', 'VIDEO_AUDIO']).default('VIDEO'),
+  /** Presentación para destinatarios: sin navegación de tienda o vista estándar. */
+  accessMode: z.enum(['DIRECT', 'STANDARD']).default('DIRECT'),
   recipient: artifactText(100),
   duration: z.number().int().min(1).max(3600),
+  /** Audio global de la plantilla. Se sirve desde la biblioteca global cuando está configurado. */
+  audioAssetId: z.number().int().positive().nullable().default(null),
+  /** Fuente estática opcional para demos locales que todavía no tienen un asset subido. */
+  audioUrl: z.string().trim().max(500).nullable().default(null),
+  videoAssetId: z.number().int().positive().nullable().default(null),
+  videoUrl: z.string().trim().max(500).nullable().default(null),
   hero: z.object({
     eyebrow: artifactText(120),
     headline: artifactText(180),
@@ -138,7 +148,11 @@ export type ArtifactTemplate = z.infer<typeof artifactTemplateSchema>;
 export const artifactAssetIds = (artifact: unknown): number[] => {
   const parsed = artifactTemplateSchema.safeParse(artifact);
   if (!parsed.success) return [];
-  return [...new Set(parsed.data.scenes.flatMap((scene) => [scene.ghibliAssetId, scene.realAssetId]).filter((id): id is number => id !== null))];
+  return [...new Set([
+    parsed.data.audioAssetId,
+    parsed.data.videoAssetId,
+    ...parsed.data.scenes.flatMap((scene) => [scene.ghibliAssetId, scene.realAssetId]),
+  ].filter((id): id is number => id !== null))];
 };
 export const packageSchema = z
   .object({

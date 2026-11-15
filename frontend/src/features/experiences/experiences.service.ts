@@ -153,8 +153,14 @@ export interface ExperienceArtifactScene {
   realAssetId: number | null;
 }
 export interface ExperienceArtifactConfig {
+  kind: 'VIDEO' | 'AUDIO' | 'VIDEO_AUDIO';
+  accessMode: 'DIRECT' | 'STANDARD';
   recipient: string;
   duration: number;
+  audioAssetId: number | null;
+  audioUrl?: string | null;
+  videoAssetId: number | null;
+  videoUrl?: string | null;
   hero: { eyebrow: string; headline: string; greeting: string; description: string };
   dedication: { eyebrow: string; headline: string; body: string };
   card: { headline: string; message: string; signature: string };

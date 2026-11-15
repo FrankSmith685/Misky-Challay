@@ -44,7 +44,7 @@ export const AppLogo = ({ compact = false, inverse = false, onClick, className }
         aria-hidden="true"
       >
         <img
-          src="/brand/misky-challay-light.jpeg"
+          src="/brand/misky-challay-wordmark.png"
           alt=""
           width={176}
           height={56}

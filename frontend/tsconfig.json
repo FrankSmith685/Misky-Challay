@@ -32,7 +32,8 @@
       "@context/*": ["src/context/*"],
       "@lib/*": ["src/lib/*"],
       "@types/*": ["src/types/*"],
-      "@constants/*": ["src/constants/*"]
+      "@constants/*": ["src/constants/*"],
+      "motion/react": ["src/features/experiences/patricia-video-artifact/motion-react-shim.tsx"]
     },
     "types": ["node", "vite/client"]
   },

@@ -42,6 +42,7 @@ export default defineConfig(({ mode }) => {
         '@lib': path.resolve(__dirname, './src/lib'),
         '@types': path.resolve(__dirname, './src/types'),
         '@constants': path.resolve(__dirname, './src/constants'),
+        'motion/react': path.resolve(__dirname, './src/features/experiences/patricia-video-artifact/motion-react-shim.tsx'),
       },
     },
     server: {

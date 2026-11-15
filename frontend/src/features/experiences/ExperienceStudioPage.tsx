@@ -1224,6 +1224,7 @@ export default function ExperienceStudioPage() {
                           <ArtifactTemplateEditor
                             value={template.artifactJson ?? toArtifactConfig()}
                             onChange={(artifactJson) => setTemplate({ ...template, artifactJson })}
+                            assets={config.assets}
                             onUploaded={uploaded}
                             onBusyChange={setEditorBusy}
                           />
@@ -1273,7 +1274,11 @@ export default function ExperienceStudioPage() {
                         rel="noopener noreferrer"
                         variant="outline"
                         leftIcon={<ArrowUpRight size={15} />}
-                        href={template.artifactSlug === 'renzo' ? '/experiencias/renzo' : `/experiencias/plantillas/${template.artifactSlug}`}
+                        href={template.artifactSlug === 'renzo'
+                          ? '/experiencias/renzo'
+                          : template.artifactJson?.kind === 'AUDIO'
+                            ? `/experiencias/audio/${template.artifactSlug}`
+                            : `/experiencias/plantillas/${template.artifactSlug}`}
                       >
                         Abrir experiencia pública
                       </Button>

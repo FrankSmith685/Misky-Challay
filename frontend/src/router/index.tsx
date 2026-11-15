@@ -3,11 +3,20 @@ const ExperiencePage = lazyExperience(() => import('@features/experiences/Experi
 const ExperienceStudioPage = lazyExperience(() => import('@features/experiences/ExperienceStudioPage'));
 const RenzoArtifactPage = lazyExperience(() => import('@features/experiences/RenzoArtifactPage'));
 const RenzoArtifactQrPage = lazyExperience(() => import('@features/experiences/RenzoArtifactQrPage'));
+const AudioArtifactPage = lazyExperience(() => import('@features/experiences/AudioArtifactPage'));
+const AudioArtifactQrPage = lazyExperience(() => import('@features/experiences/AudioArtifactQrPage'));
+const PatriciaVideoArtifactPage = lazyExperience(() => import('@features/experiences/PatriciaVideoArtifactPage'));
+const PatriciaVideoArtifactQrPage = lazyExperience(() => import('@features/experiences/PatriciaVideoArtifactQrPage'));
+const ConfiAudioArtifactPage = lazyExperience(() => import('@features/experiences/ConfiAudioArtifactPage'));
+const ConfiAudioArtifactQrPage = lazyExperience(() => import('@features/experiences/ConfiAudioArtifactQrPage'));
+const NamedConfiAudioArtifactPage = lazyExperience(() => import('@features/experiences/NamedConfiAudioArtifactPage'));
+const NamedConfiAudioArtifactQrPage = lazyExperience(() => import('@features/experiences/NamedConfiAudioArtifactQrPage'));
 import { lazy, Suspense } from 'react';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { ROUTES } from '@constants/routes';
 import { ADMIN_NAV, ADMIN_ROOT_PERMISSIONS } from '@constants/adminNav';
 import { PublicLayout } from '@components/layout/PublicLayout';
+import { DirectExperienceLayout } from '@components/layout/DirectExperienceLayout';
 import { AccountLayout } from '@components/layout/AccountLayout';
 import { AdminLayout } from '@components/layout/AdminLayout';
 import { ProtectedRoute } from './ProtectedRoute';
@@ -125,6 +134,31 @@ if (legacyPaymentPath !== window.location.pathname && new Set([
 
 export const router = createBrowserRouter([
   {
+    element: <DirectExperienceLayout />,
+    errorElement: <RouteErrorBoundary />,
+    children: [
+      { path: '/experiencias/renzo', element: withSuspense(<RenzoArtifactPage />) },
+      { path: '/experiencias/renzo-qr', element: <Navigate to="/experiencias/renzo?vista=tarjeta" replace /> },
+      { path: '/experiencias/renzo-qr/imagen', element: withSuspense(<RenzoArtifactQrPage />) },
+      { path: '/experiencias/audio/:slug', element: withSuspense(<AudioArtifactPage />) },
+      { path: '/experiencias/audio/:slug/qr', element: withSuspense(<AudioArtifactQrPage />) },
+      { path: '/experiencias/plantillas/:slug', element: withSuspense(<RenzoArtifactPage />) },
+      { path: '/experiencias/plantillas/:slug/qr', element: withSuspense(<RenzoArtifactQrPage />) },
+      { path: '/experiencias/patricia-video', element: withSuspense(<PatriciaVideoArtifactPage />) },
+      { path: '/experiencias/patricia-video-qr', element: <Navigate to="/experiencias/patricia-video" replace /> },
+      { path: '/experiencias/patricia-video-qr/imagen', element: withSuspense(<PatriciaVideoArtifactQrPage />) },
+      { path: '/experiencias/audios-confi', element: withSuspense(<ConfiAudioArtifactPage />) },
+      { path: '/experiencias/audios-confi-qr', element: <Navigate to="/experiencias/audios-confi" replace /> },
+      { path: '/experiencias/audios-confi-qr/imagen', element: withSuspense(<ConfiAudioArtifactQrPage />) },
+      { path: '/experiencias/audio-abril', element: withSuspense(<NamedConfiAudioArtifactPage />) },
+      { path: '/experiencias/audio-abril-qr', element: <Navigate to="/experiencias/audio-abril" replace /> },
+      { path: '/experiencias/audio-abril-qr/imagen', element: withSuspense(<NamedConfiAudioArtifactQrPage />) },
+      { path: '/experiencias/audio-gian-franco', element: withSuspense(<NamedConfiAudioArtifactPage />) },
+      { path: '/experiencias/audio-gian-franco-qr', element: <Navigate to="/experiencias/audio-gian-franco" replace /> },
+      { path: '/experiencias/audio-gian-franco-qr/imagen', element: withSuspense(<NamedConfiAudioArtifactQrPage />) },
+    ],
+  },
+  {
     element: <PublicLayout />,
     // Los tres nodos raiz lo declaran: una excepcion de render no puede dejar al
     // cliente en la pantalla cruda de react-router, sin marca y sin salida.
@@ -133,10 +167,13 @@ export const router = createBrowserRouter([
       { path: ROUTES.home, element: withSuspense(<HomePage />) },
       { path: ROUTES.howToOrder, element: withSuspense(<HowToOrderPage />) },
       { path: ROUTES.menu, element: withSuspense(<MenuPage />) },
-      { path: '/experiencias/renzo', element: withSuspense(<RenzoArtifactPage />) },
-      { path: '/experiencias/renzo-qr', element: withSuspense(<RenzoArtifactQrPage />) },
-      { path: '/experiencias/plantillas/:slug', element: withSuspense(<RenzoArtifactPage />) },
-      { path: '/experiencias/plantillas/:slug/qr', element: withSuspense(<RenzoArtifactQrPage />) },
+      // The old Patricia audio was removed. Keep an explicit 404 branch so it
+      // cannot fall through to the generic experience-token route.
+      { path: '/experiencias/audio-patricia', element: withSuspense(<NotFoundPage />) },
+      { path: '/experiencias/audio-patricia-qr', element: withSuspense(<NotFoundPage />) },
+      { path: '/experiencias/audio-patricia-qr/imagen', element: withSuspense(<NotFoundPage />) },
+      { path: '/experiencias/audio/audio-patricia', element: withSuspense(<NotFoundPage />) },
+      { path: '/experiencias/audio/audio-patricia/qr', element: withSuspense(<NotFoundPage />) },
       { path: '/experiencias/:token', element: withSuspense(<ExperiencePage />) },
       { path: ROUTES.business, element: withSuspense(<BusinessPage />) },
       { path: ROUTES.customCake, element: withSuspense(<CustomCakeEntryPage />) },

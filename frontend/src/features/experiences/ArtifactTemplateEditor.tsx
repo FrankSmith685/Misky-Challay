@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Checkbox, FormControlLabel, TextField } from '@mui/material';
-import { FileImage, Save, Upload } from 'lucide-react';
+import { Checkbox, FormControlLabel, MenuItem, TextField } from '@mui/material';
+import { FileAudio, FileImage, FileVideo, Save, Upload } from 'lucide-react';
 import { Button } from '@components/ui/Button';
 import { FormGrid } from '@components/ui/FormSection';
 import { Alert } from '@components/ui/Alert';
@@ -16,11 +16,13 @@ export function ArtifactTemplateEditor({
   onChange,
   onUploaded,
   onBusyChange,
+  assets = [],
 }: {
   value: ExperienceArtifactConfig;
   onChange: (value: ExperienceArtifactConfig) => void;
   onUploaded: (assets: ExperienceAsset[]) => void;
   onBusyChange?: (busy: boolean) => void;
+  assets?: ExperienceAsset[];
 }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -60,18 +62,102 @@ export function ArtifactTemplateEditor({
     }
   };
 
+  const uploadAudio = async (file?: File) => {
+    if (!file) return;
+    setError('');
+    setBusy('Subiendo audio…');
+    try {
+      const asset = await experiencesApi.upload(file, 'AUDIO');
+      onUploaded([asset]);
+      onChange({ ...value, kind: value.kind === 'VIDEO_AUDIO' ? 'VIDEO_AUDIO' : 'AUDIO', audioAssetId: asset.id, audioUrl: null });
+    } catch (cause) {
+      setError(getApiErrorMessage(cause));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const uploadVideo = async (file?: File) => {
+    if (!file) return;
+    setError('');
+    setBusy('Subiendo video…');
+    try {
+      const asset = await experiencesApi.upload(file, 'VIDEO');
+      onUploaded([asset]);
+      onChange({ ...value, kind: 'VIDEO_AUDIO', videoAssetId: asset.id, videoUrl: null });
+    } catch (cause) {
+      setError(getApiErrorMessage(cause));
+    } finally {
+      setBusy('');
+    }
+  };
+
   return (
     <fieldset disabled={Boolean(busy)} className="grid gap-6">
       <div className="rounded-field border border-brand-100 bg-brand-50 p-4 text-sm leading-6 text-brand-900">
-        Esta plantilla controla la experiencia pública del video, la tarjeta que abre el QR y las imágenes de cada escena. Los cambios se aplican cuando la plantilla está publicada.
+        Esta plantilla controla el contenido que abre el QR, la tarjeta de dedicatoria y las imágenes de apoyo. Los cambios se aplican cuando la plantilla está publicada.
       </div>
 
       <section className="exp-editor-section">
-        <h4 className="mb-4 text-sm font-bold">Identidad y duración</h4>
+        <h4 className="mb-4 text-sm font-bold">Identidad y medio</h4>
         <FormGrid>
+          <TextField
+            select
+            label="Tipo de artefacto"
+            value={value.kind ?? 'VIDEO'}
+            onChange={(e) => onChange({ ...value, kind: e.target.value as ExperienceArtifactConfig['kind'] })}
+          >
+            <MenuItem value="VIDEO">Video</MenuItem>
+            <MenuItem value="AUDIO">Audio</MenuItem>
+            <MenuItem value="VIDEO_AUDIO">Video + audio</MenuItem>
+          </TextField>
           <TextField label="Persona homenajeada" value={value.recipient} onChange={(e) => update('recipient', e.target.value)} />
           <TextField label="Duración (segundos)" type="number" value={value.duration} onChange={(e) => update('duration', Number(e.target.value))} />
-        </FormGrid>
+          <TextField
+            select
+            label="Modo de entrega"
+            value={value.accessMode ?? 'DIRECT'}
+            helperText={value.accessMode === 'DIRECT' ? 'El QR abre solo la experiencia, sin la tienda.' : 'La experiencia conserva la vista estándar del sitio.'}
+            onChange={(e) => update('accessMode', e.target.value as ExperienceArtifactConfig['accessMode'])}
+          >
+            <MenuItem value="DIRECT">Directo por QR</MenuItem>
+            <MenuItem value="STANDARD">Vista estándar</MenuItem>
+          </TextField>        </FormGrid>
+        {(value.kind === 'AUDIO' || value.kind === 'VIDEO' || value.kind === 'VIDEO_AUDIO') && (
+          <div className="mt-4 rounded-field border border-line bg-surface-muted p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2">
+                <span className="exp-icon"><FileAudio size={16} /></span>
+                <div>
+                  <p className="text-xs font-bold text-ink">Medio del artefacto</p>
+                  <p className="text-[11px] text-ink-muted">Elige audio MP3/M4A o conserva el video con su pista de audio integrada. <span className="font-semibold text-brand-700">{assets.length} archivos en biblioteca</span>.</p>
+                  {assets.length > 0 && (
+                    <details className="mt-3 rounded-field border border-line bg-white p-3 text-xs">
+                      <summary className="cursor-pointer font-semibold text-ink">Ver archivos de experiencias</summary>
+                      <ul className="mt-2 grid gap-1 text-ink-muted">
+                        {assets.filter((asset) => asset.kind === 'AUDIO' || asset.kind === 'VIDEO').slice(0, 12).map((asset) => <li key={asset.id}>{asset.kind === 'AUDIO' ? 'Audio' : 'Video'} · {asset.name}</li>)}
+                      </ul>
+                    </details>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {(value.kind === 'AUDIO' || value.kind === 'VIDEO_AUDIO') && (
+                  <Button component="label" variant="outline" size="sm" leftIcon={<FileAudio size={14} />}>
+                    {value.audioAssetId ? 'Reemplazar audio' : 'Subir audio'}
+                    <input hidden type="file" accept="audio/mpeg,audio/mp4,.mp3,.m4a" onChange={(e) => { void uploadAudio(e.target.files?.[0]); e.target.value = ''; }} />
+                  </Button>
+                )}
+                {(value.kind === 'VIDEO' || value.kind === 'VIDEO_AUDIO') && (
+                  <Button component="label" variant="outline" size="sm" leftIcon={<FileVideo size={14} />}>
+                    {value.videoAssetId ? 'Reemplazar video' : 'Subir video'}
+                    <input hidden type="file" accept="video/mp4,video/webm,.mp4,.webm" onChange={(e) => { void uploadVideo(e.target.files?.[0]); e.target.value = ''; }} />
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       <section className="exp-editor-section">
@@ -150,7 +236,7 @@ export function ArtifactTemplateEditor({
       </section>
 
       {busy && <p role="status" className="text-xs font-semibold text-brand-700">{busy}</p>}
-      {error && <Alert variant="danger" title="No se pudo subir la imagen">{error}</Alert>}
+      {error && <Alert variant="danger" title="No se pudo subir el archivo">{error}</Alert>}
       <div className="flex items-center gap-2 text-xs text-ink-muted"><Save size={14} /> Guarda la plantilla desde el botón inferior para publicar los cambios.</div>
     </fieldset>
   );

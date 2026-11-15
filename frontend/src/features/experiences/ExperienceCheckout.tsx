@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { MenuItem, TextField } from '@mui/material';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, CheckCircle2, Play, QrCode, Sparkles } from 'lucide-react';
+import { ArrowUpRight, AudioLines, CheckCircle2, Play, QrCode, Sparkles } from 'lucide-react';
 import { Alert } from '@components/ui/Alert';
 import './experiences.css';
 import { FormSection } from '@components/ui/FormSection';
@@ -85,7 +85,7 @@ export function ExperienceCheckout({
             variant="ghost"
             size="sm"
             component={Link}
-            to="/experiencias/renzo-qr"
+            to="/experiencias/renzo-qr/imagen"
             target="_blank"
             rel="noopener noreferrer"
             aria-label="Ver QR del artefacto interactivo de Renzo"
@@ -93,6 +93,19 @@ export function ExperienceCheckout({
           >
             Ver QR del artefacto
             <QrCode size={13} className="ml-1" />
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            component={Link}
+            to="/experiencias/audios-confi"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Ver demostración de audio con QR"
+            className="w-full sm:w-auto"
+          >
+            Ver demo de audio
+            <AudioLines size={13} className="ml-1" />
           </Button>
         </div>
         <TextField

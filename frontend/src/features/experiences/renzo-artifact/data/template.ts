@@ -58,8 +58,14 @@ export type RenzoRuntimeTemplate = {
 };
 
 export const toArtifactConfig = (): ExperienceArtifactConfig => ({
+  kind: 'VIDEO',
+  accessMode: 'DIRECT',
   recipient: RENZO_TEMPLATE.recipient,
   duration: RENZO_TEMPLATE.duration,
+  audioAssetId: null,
+  audioUrl: null,
+  videoAssetId: null,
+  videoUrl: null,
   hero: { ...RENZO_TEMPLATE.hero },
   dedication: { ...RENZO_TEMPLATE.dedication },
   card: { ...RENZO_TEMPLATE.card },
