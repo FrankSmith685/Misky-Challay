@@ -31,7 +31,7 @@ export const BowlPreview = ({ options, isUpdating = false }: BowlPreviewProps) =
               {option.imageUrl ? (
                 <img src={option.imageUrl} alt="" aria-hidden="true" className="size-full object-cover" style={{ objectPosition: option.imagePosition }} />
               ) : (
-                <span className="grid size-full place-items-center text-[10px] font-black text-brand-800">{option.name.slice(0, 2).toUpperCase()}</span>
+                <span className="grid size-full place-items-center text-label-xs font-black text-brand-800">{option.name.slice(0, 2).toUpperCase()}</span>
               )}
             </div>
           )) : (
@@ -49,11 +49,11 @@ export const BowlPreview = ({ options, isUpdating = false }: BowlPreviewProps) =
       {options.length > 0 && (
         <figcaption className="mt-2 flex flex-wrap justify-center gap-1.5">
           {options.slice(0, 5).map((option) => (
-            <span key={option.id} className="rounded-pill bg-white px-2 py-1 text-[10px] font-semibold text-ink-muted ring-1 ring-line">
+            <span key={option.id} className="rounded-pill bg-white px-2 py-1 text-label-xs font-semibold text-ink-muted ring-1 ring-line">
               {option.name}{option.quantity > 1 ? ` ×${option.quantity}` : ''}
             </span>
           ))}
-          {options.length > 5 && <span className="px-1 py-1 text-[10px] font-semibold text-brand-700">+{options.length - 5} más</span>}
+          {options.length > 5 && <span className="px-1 py-1 text-label-xs font-semibold text-brand-700">+{options.length - 5} más</span>}
         </figcaption>
       )}
     </figure>

@@ -132,7 +132,7 @@ export const BuilderProgress = ({
               >
                 <span
                   className={cn(
-                    'grid size-5 place-items-center rounded-pill text-[10px]',
+                    'grid size-5 place-items-center rounded-pill text-label-xs',
                     active
                       ? 'bg-white/20 text-white'
                       : done

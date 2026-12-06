@@ -7,8 +7,7 @@ export interface BuilderOption {
   imageUrl: string | null;
   imageAlt: string | null;
   imagePosition: string;
-  dietaryTags: string[];
-  allergens: string[];
+
   spiceLevel: number;
   priceDelta: number;
   /** Suplemento: se cobra siempre, aunque el paso tenga unidades incluidas. */

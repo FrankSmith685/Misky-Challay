@@ -74,7 +74,7 @@ export const BuilderStarters = ({
             )}
             <span className="block p-4">
               {preset.badge && (
-                <span className="mb-2 inline-flex rounded-pill bg-accent-100 px-2.5 py-1 text-[10px] font-extrabold text-accent-700">
+                <span className="mb-2 inline-flex rounded-pill bg-accent-100 px-2.5 py-1 text-label-xs font-extrabold text-accent-700">
                   {preset.badge}
                 </span>
               )}

@@ -2,7 +2,7 @@
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 import toast from '@components/mui/MuiToast';
-import { PageLoader } from '@components/common/PageLoader';
+import { ModuleLoader } from '@components/common/PageLoader';
 import { Button } from '@components/ui/Button';
 import { StickyActionBar } from '@components/ui/StickyActionBar';
 import { useAppDispatch, useAppSelector } from '@app/hooks';
@@ -11,10 +11,6 @@ import { addItem } from '@features/cart/cartSlice';
 import { formatCurrency } from '@lib/format';
 import { ROUTES } from '@constants/routes';
 import { getApiErrorMessage } from '@services/api/client';
-import {
-  accountApi,
-  type FoodPreferences,
-} from '@features/account/services/account.service';
 import { BuilderHero } from '../components/BuilderHero';
 import { BuilderMobileOverview } from '../components/BuilderMobileOverview';
 import { BUILDER_SCROLL_ANCHOR, BuilderProgress } from '../components/BuilderProgress';
@@ -30,17 +26,13 @@ import { useBowlBuilder } from '../hooks/useBowlBuilder';
 import { builderApi } from '../services/builder.service';
 import type { BuilderOption, SavedBowl } from '../types';
 import { exportBowlCard } from '../utils/exportBowlCard';
-
-const EMPTY_PREFERENCES: FoodPreferences = {
-  allergens: [],
-  dietaryTags: [],
-  dislikedOptionIds: [],
-};
+import { useCartFeedback } from '@features/cart/components/CartFeedbackProvider';
 
 const BuilderPage = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const dispatch = useAppDispatch();
+  const notifyAdded = useCartFeedback();
   const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
   const { branchId } = useAppState();
   const [activeGroupId, setActiveGroupId] = useState<number | null>(null);
@@ -48,8 +40,6 @@ const BuilderPage = () => {
   const [saveOpen, setSaveOpen] = useState(false);
   const [saveName, setSaveName] = useState('Mi bowl favorito');
   const [saving, setSaving] = useState(false);
-  const [preferences, setPreferences] =
-    useState<FoodPreferences>(EMPTY_PREFERENCES);
   const sessionId = useRef(
     sessionStorage.getItem('verde-bowl:builder-session') ?? crypto.randomUUID(),
   );
@@ -92,10 +82,6 @@ const BuilderPage = () => {
   useEffect(() => {
     if (!isAuthenticated) return;
     builderApi.savedBowls().then(setSavedBowls).catch(() => setSavedBowls([]));
-    accountApi
-      .getFoodPreferences()
-      .then(setPreferences)
-      .catch(() => setPreferences(EMPTY_PREFERENCES));
   }, [isAuthenticated]);
 
   useEffect(() => {
@@ -186,7 +172,7 @@ const BuilderPage = () => {
     return () => window.removeEventListener('pagehide', reportAbandonment);
   }, [config]);
 
-  if (isLoading) return <PageLoader />;
+  if (isLoading) return <ModuleLoader />;
 
   if (loadError || !config) {
     return (
@@ -234,14 +220,6 @@ const BuilderPage = () => {
         ? [{ ...option, quantity: selection.quantity }]
         : [];
     });
-  const selectedAllergens = [
-    ...new Set(
-      selectedVisualOptions.flatMap((option) => option.allergens),
-    ),
-  ];
-  const preferenceConflicts = selectedAllergens.filter((code) =>
-    preferences.allergens.includes(code),
-  );
   const recommendation: BuilderRecommendation | null = (() => {
     if (quote && quote.extrasTotal >= 8) {
       const expensive = [...quote.selections]
@@ -353,8 +331,7 @@ const BuilderPage = () => {
         extras: quote.extrasTotal,
       },
     });
-    dispatch(
-      addItem({
+    const cartItem = {
         id: crypto.randomUUID(),
         productId: quote.productId,
         variantId: quote.variantId,
@@ -377,11 +354,10 @@ const BuilderPage = () => {
         requiresScheduledDelivery: config.product.preparationMode !== 'READY_STOCK',
         requiresCarDelivery: config.product.family === 'CAKE',
         minLeadHours: config.product.preparationMode === 'READY_STOCK' ? 0 : config.product.minLeadHours,
-      }),
-    );
-    toast.success('Tu bowl está listo y ya está en el carrito');
+      };
+    dispatch(addItem(cartItem));
+    notifyAdded(cartItem);
     reset();
-    navigate(ROUTES.cart);
   };
 
   const total = quote?.lineTotal ?? variant?.basePrice ?? 0;
@@ -415,24 +391,7 @@ const BuilderPage = () => {
             </div>
           )}
 
-          {isAuthenticated &&
-            (preferences.allergens.length > 0 ||
-              preferences.dietaryTags.length > 0) && (
-              <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-card border border-brand-100 bg-brand-50/80 px-4 py-3.5 text-sm">
-                <div>
-                  <strong className="text-brand-800">
-                    Perfil alimentario activo.
-                  </strong>{' '}
-                  <span className="text-ink-muted">
-                    Evitamos recomendaciones con tus alérgenos y
-                    respetamos tus metas.
-                  </span>
-                </div>
-                <span className="rounded-pill bg-white px-3 py-1.5 text-xs font-extrabold text-brand-700 shadow-sm">
-                  Personalizado para ti
-                </span>
-              </div>
-            )}
+
 
           <div className="mb-7 flex flex-col justify-between gap-3 border-b border-line pb-6 sm:flex-row sm:items-end">
             <div>
@@ -567,8 +526,6 @@ const BuilderPage = () => {
               selectedOptions={selectedVisualOptions}
               quote={quote}
               recommendation={recommendation}
-              selectedAllergens={selectedAllergens}
-              preferenceConflicts={preferenceConflicts}
               missingGroups={missingGroups}
               validationMessage={validationMessage}
               isOnline={isOnline}

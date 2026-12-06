@@ -77,7 +77,7 @@ export const BuilderHero = ({ product, variants }: BuilderHeroProps) => {
             <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-brand-900/75 to-transparent" />
             <div className="absolute bottom-4 left-4 right-4 flex items-end justify-between gap-3">
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-[.17em] text-white/70">Vista en tiempo real</p>
+                <p className="text-label-xs font-bold uppercase tracking-[.17em] text-white/70">Vista en tiempo real</p>
                 <p className="mt-1 text-sm font-extrabold text-white">Tu combinación, paso a paso</p>
               </div>
               <span className="rounded-pill bg-accent-500 px-3 py-1.5 text-xs font-extrabold text-ink">

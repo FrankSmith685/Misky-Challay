@@ -1,4 +1,4 @@
-﻿import {
+import {
   AlertCircle,
   ChevronRight,
   Download,
@@ -8,7 +8,6 @@
   RefreshCw,
   RotateCcw,
   Save,
-  ShieldAlert,
   Sparkles,
   WifiOff,
 } from 'lucide-react';
@@ -40,8 +39,6 @@ interface BuilderSummaryProps {
   selectedOptions: Array<BuilderOption & { quantity: number }>;
   quote: QuoteResult | null;
   recommendation: BuilderRecommendation | null;
-  selectedAllergens: string[];
-  preferenceConflicts: string[];
   missingGroups: string[];
   validationMessage: string | null;
   isOnline: boolean;
@@ -66,8 +63,6 @@ export const BuilderSummary = ({
   selectedOptions,
   quote,
   recommendation,
-  selectedAllergens,
-  preferenceConflicts,
   missingGroups,
   validationMessage,
   isOnline,
@@ -159,25 +154,7 @@ export const BuilderSummary = ({
           </div>
         )}
 
-        {preferenceConflicts.length > 0 && (
-          <p role="alert" className="mt-3 flex items-start gap-2 rounded-card border border-red-200 bg-red-50 p-3 text-xs leading-5 text-red-800">
-            <ShieldAlert className="mt-0.5 size-4 shrink-0" />
-            <span>
-              <strong>Revisa antes de continuar:</strong> seleccionaste ingredientes con{' '}
-              {preferenceConflicts.join(', ')}, marcados como alérgenos en tu perfil.
-            </span>
-          </p>
-        )}
 
-        {selectedAllergens.length > 0 && (
-          <p className="mt-3 flex items-start gap-2 rounded-card bg-amber-50 p-3 text-xs leading-5 text-amber-900">
-            <ShieldAlert className="mt-0.5 size-4 shrink-0" />
-            <span>
-              <strong>Alérgenos declarados:</strong> {selectedAllergens.join(', ')}. Si tienes una
-              alergia severa, consulta al local antes de pedir.
-            </span>
-          </p>
-        )}
 
         <section className="mt-6 overflow-hidden rounded-card border border-line bg-white shadow-e2">
           <div className="flex items-center justify-between gap-3 border-b border-line bg-surface-muted/65 px-4 py-3.5">
@@ -187,11 +164,11 @@ export const BuilderSummary = ({
               </span>
               <div>
                 <h3 className="text-sm font-extrabold text-ink">Detalle del precio</h3>
-                <p className="text-[10px] leading-4 text-ink-muted">Sin cargos ocultos al finalizar</p>
+                <p className="text-label-xs leading-4 text-ink-muted">Sin cargos ocultos al finalizar</p>
               </div>
             </div>
             {(quote?.extrasTotal ?? 0) > 0 && (
-              <span className="rounded-pill bg-accent-400/15 px-2.5 py-1 text-[10px] font-extrabold text-amber-800">
+              <span className="rounded-pill bg-accent-400/15 px-2.5 py-1 text-label-xs font-extrabold text-amber-800">
                 {quote?.selections.filter((line) => line.lineExtra > 0).length} extras
               </span>
             )}
@@ -206,7 +183,7 @@ export const BuilderSummary = ({
                 label: (
                   <span>
                     <strong className="block font-semibold text-ink">{productName}</strong>
-                    <span className="text-[11px]">{variant?.name}</span>
+                    <span className="text-label">{variant?.name}</span>
                   </span>
                 ),
                 value: formatCurrency(quote?.basePrice ?? variant?.basePrice ?? 0),
@@ -256,7 +233,7 @@ export const BuilderSummary = ({
               <p className="text-xs font-extrabold text-brand-800">
                 Siguiente: {nextStepLabel ?? missingGroups[0]}
               </p>
-              <p className="mt-0.5 text-[11px] leading-4 text-ink-muted">
+              <p className="mt-0.5 text-label leading-4 text-ink-muted">
                 {missingGroups.length === 1
                   ? 'Solo falta un paso esencial.'
                   : `Quedan ${missingGroups.length} pasos esenciales.`}
@@ -322,7 +299,7 @@ export const BuilderSummary = ({
               {saveLabel}
             </Button>
           ) : (
-            <p className="px-3 text-center text-[11px] leading-4 text-ink-muted">
+            <p className="px-3 text-center text-label leading-4 text-ink-muted">
               Al completar los pasos podrás agregar o guardar tu combinación.
             </p>
           )}

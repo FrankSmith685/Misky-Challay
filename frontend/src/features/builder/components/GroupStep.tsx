@@ -7,7 +7,6 @@ import {
   Flame,
   ImageOff,
   LockKeyhole,
-  ShieldAlert,
 } from 'lucide-react';
 import { Button } from '@components/ui/Button';
 import { QuantityStepper } from '@components/ui/QuantityStepper';
@@ -124,11 +123,11 @@ export const GroupStep = ({
                   {group.name}
                 </button>
               </h2>
-              <span className="rounded-pill bg-white px-2.5 py-1 text-[11px] font-semibold text-ink-muted ring-1 ring-line">
+              <span className="rounded-pill bg-white px-2.5 py-1 text-label font-semibold text-ink-muted ring-1 ring-line">
                 {rule}
               </span>
               {group.freeQuantity > 0 && (
-                <span className="rounded-pill bg-brand-50 px-2.5 py-1 text-[11px] font-semibold text-brand-700">
+                <span className="rounded-pill bg-brand-50 px-2.5 py-1 text-label font-semibold text-brand-700">
                   {group.freeQuantity} incluida{group.freeQuantity === 1 ? '' : 's'}
                 </span>
               )}
@@ -222,30 +221,20 @@ export const GroupStep = ({
                       </span>
                     </div>
                     {option.description && (
-                      <span className="mt-1 block line-clamp-2 text-[11px] leading-snug text-ink-muted">
+                      <span className="mt-1 block line-clamp-2 text-label leading-snug text-ink-muted">
                         {option.description}
                       </span>
                     )}
-                    {(option.dietaryTags.length > 0 || option.allergens.length > 0 || option.spiceLevel > 0) && (
+                    {option.spiceLevel > 0 && (
                       <span className="mt-2 flex flex-wrap gap-1">
-                        {option.dietaryTags.slice(0, 2).map((tag) => (
-                          <span key={tag} className="rounded-pill bg-brand-50 px-2 py-0.5 text-[10px] font-semibold capitalize text-brand-700">{tag}</span>
-                        ))}
-                        {option.allergens.length > 0 && (
-                          <span title={`Alérgenos: ${option.allergens.join(', ')}`} className="inline-flex items-center gap-1 rounded-pill bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-                            <ShieldAlert className="size-3" /> Alérgenos
-                          </span>
-                        )}
-                        {option.spiceLevel > 0 && (
-                          <span title={`Picante nivel ${option.spiceLevel} de 3`} className="inline-flex items-center text-orange-600">
-                            {Array.from({ length: option.spiceLevel }, (_, level) => <Flame key={level} className="size-3" />)}
-                          </span>
-                        )}
+                        <span title={`Picante nivel ${option.spiceLevel} de 3`} className="inline-flex items-center text-orange-600">
+                          {Array.from({ length: option.spiceLevel }, (_, level) => <Flame key={level} className="size-3" />)}
+                        </span>
                       </span>
                     )}
                   </div>
 
-                  <div className="flex items-end justify-between gap-2 text-[11px]">
+                  <div className="flex items-end justify-between gap-2 text-label">
                     <span className="text-ink-muted">
                       {option.chargeAlways ? 'Suplemento' : 'Incluido según el paso'}
                     </span>
@@ -285,7 +274,7 @@ export const GroupStep = ({
                     </div>
                   )}
                   {blockedByConflict && conflict && (
-                    <div className="border-t border-amber-200 pt-2 text-[11px] text-amber-900" onClick={(event) => event.stopPropagation()}>
+                    <div className="border-t border-amber-200 pt-2 text-label text-amber-900" onClick={(event) => event.stopPropagation()}>
                       <p>{conflict.reason ?? `No combina con ${selectedOptionNames[conflict.optionId] ?? 'tu selección actual'}.`}</p>
                       <button type="button" onClick={() => onResolveConflict(option)} className="mt-1 font-bold text-brand-700 underline underline-offset-2">Reemplazar {selectedOptionNames[conflict.optionId] ?? 'ingrediente'} por {option.name}</button>
                     </div>
@@ -312,14 +301,14 @@ export const GroupStep = ({
                 {canContinue ? (
                   <Check className="size-3.5" strokeWidth={3} />
                 ) : (
-                  <span className="text-[11px] font-black">{requiredRemaining}</span>
+                  <span className="text-label font-black">{requiredRemaining}</span>
                 )}
               </span>
               <div>
                 <p className="text-xs font-extrabold text-ink">
                   {canContinue ? 'Este paso ya está listo' : `Elige ${requiredRemaining} más para continuar`}
                 </p>
-                <p className="mt-0.5 text-[11px] leading-4 text-ink-muted">
+                <p className="mt-0.5 text-label leading-4 text-ink-muted">
                   {canContinue
                     ? remaining > 0
                       ? `Puedes añadir ${remaining} opción${remaining === 1 ? '' : 'es'} más o continuar cuando quieras.`
