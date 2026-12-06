@@ -1,8 +1,8 @@
 import { Checkbox, FormControlLabel, MenuItem, TextField } from '@mui/material';
 import { Clock3, CreditCard, Package, Save, Settings2, ShieldCheck } from 'lucide-react';
+import { Badge } from '@components/ui/Badge';
 import { Button } from '@components/ui/Button';
-import { FormGrid } from '@components/ui/FormSection';
-import { ExperiencePanel, ExperienceStatus } from './ExperienceUI';
+import { FormGrid, FormSection } from '@components/ui/FormSection';
 import type { ExperiencePackage, ExperienceTemplate } from './experiences.service';
 
 export function ExperienceServiceEditor({
@@ -25,12 +25,15 @@ export function ExperienceServiceEditor({
   const field = <K extends keyof ExperiencePackage>(key: K, next: ExperiencePackage[K]) =>
     onChange({ ...value, [key]: next });
   return (
-    <ExperiencePanel
+    <FormSection
+      id="experience-service-editor"
       icon={Package}
-      title={value.id ? 'Configuración del servicio' : 'Nuevo servicio'}
+      title={value.id ? `Configurar ${value.name.trim() || 'servicio'}` : 'Nuevo servicio'}
       description="Define lo que recibirá el cliente y las condiciones de entrega."
-      action={<ExperienceStatus active={value.isActive} />}
+      density="compact"
+      headingLevel={2}
     >
+      {!value.id && <Badge variant="warning" className="mb-3">Sin guardar</Badge>}
       <fieldset disabled={busy} className="exp-service-fields grid min-w-0 gap-6">
         <FormGrid>
           <TextField
@@ -214,6 +217,6 @@ export function ExperienceServiceEditor({
           </Button>
         </div>
       )}
-    </ExperiencePanel>
+    </FormSection>
   );
 }
