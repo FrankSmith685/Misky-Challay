@@ -19,8 +19,8 @@ ComplaintEvidence.init({
   fileUrl: { field: 'file_url', type: DataTypes.STRING(500), allowNull: false },
   mimeType: { field: 'mime_type', type: DataTypes.STRING(100), allowNull: true },
   uploadedBy: { field: 'uploaded_by', type: DataTypes.BIGINT.UNSIGNED, allowNull: true },
-  createdAt: { field: 'created_at', type: DataTypes.DATE },
-  updatedAt: { field: 'updated_at', type: DataTypes.DATE },
+  createdAt: { field: 'created_at', type: DataTypes.DATE, allowNull: false },
+  updatedAt: { field: 'updated_at', type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'ComplaintEvidence', tableName: 'complaint_evidences', indexes: [{ name: 'idx_complaint_evidences_complaint', fields: ['complaint_id', 'created_at'] }] });
 
 export default ComplaintEvidence;

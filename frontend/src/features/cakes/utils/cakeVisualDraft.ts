@@ -34,3 +34,13 @@ export const writeCakeDetailsDraft = (key: string, description: string, details:
   try { sessionStorage.setItem(key, JSON.stringify({ design: cakePreviewDesign(design), reference, description, details })); window.dispatchEvent(new Event('dulceflow:draft-changed')); }
   catch { window.dispatchEvent(new Event('dulceflow:storage-error')); }
 };
+
+/** El borrador visual pertenece a una configuraciÃ³n en curso, no al carrito. */
+export const clearCakeVisualDraft = (key: string) => {
+  try {
+    sessionStorage.removeItem(key);
+    window.dispatchEvent(new Event('dulceflow:draft-changed'));
+  } catch {
+    window.dispatchEvent(new Event('dulceflow:storage-error'));
+  }
+};

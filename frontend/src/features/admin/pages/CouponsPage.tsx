@@ -1,6 +1,9 @@
+import { ListToolbar, ListToolbarSelect } from '@components/ui/ListToolbar';
 import { useCallback, useEffect, useState } from 'react';
-import { Activity, Archive, CalendarClock, Calculator, CircleCheck, Pencil, Plus, Search, Ticket, Users } from 'lucide-react';
+import { Menu, MenuItem, Tooltip } from '@mui/material';
+import { Activity, Archive, BarChart3, Calculator, ChevronDown, MoreHorizontal, Pencil, Plus, SlidersHorizontal, Ticket } from 'lucide-react';
 import toast from '@components/mui/MuiToast';
+import { Badge } from '@components/ui/Badge';
 import { Button } from '@components/ui/Button';
 import { Input } from '@components/ui/Input';
 import { Select, SelectOption } from '@components/ui/Select';
@@ -8,14 +11,17 @@ import { Checkbox } from '@components/ui/Checkbox';
 import { Modal } from '@components/ui/Modal';
 import { useConfirm } from '@components/ui/ConfirmDialog';
 import { Card } from '@components/ui/Card';
-import { PageLoader } from '@components/common/PageLoader';
-import { PageHeader } from '@components/common/PageHeader';
+import { FormSection } from '@components/ui/FormSection';
+import { ResponsiveSectionNav } from '@components/ui/ResponsiveSectionNav';
+import { EmptyState } from '@components/common/EmptyState';
+import { ModuleLoader, TableLoader } from '@components/common/PageLoader';
+import { AdminPageHeader } from '@features/admin/components/AdminPageHeader';
 import { LoadError } from '@components/common/LoadError';
 import { getApiErrorMessage } from '@services/api/client';
+import { cn } from '@lib/cn';
 import { formatCurrency, formatDateOnly } from '@lib/format';
 import { StatusBadge } from '@components/ui/StatusBadge';
 import { commercialApi, type AdminCoupon, type AdminCouponRedemption, type CouponPreview } from '../services/commercialAdmin.service';
-import { OperationsMetricStrip } from '../components/OperationsMetricStrip';
 
 const TYPES = [
   { value: 'PERCENT', label: 'Porcentaje (%)' },
@@ -69,11 +75,22 @@ const toDateInput = (value: string | null): string => {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 };
 
-const isExpired = (coupon: AdminCoupon): boolean =>
-  Boolean(coupon.validUntil) && new Date(coupon.validUntil as string).getTime() < Date.now();
+type CouponSection = 'coupons' | 'simulation' | 'summary';
+type CouponStatusFilter = 'ALL' | AdminCoupon['status'];
 
-const isExhausted = (coupon: AdminCoupon): boolean =>
-  coupon.usageLimit !== null && coupon.usedCount >= coupon.usageLimit;
+const statusMap = {
+  ACTIVE: { label: 'Activo', variant: 'brand' },
+  SCHEDULED: { label: 'Programado', variant: 'warning' },
+  PAUSED: { label: 'Pausado', variant: 'neutral' },
+  EXPIRED: { label: 'Vencido', variant: 'danger' },
+  EXHAUSTED: { label: 'Agotado', variant: 'danger' },
+  ARCHIVED: { label: 'Archivado', variant: 'neutral' },
+} as const;
+
+const describeBenefit = (coupon: AdminCoupon) => {
+  if (coupon.discountType === 'FREE_DELIVERY') return 'Delivery gratis';
+  return coupon.discountType === 'PERCENT' ? `${coupon.value}% de descuento` : formatCurrency(coupon.value);
+};
 
 /** Cupones (RN-010, RN-011). Apagar uno no borra los canjes ya hechos. */
 const CouponsPage = () => {
@@ -87,9 +104,11 @@ const CouponsPage = () => {
   const [isSaving, setIsSaving] = useState(false);
   /** Clave de la fila en curso: sin ella el segundo toque repetia la llamada. */
   const [busy, setBusy] = useState<string | null>(null);
+  const [section, setSection] = useState<CouponSection>('coupons');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [couponMenu, setCouponMenu] = useState<{ coupon: AdminCoupon; anchor: HTMLElement } | null>(null);
   const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | AdminCoupon['status']>('ALL');
-  const [isPreviewing, setIsPreviewing] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<CouponStatusFilter>('ALL');
   const [previewForm, setPreviewForm] = useState<{ code: string; subtotal: string; deliveryType: 'DELIVERY' | 'PICKUP' | 'DINE_IN'; paymentMethod: 'ONLINE' | 'YAPE' | 'PLIN' | 'CASH' }>({ code: '', subtotal: '100', deliveryType: 'DELIVERY', paymentMethod: 'ONLINE' });
   const [preview, setPreview] = useState<CouponPreview | null>(null);
   const [metricsCoupon, setMetricsCoupon] = useState<AdminCoupon | null>(null);
@@ -263,145 +282,326 @@ const CouponsPage = () => {
     }
   };
 
-  if (isLoading) return <PageLoader />;
+  if (isLoading) return <ModuleLoader />;
 
-  const describe = (coupon: AdminCoupon): string => {
-    if (coupon.discountType === 'FREE_DELIVERY') return 'Delivery gratis';
-    if (coupon.discountType === 'PERCENT') {
-      return `${coupon.value}%${coupon.maxDiscountAmount ? ` (tope ${formatCurrency(coupon.maxDiscountAmount)})` : ''}`;
-    }
-    return formatCurrency(coupon.value);
-  };
-
-  const visibleCoupons = coupons.filter((coupon) => {
-    const matchesQuery = !query.trim() || `${coupon.code} ${coupon.description}`.toLowerCase().includes(query.trim().toLowerCase());
-    const matchesStatus = statusFilter === 'ALL' || coupon.status === statusFilter;
-    return matchesQuery && matchesStatus;
-  });
-
-  const statusMap = {
-    ACTIVE: { label: 'Activa', variant: 'brand' as const },
-    SCHEDULED: { label: 'Programada', variant: 'warning' as const },
-    PAUSED: { label: 'Pausada', variant: 'neutral' as const },
-    EXPIRED: { label: 'Vencida', variant: 'danger' as const },
-    EXHAUSTED: { label: 'Agotada', variant: 'danger' as const },
-    ARCHIVED: { label: 'Archivada', variant: 'neutral' as const },
+  const term = query.trim().toLocaleLowerCase('es');
+  const hasFilters = Boolean(term) || statusFilter !== 'ALL';
+  const activeCount = coupons.filter((coupon) => coupon.status === 'ACTIVE').length;
+  const visibleCoupons = coupons
+    .filter((coupon) =>
+      (statusFilter === 'ALL' || coupon.status === statusFilter) &&
+      `${coupon.code} ${coupon.description}`.toLocaleLowerCase('es').includes(term),
+    )
+    .sort((first, second) => Number(second.status === 'ACTIVE') - Number(first.status === 'ACTIVE'));
+  const clearFilters = () => {
+    setQuery('');
+    setStatusFilter('ALL');
   };
 
   return (
-    <div>
-      <PageHeader
-        eyebrow="Promociones"
-        title="Cupones"
-        description="El cupón se reserva al crear el pedido y se consume cuando el pago se confirma."
-        icon={Ticket}
-        action={(
-          <>
-            <Button variant="outline" leftIcon={<Calculator className="size-4" />} onClick={() => { setPreview(null); setIsPreviewing(true); }}>Simular</Button>
-            <Button leftIcon={<Plus className="size-4" />} onClick={() => setIsCreating(true)}>Nuevo cupón</Button>
-          </>
-        )}
-      />
+    <div className="grid min-w-0 gap-4">
+      <AdminPageHeader className="mb-0" eyebrow="Promociones" title="Cupones" icon={Ticket} />
 
-      <div className="mb-5 grid gap-3 rounded-card border border-line bg-white p-4 shadow-e1 md:grid-cols-[1fr_220px]">
-        <Input label="Buscar campaña" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Código o descripción" startAdornment={<Search className="size-4" />} />
-        <Select id="coupon-status-filter" label="Estado" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)}>
-          <SelectOption value="ALL">Todos</SelectOption>
-          <SelectOption value="ACTIVE">Activas</SelectOption>
-          <SelectOption value="SCHEDULED">Programadas</SelectOption>
-          <SelectOption value="PAUSED">Pausadas</SelectOption>
-          <SelectOption value="EXPIRED">Vencidas</SelectOption>
-          <SelectOption value="EXHAUSTED">Agotadas</SelectOption>
-          <SelectOption value="ARCHIVED">Archivadas</SelectOption>
-        </Select>
-      </div>
-      <div className="mb-5 rounded-card border border-brand-200 bg-brand-50/60 px-4 py-3 text-sm text-brand-900">
-        La comisión configurada de plataforma se registra por separado en cada pedido pagado y se calcula sobre la venta neta de productos después del cupón; el delivery queda fuera de esa base.
-      </div>
-
-      <OperationsMetricStrip
-        className="mb-5"
-        ariaLabel="Resumen de promociones"
-        metrics={[
-          { label: 'Campañas', value: coupons.length, icon: Ticket },
-          { label: 'Activas', value: coupons.filter((coupon) => coupon.isActive && !isExpired(coupon) && !isExhausted(coupon)).length, icon: CircleCheck, tone: 'brand' },
-          { label: 'Canjes confirmados', value: coupons.reduce((total, coupon) => total + coupon.usedCount, 0), icon: Users, tone: 'neutral' },
-          { label: 'Vencidas o agotadas', value: coupons.filter((coupon) => isExpired(coupon) || isExhausted(coupon)).length, icon: CalendarClock, tone: 'danger' },
+      <ResponsiveSectionNav
+        variant="sidebar"
+        label="Sección de cupones"
+        navigationLabel="Secciones de cupones"
+        value={section}
+        groups={[
+          { label: 'Promociones', items: [
+            { value: 'coupons', label: 'Cupones', icon: Ticket },
+            { value: 'simulation', label: 'Simular cupón', icon: Calculator },
+          ] },
+          { label: 'Seguimiento', items: [{ value: 'summary', label: 'Resumen', icon: BarChart3 }] },
         ]}
-      />
+        onChange={(value) => {
+          setSection(value as CouponSection);
+          if (value === 'simulation') setPreview(null);
+        }}
+      >
+        <div className="@container grid min-w-0 gap-4">
+          {loadError && coupons.length > 0 && section !== 'simulation' && (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-red-200 bg-red-50/60 px-3 py-2 text-sm text-red-800">
+              <span className="min-w-0 wrap-anywhere">No pudimos actualizar la lista: {loadError}</span>
+              <Button size="sm" variant="outline" onClick={() => void load()}>Reintentar</Button>
+            </div>
+          )}
 
-      {/* Con la tabla ya poblada, un fallo de recarga no puede llevarse los datos
-          de la pantalla: se avisa encima y lo de abajo se marca como no actual. */}
-      {loadError && coupons.length > 0 && (
-        <div
-          role="alert"
-          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-card border border-red-200 bg-red-50/60 px-4 py-3 text-sm text-red-800"
-        >
-          <span>No pudimos actualizar la lista: {loadError}</span>
-          <Button size="sm" variant="outline" onClick={() => void load()}>
-            Reintentar
-          </Button>
+          {section === 'coupons' && (
+            <FormSection
+              title="Campañas"
+              icon={Ticket}
+              density="compact"
+              headingLevel={2}
+              className="min-w-0 p-3.5 [&>[data-ui-form-section-header]]:mb-3"
+            >
+              <div className="mb-3 flex min-w-0 items-center gap-2">
+                <button
+                  type="button"
+                  aria-expanded={filtersOpen}
+                  aria-controls="coupon-filters"
+                  className="flex min-h-11 min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-field border border-line bg-surface px-2.5 py-2 text-left hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-brand-600"
+                  onClick={() => setFiltersOpen((current) => !current)}
+                >
+                  <span className="flex items-center gap-1.5 text-sm font-semibold">
+                    <SlidersHorizontal aria-hidden="true" className="size-4 shrink-0 text-brand-700" />
+                    <span className="hidden min-[400px]:inline">Buscar y filtrar</span>
+                    <span className="min-[400px]:hidden">Filtros</span>
+                  </span>
+                  <span className="flex items-center gap-1">
+                    {!loadError && (hasFilters ? (
+                      <Badge variant="brand">{visibleCoupons.length} {visibleCoupons.length === 1 ? 'resultado' : 'resultados'}</Badge>
+                    ) : (
+                      <Badge variant={activeCount ? 'success' : 'neutral'}>{activeCount} {activeCount === 1 ? 'activo' : 'activos'}</Badge>
+                    ))}
+                    <ChevronDown aria-hidden="true" className={cn('size-4 shrink-0 text-ink-muted', filtersOpen && 'rotate-180')} />
+                  </span>
+                </button>
+                <Tooltip title="Nuevo cupón">
+                  <Button
+                    size="sm"
+                    aria-label="Nuevo cupón"
+                    onClick={() => setIsCreating(true)}
+                    sx={{ minWidth: 44, minHeight: 44, gap: 1 }}
+                  >
+                    <Plus aria-hidden="true" className="size-4" />
+                    <span className="hidden min-[460px]:inline">Nuevo cupón</span>
+                  </Button>
+                </Tooltip>
+              </div>
+
+              <div id="coupon-filters" hidden={!filtersOpen} className="mb-3">
+                <ListToolbar
+                  className="shadow-none"
+                  ariaLabel="Buscar y filtrar cupones"
+                  search={{ label: 'Buscar campaña', placeholder: 'Código o descripción', value: query, onChange: setQuery }}
+                  results={`${visibleCoupons.length} de ${coupons.length} cupones`}
+                  onReset={hasFilters ? clearFilters : undefined}
+                >
+                  <ListToolbarSelect<CouponStatusFilter>
+                    label="Estado"
+                    value={statusFilter}
+                    onChange={(value) => setStatusFilter(value as CouponStatusFilter)}
+                    options={[
+                      { value: 'ALL', label: 'Todos' },
+                      ...Object.entries(statusMap).map(([value, option]) => ({ value: value as AdminCoupon['status'], label: `${option.label}s` })),
+                    ]}
+                  />
+                </ListToolbar>
+              </div>
+
+              {loadError && coupons.length === 0 ? (
+                <LoadError title="No pudimos cargar los cupones" message={loadError} onRetry={() => void load()} />
+              ) : visibleCoupons.length === 0 ? (
+                <EmptyState
+                  variant="inset"
+                  icon={hasFilters ? SlidersHorizontal : Ticket}
+                  title={coupons.length ? 'Ningún cupón coincide' : 'Todavía no hay cupones'}
+                  description={coupons.length ? 'Ajusta la búsqueda o el estado para ver otras campañas.' : 'Crea tu primera campaña con «Nuevo cupón».'}
+                  action={hasFilters ? <Button size="sm" variant="outline" onClick={clearFilters}>Quitar filtros</Button> : undefined}
+                />
+              ) : (
+                <div role="list" aria-label="Listado de cupones" className="grid gap-3 @min-[480px]:grid-cols-2 @min-[850px]:grid-cols-3">
+                  {visibleCoupons.map((coupon) => {
+                    const usagePercent = coupon.usageLimit ? Math.min(100, Math.round((coupon.usedCount / coupon.usageLimit) * 100)) : 0;
+                    const acting = busy === `toggle-${coupon.id}` || busy === `archive-${coupon.id}`;
+                    return (
+                      <Card
+                        key={coupon.id}
+                        role="listitem"
+                        shadow="none"
+                        className={cn('flex min-w-0 flex-col gap-2.5 p-3 @min-[580px]:p-4', coupon.status === 'ACTIVE' && 'border-brand-200')}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
+                            <h3 className="min-w-0 font-mono text-sm font-extrabold wrap-anywhere text-ink sm:text-base">{coupon.code}</h3>
+                            <StatusBadge status={coupon.status} map={statusMap} />
+                          </div>
+                          <p className="mt-0.5 line-clamp-2 text-xs wrap-anywhere text-ink-muted">{coupon.description}</p>
+                        </div>
+
+                        <div className="rounded-field bg-brand-50/60 px-2.5 py-2">
+                          <p className="text-base font-extrabold wrap-anywhere tabular-nums text-brand-900 @min-[580px]:text-lg">{describeBenefit(coupon)}</p>
+                          <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-ink-muted">
+                            <span className="wrap-anywhere">Compra mínima {formatCurrency(coupon.minOrderAmount)}</span>
+                            {coupon.discountType === 'PERCENT' && coupon.maxDiscountAmount !== null && (
+                              <span className="wrap-anywhere">Tope {formatCurrency(coupon.maxDiscountAmount)}</span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid gap-1 text-xs text-ink-muted">
+                          <p className="wrap-anywhere">
+                            {coupon.usedCount} {coupon.usedCount === 1 ? 'canje confirmado' : 'canjes confirmados'}
+                            {' · '}{coupon.usageLimit === null ? 'Sin tope total' : `Límite ${coupon.usageLimit}`}
+                          </p>
+                          {coupon.usageLimit !== null && (
+                            <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-pill bg-surface-muted">
+                              <div className={cn('h-full rounded-pill', coupon.status === 'EXHAUSTED' ? 'bg-red-500' : 'bg-brand-600')} style={{ width: `${usagePercent}%` }} />
+                            </div>
+                          )}
+                        </div>
+
+                        <details className="group text-xs text-ink-muted">
+                          <summary className="inline-flex cursor-pointer items-center gap-1 rounded-field font-semibold text-brand-800 focus-visible:outline-2 focus-visible:outline-brand-600 [&::-webkit-details-marker]:hidden">
+                            Vigencia y límites
+                            <ChevronDown aria-hidden="true" className="size-3.5 group-open:rotate-180" />
+                          </summary>
+                          <dl className="mt-2 grid gap-2 rounded-field bg-surface-muted px-2.5 py-2">
+                            <div>
+                              <dt className="font-semibold text-ink">Vigencia</dt>
+                              <dd>{coupon.validFrom ? `Desde ${formatDateOnly(coupon.validFrom)}` : 'Desde ahora'}{coupon.validUntil ? ` · hasta ${formatDateOnly(coupon.validUntil)}` : ' · sin vencimiento'}</dd>
+                            </div>
+                            <div>
+                              <dt className="font-semibold text-ink">Por cliente</dt>
+                              <dd>Máx. {coupon.usageLimitPerUser} {coupon.usageLimitPerUser === 1 ? 'uso' : 'usos'}</dd>
+                            </div>
+                            {coupon.budgetAmount !== null && (
+                              <div>
+                                <dt className="font-semibold text-ink">Presupuesto utilizado</dt>
+                                <dd className="wrap-anywhere">{formatCurrency(coupon.budgetUsed)} de {formatCurrency(coupon.budgetAmount)}</dd>
+                              </div>
+                            )}
+                          </dl>
+                        </details>
+
+                        <div className="mt-auto flex flex-wrap items-center justify-between gap-1.5 border-t border-line pt-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            leftIcon={<Pencil className="size-3.5" />}
+                            onClick={() => setEditing(coupon)}
+                            sx={{ minHeight: 44 }}
+                          >
+                            Editar campaña
+                          </Button>
+                          <Tooltip title="Más acciones">
+                            <span className="inline-flex">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                aria-label={`Más acciones para ${coupon.code}`}
+                                aria-haspopup="menu"
+                                aria-expanded={couponMenu?.coupon.id === coupon.id}
+                                onClick={(event) => setCouponMenu({ coupon, anchor: event.currentTarget })}
+                                isLoading={acting}
+                                sx={{ minWidth: 44, minHeight: 44, p: 0, '& .MuiButton-startIcon': { m: 0 } }}
+                              >
+                                {!acting && <MoreHorizontal aria-hidden="true" className="size-5" />}
+                              </Button>
+                            </span>
+                          </Tooltip>
+                        </div>
+                      </Card>
+                    );
+                  })}
+                </div>
+              )}
+            </FormSection>
+          )}
+
+          {section === 'simulation' && (
+            <FormSection
+              title="Simular cupón"
+              icon={Calculator}
+              description="Usa la misma validación que el checkout antes de publicar una campaña."
+              density="compact"
+              headingLevel={2}
+              className="min-w-0"
+            >
+              <div className="grid max-w-xl gap-3">
+                <div className="grid gap-3 @min-[480px]:grid-cols-2">
+                  <Input label="Código" value={previewForm.code} onChange={(event) => setPreviewForm((current) => ({ ...current, code: event.target.value.toUpperCase() }))} placeholder="VERANO20" />
+                  <Input label="Subtotal del carrito" type="number" min="0" value={previewForm.subtotal} onChange={(event) => setPreviewForm((current) => ({ ...current, subtotal: event.target.value }))} />
+                  <Select id="preview-delivery-type" label="Tipo de entrega" value={previewForm.deliveryType} onChange={(event) => setPreviewForm((current) => ({ ...current, deliveryType: event.target.value as typeof current.deliveryType }))}>
+                    <SelectOption value="DELIVERY">Delivery</SelectOption>
+                    <SelectOption value="PICKUP">Recojo</SelectOption>
+                    <SelectOption value="DINE_IN">Salón</SelectOption>
+                  </Select>
+                  <Select id="preview-payment-method" label="Medio de pago" value={previewForm.paymentMethod} onChange={(event) => setPreviewForm((current) => ({ ...current, paymentMethod: event.target.value as typeof current.paymentMethod }))}>
+                    <SelectOption value="ONLINE">Pasarela</SelectOption>
+                    <SelectOption value="YAPE">Yape</SelectOption>
+                    <SelectOption value="PLIN">Plin</SelectOption>
+                    <SelectOption value="CASH">Efectivo</SelectOption>
+                  </Select>
+                </div>
+                <Button className="justify-self-start" onClick={() => void handlePreview()}>Calcular</Button>
+                {preview && (
+                  <div className="rounded-card border border-brand-200 bg-brand-50/60 p-3.5 text-sm wrap-anywhere">
+                    <p className="font-extrabold text-brand-900">{preview.code} · {preview.description}</p>
+                    <p className="mt-1 font-semibold text-brand-900">{preview.freeDelivery ? 'Delivery gratis' : `Descuento de ${formatCurrency(preview.amount)}`}</p>
+                    <p className="mt-1 text-xs text-ink-muted">Cupón {preview.stackMode === 'EXCLUSIVE' ? 'exclusivo' : 'combinable'} · Impacto presupuestal de {formatCurrency(preview.budgetImpact)}</p>
+                  </div>
+                )}
+              </div>
+            </FormSection>
+          )}
+
+          {section === 'summary' && (
+            <FormSection title="Resumen de promociones" icon={BarChart3} density="compact" headingLevel={2} className="min-w-0">
+              {loadError && coupons.length === 0 ? (
+                <LoadError title="No pudimos cargar el resumen" message={loadError} onRetry={() => void load()} />
+              ) : (
+                <>
+                  <dl className="grid grid-cols-2 gap-2 @min-[720px]:grid-cols-4">
+                    {[
+                      { label: 'Campañas', value: coupons.length },
+                      { label: 'Activos', value: activeCount },
+                      { label: 'Canjes confirmados', value: coupons.reduce((total, coupon) => total + coupon.usedCount, 0) },
+                      { label: 'Vencidos o agotados', value: coupons.filter((coupon) => coupon.status === 'EXPIRED' || coupon.status === 'EXHAUSTED').length },
+                    ].map(({ label, value }) => (
+                      <div key={label} className="rounded-card border border-line bg-surface p-3">
+                        <dt className="text-xs font-semibold text-ink-muted">{label}</dt>
+                        <dd className="mt-1 text-xl font-extrabold tabular-nums text-ink">{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <p className="mt-3 text-sm text-ink-muted">El cupón se reserva al crear el pedido y se consume al confirmar el pago.</p>
+                  <p className="mt-2 text-sm text-ink-muted">
+                    La base de la comisión de plataforma es la venta neta de productos después del descuento.
+                  </p>
+                </>
+              )}
+            </FormSection>
+          )}
         </div>
-      )}
+      </ResponsiveSectionNav>
 
-      {loadError && coupons.length === 0 ? (
-        <LoadError
-          title="No pudimos cargar los cupones"
-          message={loadError}
-          onRetry={() => void load()}
-        />
-      ) : coupons.length === 0 ? (
-        <p className="rounded-card border border-dashed border-line p-10 text-center text-sm text-ink-muted">
-          Todavía no hay cupones. Crea el primero con «Nuevo cupón».
-        </p>
-      ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {visibleCoupons.map((coupon) => {
-            const expired = coupon.status === 'EXPIRED' || isExpired(coupon);
-            const exhausted = coupon.status === 'EXHAUSTED' || isExhausted(coupon);
-            const unavailable = coupon.status !== 'ACTIVE';
-            const usagePercent = coupon.usageLimit ? Math.min(100, Math.round((coupon.usedCount / coupon.usageLimit) * 100)) : 0;
-            return (
-              <Card key={coupon.id} className={unavailable ? 'flex flex-col border-line bg-surface-muted/35' : 'flex flex-col overflow-hidden border-brand-100'} shadow="e2">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0"><p className="font-mono text-lg font-black tracking-wide text-ink">{coupon.code}</p><p className="mt-1 line-clamp-2 text-sm leading-relaxed text-ink-muted">{coupon.description}</p></div>
-                  <StatusBadge status={coupon.status} map={statusMap} />
-                </div>
-
-                <div className="my-4 rounded-card border border-brand-100 bg-gradient-to-br from-brand-50 to-white p-4">
-                  <p className="text-[10px] font-extrabold uppercase tracking-[.14em] text-brand-700">Beneficio para el cliente</p>
-                  <p className="mt-1 text-2xl font-black text-brand-900">{describe(coupon)}</p>
-                  <p className="mt-1 text-xs text-ink-muted">Desde {formatCurrency(coupon.minOrderAmount)} de compra</p>
-                </div>
-
-                <dl className="grid grid-cols-2 gap-3 text-xs">
-                  <div className="rounded-field bg-surface-muted p-3"><dt className="font-bold uppercase tracking-wide text-ink-muted">Vigencia</dt><dd className={expired ? 'mt-1 font-bold text-red-700' : 'mt-1 font-semibold text-ink'}>{coupon.validFrom ? `Desde ${formatDateOnly(coupon.validFrom)}` : 'Desde ahora'}{coupon.validUntil ? ` · ${formatDateOnly(coupon.validUntil)}` : ' · Sin vencimiento'}</dd></div>
-                  <div className="rounded-field bg-surface-muted p-3"><dt className="font-bold uppercase tracking-wide text-ink-muted">Por cliente</dt><dd className="mt-1 font-semibold text-ink">Máx. {coupon.usageLimitPerUser} {coupon.usageLimitPerUser === 1 ? 'uso' : 'usos'}</dd></div>
-                </dl>
-
-                <div className="mt-4 flex-1">
-                  <div className="flex items-center justify-between text-xs"><p className={exhausted ? 'font-bold text-red-700' : 'font-semibold text-ink'}>{coupon.usedCount} canjes confirmados</p><span className="text-ink-muted">{coupon.usageLimit === null ? 'Sin tope total' : `${coupon.usedCount}/${coupon.usageLimit}`}</span></div>
-                  {coupon.usageLimit !== null && <div className="mt-2 h-2 overflow-hidden rounded-pill bg-surface-muted"><div className={exhausted ? 'h-full bg-red-500' : 'h-full bg-brand-600'} style={{ width: `${usagePercent}%` }} /></div>}
-                  {coupon.budgetAmount !== null && <p className="mt-2 text-xs text-ink-muted">Presupuesto: {formatCurrency(coupon.budgetUsed)} / {formatCurrency(coupon.budgetAmount)}</p>}
-                </div>
-
-                <div className="mt-5 grid grid-cols-2 gap-2 border-t border-line pt-4">
-                  <Button size="sm" variant="outline" leftIcon={<Pencil className="size-3.5" />} onClick={() => setEditing(coupon)}>Editar campaña</Button>
-                  <Button size="sm" variant="ghost" isLoading={busy === `toggle-${coupon.id}`} disabled={busy !== null || coupon.status === 'ARCHIVED'} onClick={() => void handleToggle(coupon)}>{coupon.isActive ? 'Pausar' : 'Activar'}</Button>
-                  <Button size="sm" variant="ghost" leftIcon={<Activity className="size-3.5" />} onClick={() => void handleMetrics(coupon)}>Métricas</Button>
-                  {coupon.status !== 'ARCHIVED' && <Button size="sm" variant="ghost" leftIcon={<Archive className="size-3.5" />} isLoading={busy === `archive-${coupon.id}`} disabled={busy !== null} onClick={() => void handleArchive(coupon)}>Archivar</Button>}
-                </div>
-              </Card>
-            );
-          })}
-        </div>
-      )}
+      <Menu
+        anchorEl={couponMenu?.anchor ?? null}
+        open={Boolean(couponMenu)}
+        onClose={() => setCouponMenu(null)}
+        slotProps={{ list: { 'aria-label': 'Acciones del cupón' } }}
+      >
+        {couponMenu && [
+          <MenuItem key="metrics" sx={{ minHeight: 44, gap: 1.5 }} onClick={() => {
+            setCouponMenu(null);
+            void handleMetrics(couponMenu.coupon);
+          }}>
+            <Activity aria-hidden="true" className="size-4" /> Métricas
+          </MenuItem>,
+          ...(couponMenu.coupon.status !== 'ARCHIVED' ? [
+            <MenuItem key="toggle" disabled={busy !== null} sx={{ minHeight: 44 }} onClick={() => {
+              setCouponMenu(null);
+              void handleToggle(couponMenu.coupon);
+            }}>
+              {couponMenu.coupon.isActive ? 'Pausar' : 'Activar'}
+            </MenuItem>,
+            <MenuItem key="archive" disabled={busy !== null} sx={{ minHeight: 44, gap: 1.5, color: 'error.dark' }} onClick={() => {
+              setCouponMenu(null);
+              void handleArchive(couponMenu.coupon);
+            }}>
+              <Archive aria-hidden="true" className="size-4" /> Archivar
+            </MenuItem>,
+          ] : []),
+        ]}
+      </Menu>
 
       <Modal
         isOpen={isCreating}
         onClose={() => setIsCreating(false)}
-        title="Nuevo cupon"
-        description="El codigo se guarda en mayusculas."
+        title="Nuevo cupón"
+        description="El código se guarda en mayúsculas."
         icon={Ticket}
         eyebrow="Promociones"
         disableBackdropClose
@@ -409,7 +609,7 @@ const CouponsPage = () => {
         <div className="grid gap-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <Input
-              label="Codigo"
+              label="Código"
               value={form.code}
               onChange={(e) => setForm((c) => ({ ...c, code: e.target.value.toUpperCase() }))}
               placeholder="VERANO20"
@@ -430,7 +630,7 @@ const CouponsPage = () => {
           </div>
 
           <Input
-            label="Descripcion"
+            label="Descripción"
             value={form.description}
             onChange={(e) => setForm((c) => ({ ...c, description: e.target.value }))}
             placeholder="20% de descuento de verano"
@@ -651,42 +851,6 @@ const CouponsPage = () => {
       </Modal>
 
       <Modal
-        isOpen={isPreviewing}
-        onClose={() => setIsPreviewing(false)}
-        title="Simular cupón"
-        description="Usa la misma validación que el checkout antes de publicar una campaña."
-        icon={Calculator}
-        eyebrow="Control comercial"
-        disableBackdropClose
-      >
-        <div className="grid gap-3">
-          <Input label="Código" value={previewForm.code} onChange={(event) => setPreviewForm((current) => ({ ...current, code: event.target.value.toUpperCase() }))} placeholder="VERANO20" />
-          <Input label="Subtotal del carrito" type="number" min="0" value={previewForm.subtotal} onChange={(event) => setPreviewForm((current) => ({ ...current, subtotal: event.target.value }))} />
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Select id="preview-delivery-type" label="Tipo de entrega" value={previewForm.deliveryType} onChange={(event) => setPreviewForm((current) => ({ ...current, deliveryType: event.target.value as typeof current.deliveryType }))}>
-              <SelectOption value="DELIVERY">Delivery</SelectOption>
-              <SelectOption value="PICKUP">Recojo</SelectOption>
-              <SelectOption value="DINE_IN">Salón</SelectOption>
-            </Select>
-            <Select id="preview-payment-method" label="Medio de pago" value={previewForm.paymentMethod} onChange={(event) => setPreviewForm((current) => ({ ...current, paymentMethod: event.target.value as typeof current.paymentMethod }))}>
-              <SelectOption value="ONLINE">Pasarela</SelectOption>
-              <SelectOption value="YAPE">Yape</SelectOption>
-              <SelectOption value="PLIN">Plin</SelectOption>
-              <SelectOption value="CASH">Efectivo</SelectOption>
-            </Select>
-          </div>
-          <Button className="w-full" onClick={() => void handlePreview()}>Calcular</Button>
-          {preview && (
-            <div className="rounded-card border border-brand-200 bg-brand-50/60 p-4 text-sm">
-              <p className="font-black text-brand-900">{preview.code} · {preview.description}</p>
-              <p className="mt-2 text-brand-900">{preview.freeDelivery ? 'Delivery gratis' : `Descuento: ${formatCurrency(preview.amount)}`}</p>
-              <p className="mt-1 text-xs text-ink-muted">Política: {preview.stackMode === 'EXCLUSIVE' ? 'exclusivo' : 'combinable'} · Impacto presupuestal: {formatCurrency(preview.budgetImpact)}</p>
-            </div>
-          )}
-        </div>
-      </Modal>
-
-      <Modal
         isOpen={metricsCoupon !== null}
         onClose={() => { setMetricsCoupon(null); setMetrics(null); setRedemptions([]); }}
         title={`Métricas ${metricsCoupon?.code ?? ''}`}
@@ -714,7 +878,7 @@ const CouponsPage = () => {
               {redemptions.length === 0 && <p className="px-4 py-4 text-sm text-ink-muted">Todavía no hay canjes registrados.</p>}
             </div>
           </div>
-        ) : <PageLoader />}
+        ) : <TableLoader />}
       </Modal>
     </div>
   );

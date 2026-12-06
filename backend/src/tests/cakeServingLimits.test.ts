@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, mock, test } from 'node:test';
-import { CakeProductProfile, ProductVariant, Recipe } from '@database/models';
+import { CakeProductProfile, Product, ProductVariant, Recipe } from '@database/models';
 import { resolveCakeCustomServings } from '../modules/cakes/cakeCustomServings';
 import { validateCakeSizeGuides } from '../modules/cakes/cakeSizeGuides';
 import { workshopContent, workshopWording } from '../shared/utils/workshopWording';
@@ -18,6 +18,7 @@ const guides = [
   { variantId: 4, diameterCm: 32, minServings: 26, maxServings: 35 },
 ];
 const prepare = (maximum = 60) => {
+  mock.method(Product, 'findByPk', async () => Product.build({ id: 101, name: 'Torta', slug: 'torta', categoryId: 1, family: 'CAKE', preparationMode: 'MADE_TO_ORDER' }));
   mock.method(CakeProductProfile, 'findByPk', async () =>
     CakeProductProfile.build({
       productId: 101,

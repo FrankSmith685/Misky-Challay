@@ -1,5 +1,5 @@
 import { hasAdditionalBalance } from '@modules/orders/additionalBalance';
-import type { Transaction } from 'sequelize';
+import { Op, type Transaction } from 'sequelize';
 import {
   Branch,
   CakeProductionTask,
@@ -9,6 +9,7 @@ import {
   Payment,
   PaymentAttempt,
   Refund,
+  User,
   WebhookEvent,
   sequelize,
 } from '@database/models';
@@ -25,8 +26,8 @@ import { plansService } from '@modules/plans/plans.service';
 import { mpSubscriptions } from '@modules/subscriptions/mercadoPagoSubscriptions';
 import { operationsService } from '@modules/operations/operations.service';
 import { deliveryService } from '@modules/delivery/delivery.service';
-import { getPaymentProvider } from '@integrations/payments';
-import type { WebhookOutcome } from '@integrations/payments/payment.provider';
+import { getPaymentProvider, getPaymentProviderFor } from '@integrations/payments';
+import type { CulqiAuthentication3DS, PaymentProvider, WebhookContext, WebhookOutcome } from '@integrations/payments/payment.provider';
 import { inventoryService } from '@modules/operations/inventory.service';
 import { cakeProductionService } from '@modules/cakes/cakeProduction.service';
 import { cakeCommissionService } from '@modules/cakes/cakeCommission.service';
@@ -35,12 +36,18 @@ import { sendMobilePushToStaff } from '@modules/notifications/mobilePush.service
 import { buildOrderReturnUrls, type PaymentClient } from './paymentReturnUrls';
 import { isDirectProvider } from './directPayments.logic';
 import { paymentNotifications } from '@modules/communications/paymentNotifications.service';
+import { createHash, randomUUID } from 'node:crypto';
+import { assertOrderAccess } from '@modules/orders/guestAccess';
 
 export interface WebhookResult {
   handled: boolean;
   reason: string;
   orderNumber?: string;
+  requires3DS?: boolean;
 }
+
+const culqiSourceFingerprint = (sourceId: string): string =>
+  createHash('sha256').update(sourceId).digest('hex');
 
 /**
  * Confirmacion compartida para pedidos pagados y contra entrega. El efectivo
@@ -57,6 +64,13 @@ const confirmOrder = async (
   if (order.status !== ORDER_STATUS.PENDING_PAYMENT) {
     logger.warn(`El pedido ${order.orderNumber} ya no estaba pendiente (${order.status})`);
     return;
+  }
+
+  // Un enlace de regalo solo debe existir después de confirmar el pedido. Así
+  // un pedido pendiente o cancelado nunca puede exponer una ficha compartible.
+  if (order.giftJson && !order.giftJson.token) {
+    order.giftJson = { ...order.giftJson, token: randomUUID() };
+    await order.save({ transaction });
   }
 
   await ordersService.changeStatus(order, ORDER_STATUS.CONFIRMED, {
@@ -103,7 +117,8 @@ const confirmOrder = async (
   }
   if (options.markPaid !== false) await cakeCommissionService.ensureForOrder(order, transaction);
 
-  // Entra a cocina, se reservan los insumos (RN-016) y, si es delivery, se abre el reparto.
+  // Crea la trazabilidad operativa, reserva/consume existencias segun el tipo de
+  // producto y, si es delivery, abre el reparto.
   await operationsService.openTicketForOrder(order, transaction);
   await deliveryService.openForOrder(order, transaction);
 };
@@ -159,18 +174,36 @@ const sessionExpiresAt = (payment: Payment): number => {
  * su inventario.
  */
 export const usableCheckoutUrl = (payment: Payment): string | null => {
-  if (!payment.checkoutUrl) return null;
+  if (payment.provider === PAYMENT_PROVIDER.STRIPE || !payment.checkoutUrl) return null;
   if (payment.status !== PAYMENT_STATUS.PENDING) return null;
   // Mercado Pago no debe abrir otra order mientras la anterior aun se puede pagar.
-  const margin = payment.provider === PAYMENT_PROVIDER.MERCADOPAGO ? 0 : SESSION_SAFETY_MARGIN_MS;
+  const margin = [PAYMENT_PROVIDER.MERCADOPAGO, PAYMENT_PROVIDER.CULQI].includes(
+    payment.provider as typeof PAYMENT_PROVIDER.MERCADOPAGO | typeof PAYMENT_PROVIDER.CULQI,
+  ) ? 0 : SESSION_SAFETY_MARGIN_MS;
   return sessionExpiresAt(payment) - Date.now() > margin
     ? payment.checkoutUrl
     : null;
 };
 
+export const assertStripePaymentResolved = (payment: Payment): void => {
+  if (payment.provider === PAYMENT_PROVIDER.STRIPE && payment.status === PAYMENT_STATUS.PENDING) {
+    throw ApiError.conflict('Este pedido tiene un intento anterior de Stripe pendiente de revisión. Contacta a soporte antes de volver a pagar.');
+  }
+};
+
 export interface CheckoutSessionOptions {
   client?: PaymentClient;
   customerEmail?: string | null;
+  guestAccessToken?: string;
+}
+
+export function checkoutUrlWithGuestAccess<T extends string | null>(url: T, provider?: string, token?: string): T | string {
+  if (!url || provider !== PAYMENT_PROVIDER.CULQI || !token) return url;
+  const origin = new URL(env.FRONTEND_URL).origin;
+  const checkoutUrl = new URL(url, origin);
+  if (checkoutUrl.origin !== origin || checkoutUrl.pathname !== '/checkout/culqi') return url;
+  checkoutUrl.searchParams.set('token', token);
+  return checkoutUrl.toString();
 }
 
 /**
@@ -195,21 +228,22 @@ export const openOrderCheckoutSession = async (
 ): Promise<string> => {
   const provider = getPaymentProvider();
   const { successUrl, cancelUrl } = buildOrderReturnUrls(
-    order.orderNumber, options.client ?? 'WEB', env.FRONTEND_URL, env.MOBILE_RETURN_BASE_URL,
+    order.orderNumber, options.client ?? 'WEB', env.FRONTEND_URL, env.MOBILE_RETURN_BASE_URL, options.guestAccessToken,
   );
 
+  let checkout: Awaited<ReturnType<typeof provider.createCheckout>>;
   try {
     const cakePaymentLabel = payment.stage === PAYMENT_STAGE.DEPOSIT
       ? 'Anticipo de torta'
       : payment.stage === PAYMENT_STAGE.BALANCE
         ? 'Saldo de torta'
         : 'Pedido';
-    const checkout = await provider.createCheckout({
+    checkout = await provider.createCheckout({
       orderId: order.id,
       orderNumber: order.orderNumber,
       amount: Number(payment.amount),
       currency: payment.currency,
-      customerEmail: options.customerEmail ?? null,
+      customerEmail: options.customerEmail ?? order.contactEmail ?? null,
       displayName: `${cakePaymentLabel} ${order.orderNumber}`,
       description: `${cakePaymentLabel} ${order.orderNumber} en Misky Challay`,
       idempotencyKey: payment.idempotencyKey,
@@ -217,28 +251,12 @@ export const openOrderCheckoutSession = async (
       cancelUrl,
     });
 
-    payment.providerReference = checkout.providerReference;
-    payment.checkoutUrl = checkout.checkoutUrl;
-    payment.status = PAYMENT_STATUS.PENDING;
-    payment.safeResponseJson = checkout.safeResponse;
-    await payment.save();
-
-    await PaymentAttempt.create({
-      paymentId: payment.id,
-      idempotencyKey: payment.idempotencyKey,
-      requestJson: { orderId: order.id, amount: Number(payment.amount) },
-      responseJson: checkout.safeResponse,
-      success: true,
-    });
-
-    return checkout.checkoutUrl;
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Error del proveedor de pago';
 
-    payment.status = PAYMENT_STATUS.FAILED;
-    payment.failedAt = new Date();
-    payment.failureReason = message.slice(0, 255);
-    await payment.save();
+    await Payment.update({
+      status: PAYMENT_STATUS.FAILED, failedAt: new Date(), failureReason: message.slice(0, 255),
+    }, { where: { id: payment.id, status: PAYMENT_STATUS.CREATED } });
 
     await PaymentAttempt.create({
       paymentId: payment.id,
@@ -252,6 +270,30 @@ export const openOrderCheckoutSession = async (
     logger.error(`No se pudo abrir el pago del pedido ${order.orderNumber}`, error);
     throw ApiError.internal('No pudimos iniciar el pago. Intenta de nuevo.');
   }
+  const checkoutUrl = checkoutUrlWithGuestAccess(checkout.checkoutUrl, provider.name, options.guestAccessToken);
+  const openAttempt = {
+    providerReference: checkout.providerReference,
+    checkoutUrl,
+    status: PAYMENT_STATUS.PENDING,
+    safeResponseJson: checkout.safeResponse,
+  };
+  const [opened] = await Payment.update(openAttempt, { where: { id: payment.id, status: PAYMENT_STATUS.CREATED } });
+  if (!opened) {
+    // Si se canceló mientras respondía la pasarela, conserva la referencia para conciliar un cobro tardío.
+    await Payment.update({
+      providerReference: checkout.providerReference, safeResponseJson: checkout.safeResponse,
+    }, { where: { id: payment.id, status: PAYMENT_STATUS.FAILED, providerReference: null } });
+    throw ApiError.conflict('Este intento de pago ya no está disponible');
+  }
+  payment.set(openAttempt);
+  await PaymentAttempt.create({
+    paymentId: payment.id,
+    idempotencyKey: payment.idempotencyKey,
+    requestJson: { orderId: order.id, amount: Number(payment.amount) },
+    responseJson: checkout.safeResponse,
+    success: true,
+  });
+  return checkoutUrl;
 };
 
 export const paymentsService = {
@@ -338,24 +380,149 @@ export const paymentsService = {
    *    ni confirmar dos veces (RN-015).
    * 3) Solo entonces confirma el pedido, consume el cupon y fija el cupo.
    */
-  async handleWebhook(rawBody: Buffer, signature: string | undefined, context?: { requestId?: string; resourceId?: string }): Promise<WebhookResult> {
-    const provider = getPaymentProvider();
+  async handleWebhook(
+    rawBody: Buffer,
+    signature: string | undefined,
+    context?: WebhookContext,
+    provider: Pick<PaymentProvider, 'name' | 'parseWebhook'> = getPaymentProvider(),
+  ): Promise<WebhookResult> {
     const outcome = await provider.parseWebhook(rawBody, signature, context); // lanza si la firma no valida
-    return paymentsService.applyVerifiedOutcome(outcome);
+    return paymentsService.applyVerifiedOutcome(outcome, provider.name);
+  },
+
+  /** Completa un checkout Culqi embebido sin exponer datos de tarjeta al API. */
+  async chargeCulqi(
+    paymentId: number,
+    userId: number | null,
+    sourceId: string,
+    options: { deviceFingerprintId?: string; authentication3DS?: CulqiAuthentication3DS; guestToken?: string } = {},
+  ): Promise<WebhookResult> {
+    const provider = getPaymentProvider();
+    if (provider.name !== PAYMENT_PROVIDER.CULQI || !provider.createCharge) {
+      throw ApiError.conflict('Culqi no esta configurado como pasarela activa');
+    }
+    const payment = await Payment.findByPk(paymentId);
+    if (!payment || payment.payableType !== PAYABLE_TYPE.ORDER) throw ApiError.notFound('Pago no encontrado');
+    const order = await Order.findByPk(payment.payableId);
+    if (!order) throw ApiError.notFound('Pedido no encontrado');
+    assertOrderAccess(order, { userId, guestToken: options.guestToken });
+    const customer = userId ? await User.findByPk(userId, { attributes: ['email'] }) : null;
+    if (payment.status === PAYMENT_STATUS.SUCCEEDED) {
+      return { handled: false, reason: 'El pago ya estaba confirmado', orderNumber: order.orderNumber };
+    }
+    if (payment.status !== PAYMENT_STATUS.PENDING || !payment.providerReference?.startsWith('culqi_intent_')) {
+      throw ApiError.conflict('Este intento de pago ya no esta disponible');
+    }
+    const safe = payment.safeResponseJson ?? {};
+    const pending3DS = safe.culqi3dsPending as { sourceHash?: string; deviceFingerprintId?: string } | undefined;
+    if (safe.culqiChargeStartedAt && !options.authentication3DS) {
+      throw ApiError.conflict('Ya estamos procesando este pago. Espera unos segundos.');
+    }
+    if (options.authentication3DS
+      && (!pending3DS
+        || pending3DS.sourceHash !== culqiSourceFingerprint(sourceId)
+        || pending3DS.deviceFingerprintId !== options.deviceFingerprintId)) {
+      throw ApiError.conflict('La autenticacion 3DS ya no esta disponible. Inicia el pago nuevamente.');
+    }
+    payment.safeResponseJson = { ...safe, culqiChargeStartedAt: new Date().toISOString() };
+    await payment.save();
+
+    try {
+      const result = await provider.createCharge({
+        paymentId: payment.id,
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        amount: Number(payment.amount),
+        currency: payment.currency,
+        customerEmail: customer?.email ?? order.contactEmail ?? null,
+        description: `Pedido ${order.orderNumber} en Misky Challay`,
+        sourceId,
+        idempotencyKey: payment.idempotencyKey,
+        deviceFingerprintId: options.deviceFingerprintId,
+        authentication3DS: options.authentication3DS,
+      });
+      if (result.requires3DS) {
+        payment.safeResponseJson = {
+          ...(payment.safeResponseJson ?? {}),
+          culqi3dsPending: {
+            sourceHash: culqiSourceFingerprint(sourceId),
+            deviceFingerprintId: options.deviceFingerprintId ?? null,
+          },
+        };
+        delete (payment.safeResponseJson as Record<string, unknown>).culqiChargeStartedAt;
+        await payment.save();
+        await PaymentAttempt.create({
+          paymentId: payment.id,
+          idempotencyKey: `${payment.idempotencyKey}:culqi-3ds`.slice(0, 80),
+          requestJson: { orderId: order.id, amount: Number(payment.amount), sourceType: sourceId.split('_')[0] },
+          responseJson: result.safeResponse,
+          success: true,
+        });
+        return {
+          handled: false,
+          requires3DS: true,
+          reason: 'El pago requiere autenticacion 3DS',
+          orderNumber: order.orderNumber,
+        };
+      }
+      if (!result.outcome || result.outcome.kind === 'IGNORED') throw ApiError.unprocessable('Culqi no confirmo el cargo');
+      await payment.reload();
+      if ((payment.status as string) !== PAYMENT_STATUS.SUCCEEDED) {
+        payment.providerReference = result.outcome.providerReference;
+        payment.safeResponseJson = result.safeResponse;
+        await payment.save();
+      }
+      await PaymentAttempt.create({
+        paymentId: payment.id,
+        idempotencyKey: `${payment.idempotencyKey}:culqi`.slice(0, 80),
+        requestJson: { orderId: order.id, amount: Number(payment.amount), sourceType: sourceId.split('_')[0] },
+        responseJson: result.safeResponse,
+        success: true,
+      });
+      const finalSafe = payment.safeResponseJson ?? {};
+      if ('culqi3dsPending' in finalSafe) {
+        const { culqi3dsPending: _pending, ...withoutPending } = finalSafe;
+        payment.safeResponseJson = withoutPending;
+        await payment.save();
+      }
+      return paymentsService.applyVerifiedOutcome(result.outcome, provider.name);
+    } catch (error) {
+      await payment.reload();
+      if (payment.status === PAYMENT_STATUS.PENDING && payment.providerReference?.startsWith('culqi_intent_')) {
+        const current = payment.safeResponseJson ?? {};
+        const { culqiChargeStartedAt: _startedAt, ...withoutMarker } = current;
+        payment.safeResponseJson = withoutMarker;
+        await payment.save();
+      }
+      await PaymentAttempt.create({
+        paymentId: payment.id,
+        idempotencyKey: `${payment.idempotencyKey}:culqi`.slice(0, 80),
+        requestJson: { orderId: order.id, amount: Number(payment.amount), sourceType: sourceId.split('_')[0] },
+        responseJson: null,
+        success: false,
+        errorMessage: error instanceof Error ? error.message.slice(0, 500) : 'Culqi rechazo el pago',
+      });
+      throw error;
+    }
   },
 
   /** Recupera un pago desde la API del proveedor cuando no llego su webhook. */
   async reconcilePayment(payment: Payment): Promise<WebhookOutcome | null> {
-    const provider = getPaymentProvider();
-    if (provider.name !== payment.provider || !provider.lookupCheckout || !payment.providerReference) return null;
+    if (!payment.providerReference || payment.status === PAYMENT_STATUS.REFUNDED) return null;
+    const provider = getPaymentProviderFor(payment.provider);
+    if (!provider?.lookupCheckout) return null;
     const outcome = await provider.lookupCheckout(payment.providerReference);
-    await paymentsService.applyVerifiedOutcome(outcome);
+    await paymentsService.applyVerifiedOutcome(outcome, provider.name);
     return outcome;
   },
 
   async reconcileOrderPayments(orderId: number): Promise<WebhookOutcome[]> {
     const payments = await Payment.findAll({
-      where: { payableType: PAYABLE_TYPE.ORDER, payableId: orderId, provider: PAYMENT_PROVIDER.MERCADOPAGO },
+      where: {
+        payableType: PAYABLE_TYPE.ORDER,
+        payableId: orderId,
+        provider: [PAYMENT_PROVIDER.MERCADOPAGO, PAYMENT_PROVIDER.STRIPE, PAYMENT_PROVIDER.CULQI],
+      },
       order: [['id', 'DESC']],
     });
     const outcomes: WebhookOutcome[] = [];
@@ -369,21 +536,19 @@ export const paymentsService = {
   },
 
   /** El cliente solo puede pedir conciliacion de sus propios pedidos. */
-  async reconcileOrder(orderNumber: string, userId: number): Promise<void> {
+  async reconcileOrder(orderNumber: string, userId: number | null, guestToken?: string): Promise<void> {
     const order = await Order.findOne({ where: { orderNumber } });
     if (!order) throw ApiError.notFound('Pedido no encontrado');
-    if (order.userId !== userId) throw ApiError.forbidden('Este pedido no es tuyo');
+    assertOrderAccess(order, { userId, guestToken });
     await paymentsService.reconcileOrderPayments(order.id);
   },
 
-  async applyVerifiedOutcome(outcome: WebhookOutcome): Promise<WebhookResult> {
-    const provider = getPaymentProvider();
-
+  async applyVerifiedOutcome(outcome: WebhookOutcome, providerName: string): Promise<WebhookResult> {
     // Idempotencia: el UNIQUE (provider, event_id) impide procesarlo dos veces.
     const [event, isNew] = await WebhookEvent.findOrCreate({
-      where: { provider: provider.name, eventId: outcome.eventId },
+      where: { provider: providerName, eventId: outcome.eventId },
       defaults: {
-        provider: provider.name,
+        provider: providerName,
         eventId: outcome.eventId,
         eventType: outcome.eventType,
         payloadJson: null,
@@ -401,8 +566,11 @@ export const paymentsService = {
       return { handled: false, reason: `Evento ignorado: ${outcome.eventType}` };
     }
 
-    const payment = await Payment.findOne({
-      where: { providerReference: outcome.providerReference },
+    const paymentById = outcome.paymentId
+      ? await Payment.findOne({ where: { provider: providerName, id: outcome.paymentId } })
+      : null;
+    const payment = paymentById ?? await Payment.findOne({
+      where: { provider: providerName, providerReference: outcome.providerReference },
     });
 
     if (!payment) {
@@ -483,6 +651,9 @@ export const paymentsService = {
           await event.save({ transaction });
           return;
         }
+        if (outcome.providerReference && lockedPayment.providerReference !== outcome.providerReference) {
+          lockedPayment.providerReference = outcome.providerReference;
+        }
         closedAtPayment = lockedOrder.status === ORDER_STATUS.CANCELLED
           || lockedOrder.status === ORDER_STATUS.REFUNDED
           || lockedOrder.status === ORDER_STATUS.DELIVERED
@@ -503,7 +674,7 @@ export const paymentsService = {
           }
         } else if (!closedAtPayment) {
           const source = outcome.eventId.startsWith('reconcile:') ? 'PAYMENT_RECONCILIATION' : 'PAYMENT_WEBHOOK';
-          await confirmPaidOrder(lockedOrder, transaction, source, `Pago confirmado por ${provider.name}`, lockedPayment);
+          await confirmPaidOrder(lockedOrder, transaction, source, `Pago confirmado por ${providerName}`, lockedPayment);
         }
 
         event.processedAt = new Date();
@@ -522,19 +693,39 @@ export const paymentsService = {
 
     // En Mercado Pago el cliente puede reintentar una order rechazada mientras
     // siga vigente la reserva. Los otros proveedores conservan su flujo anterior.
+    let supersededByNewerAttempt = false;
     await sequelize.transaction(async (transaction) => {
       const lockedOrder = await Order.findByPk(order.id, { transaction, lock: transaction.LOCK.UPDATE });
       const lockedPayment = await Payment.findByPk(payment.id, { transaction, lock: transaction.LOCK.UPDATE });
       if (!lockedOrder || !lockedPayment) throw ApiError.notFound('Pedido o pago no encontrado');
+      // Stripe puede entregar tarde la expiración de una sesión reemplazada.
+      // Un intento antiguo nunca debe cancelar ni alertar sobre el intento vigente.
+      const newerPayment = await Payment.findOne({
+        where: {
+          payableType: PAYABLE_TYPE.ORDER,
+          payableId: lockedOrder.id,
+          stage: lockedPayment.stage,
+          id: { [Op.gt]: lockedPayment.id },
+        },
+        order: [['id', 'DESC']],
+        transaction,
+      });
+      supersededByNewerAttempt = Boolean(newerPayment
+        && (newerPayment.status === PAYMENT_STATUS.CREATED
+          || newerPayment.status === PAYMENT_STATUS.PENDING
+          || newerPayment.status === PAYMENT_STATUS.SUCCEEDED));
       if (lockedPayment.status !== PAYMENT_STATUS.SUCCEEDED) {
         lockedPayment.status = PAYMENT_STATUS.FAILED;
         lockedPayment.failedAt = new Date();
         lockedPayment.failureReason = outcome.reason ?? 'Pago rechazado';
         await lockedPayment.save({ transaction });
       }
-      if (provider.name !== PAYMENT_PROVIDER.MERCADOPAGO
+      if (![PAYMENT_PROVIDER.MERCADOPAGO, PAYMENT_PROVIDER.CULQI].includes(
+        providerName as typeof PAYMENT_PROVIDER.MERCADOPAGO | typeof PAYMENT_PROVIDER.CULQI,
+      )
         && lockedPayment.status !== PAYMENT_STATUS.SUCCEEDED
-        && lockedOrder.status === ORDER_STATUS.PENDING_PAYMENT) {
+        && lockedOrder.status === ORDER_STATUS.PENDING_PAYMENT
+        && !supersededByNewerAttempt) {
         lockedOrder.cancelReason = 'El pago no se completo';
         await inventoryService.releaseForOrder(lockedOrder, transaction);
         await ordersService.releaseReservations(lockedOrder, transaction);
@@ -545,6 +736,7 @@ export const paymentsService = {
 
       // Un cierre de pestaña no dispara este aviso: solo un resultado verificado del proveedor.
       if (lockedOrder.status === ORDER_STATUS.PENDING_PAYMENT && lockedPayment.status === PAYMENT_STATUS.FAILED
+        && !supersededByNewerAttempt
         && !/expired|canceled|cancelled/i.test(outcome.eventType)) {
         await paymentNotifications.record(lockedOrder, lockedPayment, 'PAYMENT_FAILED', transaction);
       }
@@ -555,8 +747,10 @@ export const paymentsService = {
 
     return {
       handled: true,
-      reason: provider.name === PAYMENT_PROVIDER.MERCADOPAGO
-        ? 'Pago fallido; el pedido puede reintentarse' : 'Pago fallido, pedido cancelado',
+      reason: supersededByNewerAttempt
+        ? 'Intento anterior fallido; hay otro intento de pago vigente'
+        : providerName === PAYMENT_PROVIDER.MERCADOPAGO
+          ? 'Pago fallido; el pedido puede reintentarse' : 'Pago fallido, pedido cancelado',
       orderNumber: order.orderNumber,
     };
   },
@@ -578,7 +772,7 @@ export const paymentsService = {
    * llamada de red— y el desenlace se escribe en una segunda transaccion.
    */
   async refund(paymentId: number, amount: number, reason: string, approvedBy: number) {
-    const { payment, refund } = await sequelize.transaction(async (transaction) => {
+    const { payment, refund, provider } = await sequelize.transaction(async (transaction) => {
       const locked = await Payment.findByPk(paymentId, {
         transaction,
         lock: transaction.LOCK.UPDATE,
@@ -597,6 +791,12 @@ export const paymentsService = {
         .includes(locked.provider as 'cash' | 'pos' | 'yape' | 'plin');
       if (!isManualProvider && !locked.providerReference) {
         throw ApiError.unprocessable('El pago no tiene referencia del proveedor');
+      }
+      const provider = getPaymentProviderFor(
+        locked.provider === PAYMENT_PROVIDER.CULQI_SUBSCRIPTION ? PAYMENT_PROVIDER.CULQI : locked.provider,
+      );
+      if (!isManualProvider && locked.provider !== PAYMENT_PROVIDER.MERCADOPAGO_SUBSCRIPTION && !provider) {
+        throw ApiError.unprocessable('La pasarela original del pago no está configurada para hacer la devolución');
       }
 
       // Lo ya comprometido: devuelto con exito o en curso. Los fallidos no cuentan.
@@ -627,7 +827,7 @@ export const paymentsService = {
         { transaction },
       );
 
-      return { payment: locked, refund: created };
+      return { payment: locked, refund: created, provider };
     });
 
     let result: { succeeded: boolean; providerReference?: string | null };
@@ -640,7 +840,7 @@ export const paymentsService = {
       try {
         result = payment.provider === PAYMENT_PROVIDER.MERCADOPAGO_SUBSCRIPTION
           ? await mpSubscriptions.refundPayment(payment.providerReference as string, amount, `refund-${refund.id}`)
-          : await getPaymentProvider().refund({
+          : await provider!.refund({
               providerReference: payment.providerReference as string,
               amount,
               reason,
@@ -759,19 +959,21 @@ export const paymentsService = {
     });
   },
 
-  async openBalanceCheckout(orderNumber: string, userId: number, options: CheckoutSessionOptions = {}) {
+  async openBalanceCheckout(orderNumber: string, userId: number | null, options: CheckoutSessionOptions = {}) {
     const order = await Order.findOne({ where: { orderNumber } });
     if (!order) throw ApiError.notFound('Pedido no encontrado');
-    if (order.userId !== userId) throw ApiError.forbidden('Este pedido no es tuyo');
+    assertOrderAccess(order, { userId, guestToken: options.guestAccessToken });
     if (order.status === ORDER_STATUS.CANCELLED || order.status === ORDER_STATUS.REFUNDED || order.status === ORDER_STATUS.DELIVERED) throw ApiError.conflict('Este pedido ya no admite pago de saldo');
     if (order.paymentPlan !== 'DEPOSIT_BALANCE' || !order.depositPaidAt) throw ApiError.unprocessable('Este pedido no tiene un saldo pendiente');
     if (order.balancePaidAt || Number(order.balanceAmount) <= 0) throw ApiError.conflict('El saldo de este pedido ya fue pagado');
     const existing = await Payment.findOne({ where: { payableType: PAYABLE_TYPE.ORDER, payableId: order.id, stage: PAYMENT_STAGE.BALANCE }, order: [['id', 'DESC']] });
     if (existing?.status === PAYMENT_STATUS.SUCCEEDED && !await hasAdditionalBalance(order.id, existing.id)) throw ApiError.conflict('El saldo de este pedido ya fue pagado');
-    if (existing?.provider === PAYMENT_PROVIDER.MERCADOPAGO && existing.status === PAYMENT_STATUS.PENDING) {
+    if ((existing?.provider === PAYMENT_PROVIDER.MERCADOPAGO || existing?.provider === PAYMENT_PROVIDER.STRIPE || existing?.provider === PAYMENT_PROVIDER.CULQI)
+      && existing.status === PAYMENT_STATUS.PENDING) {
       const outcome = await paymentsService.reconcilePayment(existing);
       if (outcome?.kind === 'PAID') throw ApiError.conflict('El saldo de este pedido ya fue pagado');
-      if (outcome?.eventType === 'order.processing' || outcome?.eventType === 'order.action_required') {
+      if (existing.provider === PAYMENT_PROVIDER.MERCADOPAGO
+        && (outcome?.eventType === 'order.processing' || outcome?.eventType === 'order.action_required')) {
         throw ApiError.conflict('Mercado Pago sigue procesando el saldo. Espera la confirmacion antes de reintentar.');
       }
       await existing.reload();
@@ -803,8 +1005,9 @@ export const paymentsService = {
         await MobilePaymentEvent.create({ paymentId: latest.id, kind: 'EXPIRED', details: { reason: latest.failureReason } }, { transaction });
       }
       if (latest) {
+        assertStripePaymentResolved(latest);
         const live = usableCheckoutUrl(latest);
-        if (live) return { order: lockedOrder, payment: latest, checkoutUrl: live, reused: true as const };
+        if (live) return { order: lockedOrder, payment: latest, checkoutUrl: checkoutUrlWithGuestAccess(live, latest.provider, options.guestAccessToken), reused: true as const };
         if (latest.status === PAYMENT_STATUS.CREATED) {
           throw ApiError.conflict('Ya estamos abriendo el pago del saldo. Espera unos segundos.');
         }
@@ -821,7 +1024,7 @@ export const paymentsService = {
       const payment = await Payment.create({
         payableType: PAYABLE_TYPE.ORDER,
         payableId: lockedOrder.id,
-        userId,
+        userId: lockedOrder.userId,
         provider: getPaymentProvider().name,
         amount: round2(Number(lockedOrder.balanceAmount)),
         stage: PAYMENT_STAGE.BALANCE,

@@ -1,20 +1,37 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { AlertCircle, CheckCircle2, Clock, CreditCard, RefreshCw, Smartphone, Timer, Truck, XCircle } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  RefreshCw,
+  Smartphone,
+  Timer,
+  Truck,
+  XCircle,
+} from 'lucide-react';
 import toast from '@components/mui/MuiToast';
 import { Button } from '@components/ui/Button';
 import { Card, CardDescription, CardTitle } from '@components/ui/Card';
 import { CheckoutStepper } from '@components/ui/CheckoutStepper';
-import { PageLoader } from '@components/common/PageLoader';
+import { ModuleLoader } from '@components/common/PageLoader';
 import { formatCurrency } from '@lib/format';
 import { getApiErrorMessage } from '@services/api/client';
 import { ROUTES } from '@constants/routes';
-import { checkoutApi } from '../services/checkout.service';
+import { useAppSelector } from '@app/hooks';
+import {
+  checkoutApi,
+  getGuestOrderToken,
+  saveGuestOrderToken,
+  withGuestOrderToken,
+} from '../services/checkout.service';
 import { forgetPendingOrder } from '../pendingOrder';
 import type { OrderDetail } from '../types';
 import { DirectPaymentCheckout } from '../components/DirectPaymentCheckout';
 import type { DirectPaymentDetail } from '../directPayments';
 import { CakeOrderArCard } from '@features/cakes/components/CakeOrderArCard';
+import { META_PIXEL_CONSENT_CHANGED, trackMetaEvent } from '@services/metaPixel';
 
 /** Tras este numero de intentos dejamos de esperar al webhook y damos salidas. */
 const MAX_POLLS = 10;
@@ -34,7 +51,10 @@ const MAX_POLLS = 10;
 const CheckoutSuccessPage = () => {
   const [params] = useSearchParams();
   const orderNumber = params.get('pedido');
+  const guestToken = params.get('token');
   const paymentCancelled = params.get('pago') === 'cancelado';
+  const user = useAppSelector((state) => state.auth.user);
+  const isGuest = !user || Boolean(guestToken || (orderNumber && getGuestOrderToken(orderNumber)));
 
   const [order, setOrder] = useState<OrderDetail | null>(null);
   const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
@@ -44,10 +64,31 @@ const CheckoutSuccessPage = () => {
   const [isMobilePayment, setIsMobilePayment] = useState(false);
   const [directPayment, setDirectPayment] = useState<DirectPaymentDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [gaveUpWaiting, setGaveUpWaiting] = useState(paymentCancelled);
+  const [gaveUpWaiting, setGaveUpWaiting] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
+  const trackedPurchaseRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!order || ['PENDING_PAYMENT', 'CANCELLED', 'REFUNDED'].includes(order.status)) return;
+    const trackPurchase = () => {
+      if (trackedPurchaseRef.current === order.orderNumber) return;
+      if (trackMetaEvent('Purchase', {
+        value: Number(order.grandTotal),
+        currency: order.currency || 'PEN',
+      })) {
+        trackedPurchaseRef.current = order.orderNumber;
+      }
+    };
+    trackPurchase();
+    window.addEventListener(META_PIXEL_CONSENT_CHANGED, trackPurchase);
+    return () => window.removeEventListener(META_PIXEL_CONSENT_CHANGED, trackPurchase);
+  }, [order]);
+
+  useEffect(() => {
+    if (orderNumber && guestToken) saveGuestOrderToken(orderNumber, guestToken);
+  }, [guestToken, orderNumber]);
 
   useEffect(() => {
     if (!orderNumber) return;
@@ -70,8 +111,15 @@ const CheckoutSuccessPage = () => {
 
         loaded = true;
         setOrder(fetched);
-        setCheckoutUrl(payment?.checkoutUrlIsLive === false ? null : payment?.checkoutUrl ?? null);
-        setCanRetryOnline(payment?.provider === 'mercadopago' || payment?.provider === 'stripe' || payment?.provider === 'mock');
+        setCheckoutUrl(
+          payment?.checkoutUrlIsLive === false ? null : (payment?.checkoutUrl ?? null),
+        );
+        setCanRetryOnline(
+          payment?.provider === 'mercadopago' ||
+            payment?.provider === 'stripe' ||
+            payment?.provider === 'culqi' ||
+            payment?.provider === 'mock',
+        );
         setIsCash(payment?.provider === 'cash');
         const localPayment = payment?.provider === 'yape' || payment?.provider === 'plin';
         setIsMobilePayment(localPayment);
@@ -141,7 +189,9 @@ const CheckoutSuccessPage = () => {
     try {
       const result = await checkoutApi.retryPayment(order.orderNumber);
       if (!result.checkoutUrl) throw new Error('No se recibio un enlace de pago');
-      window.location.assign(result.checkoutUrl);
+      window.location.assign(
+        withGuestOrderToken(result.checkoutUrl, order.orderNumber) ?? result.checkoutUrl,
+      );
     } catch (error) {
       toast.error(getApiErrorMessage(error));
       setIsRetryingPayment(false);
@@ -156,11 +206,19 @@ const CheckoutSuccessPage = () => {
     );
   }
 
-  if (isLoading) return <PageLoader />;
+  if (isLoading) return <ModuleLoader />;
 
-  if (order && directPayment) return (
-    <DirectPaymentCheckout order={order} payment={directPayment} onUpdate={setDirectPayment} onReported={() => { forgetPendingOrder(); }} />
-  );
+  if (order && directPayment)
+    return (
+      <DirectPaymentCheckout
+        order={order}
+        payment={directPayment}
+        onUpdate={setDirectPayment}
+        onReported={() => {
+          forgetPendingOrder();
+        }}
+      />
+    );
 
   /**
    * Una sola vista calculada en lugar de cuatro banderas sueltas. Antes, cuando el
@@ -171,7 +229,14 @@ const CheckoutSuccessPage = () => {
    * Solo PENDING_PAYMENT sigue "esperando"; el resto ya avanzo. Un pedido en efectivo
    * nace CONFIRMED y puede estar ya en PREPARING/READY/etc. cuando se reabre esta URL.
    */
-  const view: 'unreachable' | 'refunded' | 'cancelled' | 'decision' | 'manualReview' | 'waiting' | 'confirmed' =
+  const view:
+    | 'unreachable'
+    | 'refunded'
+    | 'cancelled'
+    | 'decision'
+    | 'manualReview'
+    | 'waiting'
+    | 'confirmed' =
     order == null
       ? 'unreachable'
       : order.status === 'REFUNDED'
@@ -181,18 +246,30 @@ const CheckoutSuccessPage = () => {
           : order.status === 'PENDING_PAYMENT'
             ? isMobilePayment
               ? 'manualReview'
-              : gaveUpWaiting
+              : paymentCancelled || gaveUpWaiting
                 ? 'decision'
                 : 'waiting'
             : 'confirmed';
   const isCancelled = view === 'cancelled' || view === 'refunded';
   const isConfirmed = view === 'confirmed';
+  const closedPendingPayment = paymentCancelled && view === 'decision';
 
   return (
-    <div className="mx-auto max-w-lg px-4 py-16">
+    <div className="mx-auto max-w-lg px-4 pb-10 pt-6 sm:py-16">
       {/* El embudo promete tres pasos en carrito y checkout y aqui no cerraba el tercero.
           En un pedido anulado el paso ya no significa nada: seria celebrar un callejon. */}
-      {!isCancelled && <CheckoutStepper current={2} className="mb-7" />}
+      {!isCancelled && !closedPendingPayment && (
+        <>
+          <div className="mb-4 sm:hidden">
+            <p className="text-xs font-semibold text-ink-muted">
+              Paso 3 de 3 <span className="mx-1 text-line">·</span> Confirmación
+            </p>
+          </div>
+          <div className="hidden sm:block">
+            <CheckoutStepper current={2} className="mb-5 max-w-xl sm:mb-7" />
+          </div>
+        </>
+      )}
 
       <Card className="text-center">
         {isConfirmed && <CheckCircle2 className="mx-auto size-12 text-brand-600" />}
@@ -206,7 +283,7 @@ const CheckoutSuccessPage = () => {
           {isConfirmed && 'Pedido confirmado'}
           {view === 'refunded' && 'Pedido reembolsado'}
           {view === 'cancelled' && 'Pedido cancelado'}
-          {view === 'decision' && 'Tu pedido está esperando el pago'}
+          {view === 'decision' && (closedPendingPayment ? 'Pago pendiente' : 'Tu pedido está esperando el pago')}
           {view === 'waiting' && 'Confirmando tu pago...'}
           {view === 'manualReview' && 'Pago enviado a validación'}
           {view === 'unreachable' && 'No pudimos consultar tu pedido ahora mismo'}
@@ -215,15 +292,18 @@ const CheckoutSuccessPage = () => {
         <CardDescription className="mt-2">
           {isConfirmed && 'Ya lo estamos preparando. Te avisaremos cuando salga.'}
           {isCancelled &&
-            (order?.cancelReason ?? 'Consulta el estado de tus pagos y devoluciones en el detalle del pedido.')}
+            (order?.cancelReason ??
+              'Consulta el estado de tus pagos y devoluciones en el detalle del pedido.')}
           {view === 'decision' &&
-            'Todavía no confirmamos el pago; el pedido sigue reservado a tu nombre. Termínalo o cancélalo para liberar el stock, el cupón y el saldo que aparta.'}
+            (closedPendingPayment
+              ? 'Tu pedido sigue reservado. Puedes retomar el pago desde aquí.'
+              : 'Todavía no confirmamos el pago; el pedido sigue reservado a tu nombre. Termínalo o cancélalo para liberar el stock, el cupón y el saldo que aparta.')}
           {view === 'waiting' &&
             (isCash
               ? 'Estamos confirmando tu pedido. No cierres esta página.'
               : 'Estamos esperando la confirmación del banco. No cierres esta página.')}
           {view === 'manualReview' &&
-            'Caja contrastará tu código en Yape o Plin. Cocina recibirá el pedido apenas el movimiento sea aprobado; puedes cerrar esta pantalla y seguirlo desde Mis pedidos.'}
+            'Caja verificará tu código de Yape o Plin. Cocina recibirá tu pedido cuando aprueben el pago. Usa tu enlace seguro para consultar el estado.'}
           {view === 'unreachable' &&
             (loadError ??
               'No logramos contactar con el servidor para leer el estado de tu pedido. Es un problema de conexión, no de tu compra.')}
@@ -236,8 +316,8 @@ const CheckoutSuccessPage = () => {
               <strong className="font-black text-ink">{orderNumber}</strong>
             </p>
             <p className="mt-1.5 text-xs leading-5 text-amber-900">
-              Si te cobraron, el pedido está registrado con este número. Anótalo: con él
-              puedes consultarlo o escribirnos.
+              Si te cobraron, el pedido está registrado con este número. Anótalo: con él puedes
+              consultarlo o escribirnos.
             </p>
           </div>
         )}
@@ -268,7 +348,11 @@ const CheckoutSuccessPage = () => {
           </dl>
         )}
 
-        {isConfirmed && order && <div className="mt-6 text-left"><CakeOrderArCard orderNumber={order.orderNumber} items={order.items} /></div>}
+        {isConfirmed && order && (
+          <div className="mt-6 text-left">
+            <CakeOrderArCard orderNumber={order.orderNumber} items={order.items} />
+          </div>
+        )}
 
         {view === 'decision' ? (
           <div className="mt-6 grid gap-2">
@@ -289,19 +373,21 @@ const CheckoutSuccessPage = () => {
             >
               Cancelar el pedido
             </Button>
-            <Link to={ROUTES.accountOrders} className="mt-1">
+            {closedPendingPayment ? (
+              <Button component={Link} to={ROUTES.menu} variant="ghost">Volver al menú</Button>
+            ) : !isGuest && <Link to={ROUTES.accountOrders} className="mt-1">
               <Button variant="ghost" className="w-full">
                 Ver mis pedidos
               </Button>
-            </Link>
+            </Link>}
           </div>
         ) : view === 'unreachable' ? (
           <div className="mt-6 grid gap-2">
             <Button size="lg" leftIcon={<RefreshCw className="size-4" />} onClick={retry}>
               Reintentar
             </Button>
-            <Button component={Link} to={ROUTES.accountOrders} variant="outline">
-              Ver mis pedidos
+            <Button component={Link} to={isGuest ? ROUTES.menu : ROUTES.accountOrders} variant="outline">
+              {isGuest ? 'Volver al menú' : 'Ver mis pedidos'}
             </Button>
           </div>
         ) : isConfirmed && order ? (
@@ -310,16 +396,16 @@ const CheckoutSuccessPage = () => {
                 un rebote extra justo en el momento de mas ansiedad de toda la compra. */}
             <Button
               component={Link}
-              to={ROUTES.accountOrderDetail(order.orderNumber)}
+              to={isGuest ? ROUTES.guestOrderDetail(encodeURIComponent(order.orderNumber)) : ROUTES.accountOrderDetail(order.orderNumber)}
               size="lg"
               leftIcon={<Truck className="size-4" />}
             >
               Seguir mi pedido
             </Button>
             <div className="flex justify-center gap-3">
-              <Button component={Link} to={ROUTES.accountOrders} variant="outline">
+              {!isGuest && <Button component={Link} to={ROUTES.accountOrders} variant="outline">
                 Ver mis pedidos
-              </Button>
+              </Button>}
               <Button component={Link} to={ROUTES.menu} variant="ghost">
                 Volver al menú
               </Button>
@@ -327,9 +413,9 @@ const CheckoutSuccessPage = () => {
           </div>
         ) : (
           <div className="mt-6 flex justify-center gap-3">
-            <Button component={Link} to={ROUTES.accountOrders} variant="outline">
+            {!isGuest && <Button component={Link} to={ROUTES.accountOrders} variant="outline">
               Ver mis pedidos
-            </Button>
+            </Button>}
             <Button component={Link} to={ROUTES.menu} variant="ghost">
               Volver al menú
             </Button>

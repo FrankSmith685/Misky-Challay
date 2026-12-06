@@ -3,6 +3,7 @@ import type { BuilderGroup } from '@features/builder/types';
 export interface CakePricePreview {
   basePrice: number;
   optionsTotal: number;
+  groupTotals: Array<{ groupId: number; groupName: string; total: number }>;
   theme: { name: string; priceDelta: number } | null;
   unitPrice: number;
   lineTotal: number;
@@ -38,6 +39,7 @@ export function previewCakePrice({
     return null;
 
   let optionsTotal = 0;
+  const groupTotals: CakePricePreview['groupTotals'] = [];
   for (const group of groups) {
     const options = new Map(group.options.map((option) => [option.id, option]));
     const chosen = selections.flatMap((selection) => {
@@ -67,15 +69,20 @@ export function previewCakePrice({
         if (index >= group.freeQuantity)
           charged.set(entry.option.id, (charged.get(entry.option.id) ?? 0) + 1);
       });
+    let groupTotal = 0;
     for (const entry of chosen) {
-      optionsTotal += round2((charged.get(entry.option.id) ?? 0) * round2(entry.price));
+      groupTotal += round2((charged.get(entry.option.id) ?? 0) * round2(entry.price));
     }
+    groupTotal = round2(groupTotal);
+    optionsTotal += groupTotal;
+    groupTotals.push({ groupId: group.id, groupName: group.name, total: groupTotal });
   }
 
   const unitPrice = round2(round2(basePrice) + optionsTotal + (theme?.priceDelta ?? 0));
   return {
     basePrice: round2(basePrice),
     optionsTotal: round2(optionsTotal),
+    groupTotals,
     theme,
     unitPrice,
     lineTotal: round2(unitPrice * quantity),

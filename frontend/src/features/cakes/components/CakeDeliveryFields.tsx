@@ -14,6 +14,7 @@ interface CakeDeliveryFieldsProps {
   onSlotChange: (id: number) => void;
   slotsLoading: boolean;
   slotsError?: string;
+  slotsReason?: string;
   minLeadHours: number;
   dateLabel?: string;
   dateError?: string;
@@ -21,11 +22,12 @@ interface CakeDeliveryFieldsProps {
 }
 
 /** Ubicación y fecha compartidas por la compra directa y la solicitud a medida. */
-export const CakeDeliveryFields = ({ id, branchId, deliveryType, deliveryLabel, onChooseBranch, slots, slotId, onSlotChange, slotsLoading, slotsError, minLeadHours, dateLabel = 'Fecha y hora de entrega', dateError, disabled = false }: CakeDeliveryFieldsProps) => {
+export const CakeDeliveryFields = ({ id, branchId, deliveryType, deliveryLabel, onChooseBranch, slots, slotId, onSlotChange, slotsLoading, slotsError, slotsReason, minLeadHours, dateLabel, dateError, disabled = false }: CakeDeliveryFieldsProps) => {
   const selectedId = slots.some((slot) => slot.id === slotId) ? slotId : null;
   const hint = !branchId ? 'Elige una dirección o un taller para consultar los horarios.'
     : slotsLoading ? 'Buscando los horarios disponibles…'
-      : !slots.length ? 'No hay horarios disponibles. Prueba otra ubicación.'
+      : slotsReason ? undefined
+        : !slots.length ? 'No hay horarios disponibles. Prueba otra ubicación.'
         : `Pide con al menos ${minLeadHours} horas de anticipación.`;
 
   return <div className="min-w-0 space-y-5">
@@ -37,6 +39,15 @@ export const CakeDeliveryFields = ({ id, branchId, deliveryType, deliveryLabel, 
       </div>
       <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={onChooseBranch} className="w-full sm:w-auto">{branchId ? 'Cambiar ubicación' : 'Elegir ubicación'}</Button>
     </div>
-    <div><p className="mb-2 text-sm font-semibold text-ink">{dateLabel}</p><DeliverySlotCalendar id={id} slots={slots} value={selectedId} disabled={disabled || !branchId || slotsLoading} onChange={onSlotChange} hint={hint} error={dateError || slotsError} /></div>
+    <div>
+      <p className="mb-2 text-sm font-semibold text-ink">{dateLabel ?? `Fecha y hora de ${deliveryType === 'PICKUP' ? 'recojo' : 'entrega'}`}</p>
+      <DeliverySlotCalendar id={id} deliveryType={deliveryType} slots={slots} value={selectedId} disabled={disabled || !branchId || slotsLoading} onChange={onSlotChange} hint={hint} error={dateError || slotsError} emptyMessage={slotsReason} />
+      {slotsReason && deliveryType === 'DELIVERY' && !slotsLoading && !slots.length && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-field border border-amber-200 bg-amber-50 p-3">
+          <p className="text-xs leading-5 text-amber-900">Puedes cambiar la modalidad y revisar los talleres disponibles.</p>
+          <Button type="button" size="sm" variant="outline" onClick={onChooseBranch}>Cambiar entrega o recojo</Button>
+        </div>
+      )}
+    </div>
   </div>;
 };

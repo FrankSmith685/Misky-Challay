@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '@components/ui/Button';
+import { StickyActionBar } from '@components/ui/StickyActionBar';
 import { useAppSelector } from '@app/hooks';
 import { ROUTES } from '@constants/routes';
 import { formatCurrency, formatDate } from '@lib/format';
@@ -25,6 +26,7 @@ import type { CakeProfile, DesignBrief } from '../cakes.service';
 import type { CakeBuilderState } from '../hooks/useCakeBuilder';
 import type { CakePreviewShareInput, CakePreviewSnapshot } from '../cakePreview.service';
 import { CakeOptionCard } from './CakeOptionCard';
+import { CakeOptionsPanel } from './CakeOptionsPanel';
 import { cakeDesignForNewReference, defaultCakeVisualDesign } from '../utils/cakeVisualDesign';
 import { prepareCakeReference } from '../utils/prepareCakeReference';
 
@@ -121,6 +123,7 @@ const CakeDesignWizard = ({
   const profilePhone = useAppSelector((state) => state.auth.user?.phone);
   const whatsappAvailable = Boolean(whatsappNumber(profilePhone));
   const [step, setStep] = useState(0);
+  const [activeGroupId, setActiveGroupId] = useState<number | null>(null);
   const [occasion, setOccasion] = useState(prefill?.request.brief?.occasion ?? '');
   const [theme, setTheme] = useState(prefill?.request.brief?.theme ?? '');
   const [style, setStyle] = useState(prefill?.request.brief?.style ?? '');
@@ -300,6 +303,7 @@ const CakeDesignWizard = ({
   };
 
   return (
+    <>
     <section className="mt-6 overflow-hidden rounded-3xl border border-brand-200 bg-white shadow-e2">
       <header className="bg-gradient-to-br from-brand-900 via-brand-800 to-brand-600 p-5 text-white sm:p-7">
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -356,7 +360,10 @@ const CakeDesignWizard = ({
                     <button
                       type="button"
                       key={entry.id}
-                      onClick={() => builder.setVariantId(entry.id)}
+                      onClick={() => {
+                        builder.setVariantId(entry.id);
+                        setActiveGroupId(null);
+                      }}
                       className={`rounded-2xl border p-4 text-left transition ${builder.variantId === entry.id ? 'border-brand-700 bg-brand-50 ring-1 ring-brand-700' : 'border-line hover:border-brand-300'}`}
                     >
                       <span className="block font-black text-ink">{entry.name}</span>
@@ -373,6 +380,7 @@ const CakeDesignWizard = ({
                   ))}
                 </div>
               </div>
+              <div className="hidden lg:grid gap-6">
               {builder.config?.groups.map((group) => (
                 <div key={group.id}>
                   <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
@@ -382,7 +390,7 @@ const CakeDesignWizard = ({
                         <p className="mt-1 text-xs text-ink-muted">{group.description}</p>
                       )}
                     </div>
-                    <span className="rounded-full bg-surface-muted px-2.5 py-1 text-[11px] font-bold text-ink-muted">
+                    <span className="rounded-full bg-surface-muted px-2.5 py-1 text-label font-bold text-ink-muted">
                       {group.minSelection
                         ? `Elige ${group.minSelection} a ${group.maxSelection}`
                         : 'Opcional'}
@@ -408,6 +416,15 @@ const CakeDesignWizard = ({
                   </div>
                 </div>
               ))}
+              </div>
+              <div className="lg:hidden">
+                <CakeOptionsPanel
+                  builder={builder}
+                  activeGroupId={activeGroupId}
+                  onGroupChange={setActiveGroupId}
+                  priceScale={1}
+                />
+              </div>
             </div>
           )}
           {step === 1 && (
@@ -536,7 +553,7 @@ const CakeDesignWizard = ({
                   maxLength={1200}
                   rows={3}
                   className="mt-2 w-full rounded-xl border border-line p-3 font-normal"
-                  placeholder="Restricciones, alergias, colores que debemos evitar, etc."
+                  placeholder="Restricciones, colores que debemos evitar, etc."
                 />
               </label>
             </div>
@@ -628,7 +645,7 @@ const CakeDesignWizard = ({
                         >
                           <X className="size-4" />
                         </button>
-                        <p className="truncate px-2 py-1 text-[10px] font-semibold text-ink-muted">
+                        <p className="truncate px-2 py-1 text-label-xs font-semibold text-ink-muted">
                           {reference.name}
                         </p>
                         <button
@@ -642,7 +659,7 @@ const CakeDesignWizard = ({
                             setVisualDesign(cakeDesignForNewReference);
                             setShow3d(true);
                           }}
-                          className="min-h-9 w-full border-t border-line bg-brand-50 px-1 text-[11px] font-semibold text-brand-800"
+                          className="min-h-9 w-full border-t border-line bg-brand-50 px-1 text-label font-semibold text-brand-800"
                         >
                           {index === 0 ? 'En el modelo 3D' : 'Usar en 3D'}
                         </button>
@@ -695,7 +712,19 @@ const CakeDesignWizard = ({
               {localError || error}
             </p>
           )}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5">
+          <details className="rounded-2xl border border-brand-100 bg-brand-50/50 p-4 lg:hidden">
+            <summary className="cursor-pointer text-sm font-black text-brand-900">Ver resumen de tu idea</summary>
+            <div className="mt-3 grid gap-2 text-xs leading-5 text-ink-muted">
+              <p><strong className="text-ink">Producto:</strong> {product.name}</p>
+              <p><strong className="text-ink">Presentación:</strong> {builder.variant?.name ?? 'Por elegir'}</p>
+              {occasion && <p><strong className="text-ink">Ocasión:</strong> {occasion}</p>}
+              {theme && <p><strong className="text-ink">Tema:</strong> {theme}</p>}
+              {style && <p><strong className="text-ink">Estilo:</strong> {style}</p>}
+              {colors.length > 0 && <p><strong className="text-ink">Colores:</strong> {colors.join(', ')}</p>}
+              {selectedSlot && <p><strong className="text-ink">Fecha:</strong> {formatDate(selectedSlot.startsAt)}</p>}
+            </div>
+          </details>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5 lg:mt-0">
             <Button
               variant="outline"
               disabled={step === 0 || busy}
@@ -720,7 +749,7 @@ const CakeDesignWizard = ({
             )}
           </div>
         </div>
-        <aside className="h-fit rounded-2xl border border-line bg-surface-muted/45 p-4 lg:sticky lg:top-28">
+        <aside className="hidden h-fit rounded-2xl border border-line bg-surface-muted/45 p-4 lg:block lg:sticky lg:top-28">
           <p className="text-xs font-black uppercase tracking-widest text-brand-700">
             Tu idea hasta ahora
           </p>
@@ -831,7 +860,7 @@ const CakeDesignWizard = ({
                 </Suspense>
               </div>
             )}
-            <p className="mt-2 text-[11px] leading-4 text-ink-muted">
+            <p className="mt-2 text-label leading-4 text-ink-muted">
               La vista 3D es una referencia visual opcional. El tema escrito y las notas se envían
               de forma privada junto con tu solicitud.
             </p>
@@ -839,6 +868,26 @@ const CakeDesignWizard = ({
         </aside>
       </div>
     </section>
+    <StickyActionBar hideFrom="lg" maxWidth="2xl">
+      <Button
+        variant="outline"
+        disabled={step === 0 || busy}
+        onClick={() => setStep((current) => Math.max(0, current - 1))}
+        className="min-w-0 flex-1"
+      >
+        <ChevronLeft className="mr-1 size-4" /> Atrás
+      </Button>
+      {step < 2 ? (
+        <Button disabled={busy} onClick={continueStep} className="min-w-0 flex-1">
+          Continuar <ChevronRight className="ml-1 size-4" />
+        </Button>
+      ) : (
+        <Button disabled={busy} isLoading={busy} onClick={() => void submit()} className="min-w-0 flex-1">
+          {authenticated ? 'Enviar solicitud' : 'Ingresar y enviar'}
+        </Button>
+      )}
+    </StickyActionBar>
+    </>
   );
 };
 

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { customerOrderDetails } from '../catalog/customerDetails';
 import {
   experiencePricing,
   type ExperienceSelection,
@@ -6,10 +6,9 @@ import {
 import crypto from 'node:crypto';
 import { Op, Transaction } from 'sequelize';
 import {
-  Allergen,
+
   CakeProductProfile,
   CakeTheme,
-  CakeDesignQuote,
   Coupon,
   CouponRedemption,
   DeliverySlot,
@@ -62,7 +61,7 @@ import {
 } from '@modules/pricing/pricing.service';
 import { getPaymentProvider } from '@integrations/payments';
 import { walletService } from '@modules/plans/wallet.service';
-import { confirmCashOrder, confirmPaidOrder, openOrderCheckoutSession } from '@modules/payments/payments.service';
+import { checkoutUrlWithGuestAccess, confirmCashOrder, confirmPaidOrder, openOrderCheckoutSession } from '@modules/payments/payments.service';
 import { inventoryService } from '@modules/operations/inventory.service';
 import { cakeProductionService, dayInLima } from '@modules/cakes/cakeProduction.service';
 import { cakeDesignService } from '@modules/cakes/cakeDesign.service';
@@ -72,7 +71,10 @@ import { settingsService } from '@modules/settings/settings.service';
 import { checkoutTermsService } from '@modules/settings/checkoutTerms.service';
 import { cakeOrderImagesService } from '@modules/cakes/cakeOrderImages.service';
 import { buildOrderItemSnapshot } from './orderItemSnapshot';
+import { assertPriceConfirmation, type PriceConfirmation } from './priceConfirmation';
 import { carTransport } from '@modules/delivery/carTransport.service';
+import { createGuestAccessCredentials } from '@modules/orders/guestAccess';
+import { paymentNotifications } from '@modules/communications/paymentNotifications.service';
 
 export interface CheckoutAddress {
   label?: string;
@@ -85,6 +87,7 @@ export interface CheckoutAddress {
 }
 
 export interface CheckoutInput {
+  priceConfirmation?: PriceConfirmation;
   /** Trusted internal context for rescheduling an existing reservation. Never accepted from HTTP. */
   existingOrder?: Order;
   experience?: ExperienceSelection;
@@ -112,6 +115,7 @@ export interface CheckoutInput {
   gift?: { recipientName: string; recipientPhone?: string; hidePrices: boolean; message?: string };
   contactName?: string | null;
   contactPhone?: string | null;
+  contactEmail?: string | null;
   whatsappOptIn?: boolean;
   termsAccepted?: boolean;
   termsVersion?: number;
@@ -135,17 +139,24 @@ interface ResolvedDestination {
   extraDeliveryFee?: number;
 }
 
-type CheckoutProductTiming = Pick<Product, 'id' | 'preparationMode'>;
+type CheckoutProductTiming = Pick<Product, 'id' | 'name' | 'preparationMode'>;
 
 const loadProductTiming = async (productIds: number[]): Promise<Map<number, CheckoutProductTiming>> => {
   const ids = [...new Set(productIds)];
   if (!ids.length) return new Map();
   const products = await Product.findAll({
     where: { id: ids },
-    attributes: ['id', 'preparationMode'],
+    attributes: ['id', 'name', 'preparationMode'],
   });
   return new Map(products.map((product) => [product.id, product]));
 };
+
+const productNamesFor = (products: Map<number, CheckoutProductTiming>, productIds: Iterable<number>) =>
+  [...new Set([...productIds].map((id) => products.get(id)?.name).filter((name): name is string => Boolean(name)))];
+
+const withAffectedProducts = (message: string, names: string[]) => names.length
+  ? `${message} Productos afectados: ${names.map((name) => `«${name}»`).join(', ')}.`
+  : message;
 
 /**
  * La fecha se decide por la forma de preparacion del producto, no por la
@@ -348,31 +359,19 @@ const assertCakeSchedule = async (input: CheckoutInput, branchId: number): Promi
   });
   if (!slot || new Date() > slot.orderCutoffAt)
     throw ApiError.unprocessable('La franja elegida ya no esta disponible');
-  const capacity = await cakeProductionService.availability(branchId, linesToProduce, slot.startsAt);
+  const capacity = await cakeProductionService.availability(branchId, linesToProduce, slot.startsAt).catch((error: unknown) => {
+    if (error instanceof ApiError && error.statusCode < 500) {
+      const { productIds = [] } = (error.details ?? {}) as { productIds?: number[] };
+      throw new ApiError(error.statusCode, withAffectedProducts(error.message, productNamesFor(products, productIds)), error.code, error.details);
+    }
+    throw error;
+  });
   if (!capacity.available) {
     const missing = capacity.stations.find((entry) => !entry.available);
     throw ApiError.unprocessable(
-      `No hay capacidad de ${missing?.station ?? 'produccion'} para el ${missing?.workDate ?? 'dia elegido'}`,
+      withAffectedProducts('No hay cupo de preparación para esa fecha.', productNamesFor(products, missing?.productIds ?? [])),
     );
   }
-};
-
-/** Alergenos declarados de cada producto, para el snapshot del pedido (RN-009, RN-017). */
-const loadAllergenCodes = async (productIds: number[]): Promise<Map<number, string[]>> => {
-  const products = await Product.findAll({
-    where: { id: productIds },
-    include: [{ model: Allergen, as: 'allergens', through: { attributes: [] } }],
-  });
-
-  const map = new Map<number, string[]>();
-  products.forEach((product) => {
-    const allergens = (product.get('allergens') as Allergen[] | undefined) ?? [];
-    map.set(
-      product.id,
-      allergens.map((allergen) => allergen.code),
-    );
-  });
-  return map;
 };
 
 export const checkoutService = {
@@ -403,6 +402,17 @@ export const checkoutService = {
     );
     const days = Math.min(60, Math.max(45, Math.ceil(leadHours / 24) + 7));
     const reasons = new Map<string, string>();
+    const productsByReason = new Map<string, Set<number>>();
+    const recordProductReason = (code: string, message: string, productIds: number[]) => {
+      reasons.set(code, message);
+      const ids = productsByReason.get(code) ?? new Set<number>();
+      for (const id of productIds) ids.add(id);
+      productsByReason.set(code, ids);
+    };
+    const leadProductIds = [
+      ...profiles.filter((profile) => profile.minLeadHours === leadHours).map((profile) => profile.productId),
+      ...themes.filter((theme) => theme.minLeadHours === leadHours).map((theme) => theme.productId),
+    ].filter((id) => productionProductIds.has(id));
     const needsCar = await carTransport.requiresCar(
       input.items.map((item) => item.productId),
       input.deliveryType,
@@ -451,7 +461,10 @@ export const checkoutService = {
     for (const slot of candidates) {
       const ownSlot = input.existingOrder?.deliverySlotId === slot.id;
       if (!ownSlot && slot.startsAt.getTime() < Date.now() + leadHours * 3600000) {
-        reasons.set('LEAD_TIME', `Este pedido requiere ${leadHours} horas de anticipación.`);
+        const message = digital?.minLeadHours === leadHours
+          ? `El adicional «${digital.name}» requiere ${leadHours} horas de anticipación.`
+          : `Este pedido requiere ${leadHours} horas de anticipación.`;
+        recordProductReason('LEAD_TIME', message, leadProductIds);
         continue;
       }
       if (!geoService.slotWithinSchedule(branch, slot)) {
@@ -502,19 +515,20 @@ export const checkoutService = {
               input.existingOrder?.id,
             );
             capacity = result.available;
-            if (!capacity)
-              reasons.set(
-                result.stations.some((item) => !item.configured)
-                  ? 'PRODUCTION_UNCONFIGURED'
-                  : 'PRODUCTION_CAPACITY',
-                result.stations.some((item) => !item.configured)
-                  ? 'Falta configurar la capacidad de producción para estas fechas.'
-                  : 'La producción de estas fechas ya está comprometida.',
+            if (!capacity) {
+              const blocked = result.stations.filter((station) => !station.available);
+              const unconfigured = blocked.some((station) => !station.configured);
+              recordProductReason(
+                unconfigured ? 'PRODUCTION_UNCONFIGURED' : 'PRODUCTION_CAPACITY',
+                unconfigured ? 'Aún no hay preparación habilitada para estas fechas.' : 'La preparación está sin cupo en estas fechas.',
+                blocked.flatMap((station) => station.productIds ?? []),
               );
+            }
           } catch (error) {
             if (!(error instanceof ApiError) || error.statusCode >= 500) throw error;
             capacity = false;
-            reasons.set('PRODUCT_REQUIREMENTS', error.message);
+            const { productIds = [] } = (error.details ?? {}) as { productIds?: number[] };
+            recordProductReason('PRODUCT_REQUIREMENTS', 'Esta selección no se puede preparar para las fechas consultadas.', productIds);
           }
           productionByDate.set(date, capacity);
         }
@@ -531,7 +545,10 @@ export const checkoutService = {
     return {
       branchId: branch.id,
       slots,
-      reasons: slots.length ? [] : [...reasons].map(([code, message]) => ({ code, message })),
+      reasons: slots.length ? [] : [...reasons].map(([code, message]) => ({
+        code,
+        message: withAffectedProducts(message, productNamesFor(products, productsByReason.get(code) ?? [])),
+      })),
       leadHours,
       days,
     };
@@ -652,16 +669,18 @@ export const checkoutService = {
    * firmado del proveedor lo pasa a CONFIRMED (RN-014).
    */
   async place(input: CheckoutInput) {
-    // La ruta ya exige sesion; esto lo vuelve a comprobar aqui porque de `userId`
-    // dependen la idempotencia por dueno, el limite de usos del cupon y el saldo:
-    // si algun dia se llamara al servicio desde otro sitio, debe fallar, no crear
-    // un pedido huerfano.
-    if (!input.userId) {
-      throw ApiError.unauthorized('Inicia sesion para confirmar tu pedido');
+    const isGuest = !input.userId;
+    if (isGuest) {
+      if (!input.contactName?.trim() || input.contactName.trim().length < 2)
+        throw ApiError.badRequest('Ingresa tu nombre completo');
+      if (!input.contactEmail || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(input.contactEmail.trim()))
+        throw ApiError.badRequest('Ingresa un correo electrónico válido');
+      if (!/^\d{9}$/.test((input.contactPhone ?? '').replace(/\D/g, '')))
+        throw ApiError.badRequest('Ingresa un celular peruano de 9 dígitos');
     }
     if (input.whatsappOptIn) {
-      const user = await User.findByPk(input.userId);
-      if (!whatsappRecipient(user?.phone))
+      const user = input.userId ? await User.findByPk(input.userId) : null;
+      if (!whatsappRecipient(user?.phone ?? input.contactPhone))
         throw ApiError.unprocessable(
           'Agrega un celular válido a tu perfil para recibir avisos por WhatsApp',
         );
@@ -670,7 +689,7 @@ export const checkoutService = {
     // La clave que llega del cliente se deriva con su dueno y su ambito antes de
     // tocar la base: sin esto, el indice es global y una clave adivinada devuelve
     // el pedido de otra persona con su total y su enlace de pago.
-    const idempotencyKey = deriveIdempotencyKey('order', input.userId, input.idempotencyKey);
+    const idempotencyKey = deriveIdempotencyKey('order', input.userId ?? null, input.idempotencyKey);
 
     // RN-015: si esta clave ya creo un pedido, se devuelve el mismo (no se duplica).
     const existing = await Order.findOne({ where: { idempotencyKey } });
@@ -680,8 +699,19 @@ export const checkoutService = {
         order: [['id', 'DESC']],
       });
 
-      return { order: existing, payment, checkoutUrl: payment?.checkoutUrl ?? null, reused: true };
+      const guestAccess = isGuest ? createGuestAccessCredentials() : null;
+      if (guestAccess) {
+        existing.guestAccessTokenHash = guestAccess.hash;
+        existing.guestAccessTokenExpiresAt = guestAccess.expiresAt;
+        await existing.save();
+      }
+      const checkoutUrl = existing.status === ORDER_STATUS.CANCELLED || payment?.provider === PAYMENT_PROVIDER.STRIPE
+        ? null
+        : checkoutUrlWithGuestAccess(payment?.checkoutUrl ?? null, payment?.provider, guestAccess?.token);
+      return { order: existing, payment, checkoutUrl, reused: true, guestAccessToken: guestAccess?.token };
     }
+
+    const guestAccess = isGuest ? createGuestAccessCredentials() : null;
 
     const destination = await resolveDestination(input);
     if (input.serviceMode === SERVICE_MODE.ASAP && !destination.isOpenNow) {
@@ -710,6 +740,8 @@ export const checkoutService = {
       input.deliverySlotId,
     );
 
+    assertPriceConfirmation(input.priceConfirmation, quote, cakePlan);
+
     if (!quote.meetsMinimum) {
       throw ApiError.unprocessable(
         `El pedido minimo para tu zona es S/ ${quote.minimumOrder.toFixed(2)}`,
@@ -735,7 +767,7 @@ export const checkoutService = {
       !/^[^@\s]+@testuser\.com$/i.test(input.userEmail)
     ) {
       throw ApiError.unprocessable(
-        'Para probar Mercado Pago, inicia sesión en Misky Challay con el correo de la cuenta compradora de prueba (@testuser.com)',
+        'Para probar Mercado Pago, usa el correo de una cuenta compradora de prueba (@testuser.com) como correo de contacto del pedido.',
       );
     }
 
@@ -747,8 +779,6 @@ export const checkoutService = {
           : null;
     let directSnapshot: DirectPaymentSnapshot | undefined;
     if (mobileProvider && quote.grandTotal > 0) {
-      if (!input.userId)
-        throw ApiError.unauthorized('Inicia sesión para registrar y seguir tu pago directo');
       const localPayments = await settingsService.getLocalPaymentSettings();
       directSnapshot = directPaymentsService.snapshot(mobileProvider, localPayments);
     }
@@ -801,10 +831,6 @@ export const checkoutService = {
       );
     }
 
-    const allergensByProduct = await loadAllergenCodes([
-      ...new Set(input.items.map((item) => item.productId)),
-    ]);
-
     // --- Transaccion: pedido + lineas + descuentos + reserva de cupo ---
     const order = await sequelize.transaction(async (transaction) => {
       const termsAcceptanceJson = await checkoutTermsService.accept(input, transaction);
@@ -834,9 +860,14 @@ export const checkoutService = {
           scheduledAt,
           status: ORDER_STATUS.PENDING_PAYMENT,
           addressSnapshotJson: destination.addressSnapshot,
-          giftJson: input.gift ? { ...input.gift, token: randomUUID() } : null,
+          // El enlace del regalo se genera al confirmar el pago. Mientras el
+          // pedido siga pendiente no existe una ficha pública para compartir.
+          giftJson: input.gift ? { ...input.gift } : null,
           contactName: input.gift?.recipientName ?? input.contactName ?? null,
           contactPhone: input.gift?.recipientPhone || input.contactPhone || null,
+          contactEmail: input.userEmail ?? input.contactEmail ?? null,
+          guestAccessTokenHash: guestAccess?.hash ?? null,
+          guestAccessTokenExpiresAt: guestAccess?.expiresAt ?? null,
           whatsappOptInAt: input.whatsappOptIn ? new Date() : null,
           termsAcceptanceJson,
           subtotal: quote.subtotal,
@@ -884,8 +915,11 @@ export const checkoutService = {
       // Lineas con snapshot inmutable (RN-017)
       for (let index = 0; index < quote.items.length; index += 1) {
         const line = quote.items[index];
-        const source = input.items[index];
         const product = await Product.findByPk(line.productId, { transaction });
+        const supplied = input.items[index];
+        const source = supplied && product && !supplied.designQuoteId && !supplied.themeId
+          ? { ...supplied, ...customerOrderDetails(product, supplied) }
+          : supplied;
 
         const lineDiscount = lineDiscounts[index] ?? 0;
         const lineGross = round2(Math.max(0, line.lineTotal - lineDiscount));
@@ -910,18 +944,7 @@ export const checkoutService = {
             lineTotal: line.lineTotal,
             taxableBase: lineTax.base,
             taxTotal: lineTax.tax,
-            allergenSnapshotJson: source?.designQuoteId
-              ? ((await CakeDesignQuote.findByPk(source.designQuoteId, { transaction }))
-                  ?.allergenCodesJson ??
-                allergensByProduct.get(line.productId) ??
-                [])
-              : [
-                  ...new Set([
-                    ...(allergensByProduct.get(line.productId) ?? []),
-                    ...(line.theme?.allergens ?? []),
-                    ...(line.allergenCodes ?? []),
-                  ]),
-                ],
+
             designDetailsJson: source?.designDetails
               ? { ...source.designDetails, originalInstructions: source.specialInstructions ?? '' }
               : null,
@@ -1106,6 +1129,7 @@ export const checkoutService = {
           transaction,
           undefined,
           input.mobilePayment ?? undefined,
+          guestAccess?.token,
         );
       }
 
@@ -1157,18 +1181,18 @@ export const checkoutService = {
         );
       });
 
-      return { order, payment: walletPayment, checkoutUrl: null, reused: false };
+      return { order, payment: walletPayment, checkoutUrl: null, reused: false, guestAccessToken: guestAccess?.token };
     }
 
     // The order and pending direct payment already exist atomically. Transfer comes next.
     if (mobileProvider) {
       const payment = await Payment.findOne({ where: { idempotencyKey } });
-      return { order, payment, checkoutUrl: null, reused: false };
+      return { order, payment, checkoutUrl: null, reused: false, guestAccessToken: guestAccess?.token };
     }
 
     if (input.paymentMethod === PAYMENT_METHOD.CASH) {
       const payment = await Payment.findOne({ where: { idempotencyKey } });
-      return { order, payment, checkoutUrl: null, reused: false };
+      return { order, payment, checkoutUrl: null, reused: false, guestAccessToken: guestAccess?.token };
     }
 
     /*
@@ -1200,9 +1224,13 @@ export const checkoutService = {
     try {
       const checkoutUrl = await openOrderCheckoutSession(order, payment, {
         client: input.client,
-        customerEmail: input.userEmail,
+        customerEmail: input.userEmail ?? input.contactEmail,
+        guestAccessToken: guestAccess?.token,
       });
-      return { order, payment, checkoutUrl, reused: false };
+      if (guestAccess?.token && input.contactEmail) {
+        await paymentNotifications.record(order, payment, 'PAYMENT_PENDING', undefined, { guestAccessToken: guestAccess.token });
+      }
+      return { order, payment, checkoutUrl, reused: false, guestAccessToken: guestAccess?.token };
     } catch (error) {
       // `openOrderCheckoutSession` ya dejo el cobro en FAILED con su motivo y su
       // PaymentAttempt: aqui solo queda matar el pedido recien nacido para que no

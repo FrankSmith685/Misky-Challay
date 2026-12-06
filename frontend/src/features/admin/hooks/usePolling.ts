@@ -43,7 +43,7 @@ export interface PollingState<T> {
  * Ignorarlo sigue siendo valido; solo se pierde el aborto en red.
  */
 export const usePolling = <T>(
-  fetcher: (signal: AbortSignal) => Promise<T>,
+  fetcher: ((signal: AbortSignal) => Promise<T>) | null,
   intervalMs = 5000,
 ): PollingState<T> => {
   const [data, setData] = useState<T | null>(null);
@@ -68,7 +68,8 @@ export const usePolling = <T>(
     setData(null);
     setError(null);
     setLastSuccessAt(null);
-    setIsLoading(true);
+    setIsLoading(fetcher !== null);
+    if (!fetcher) return;
 
     const run = async (manual: boolean) => {
       if (cancelled) return;

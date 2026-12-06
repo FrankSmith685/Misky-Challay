@@ -25,8 +25,8 @@ MobileDevice.init({
   isActive: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
   lastSeenAt: { type: DataTypes.DATE, allowNull: false },
   lastSuccessAt: { type: DataTypes.DATE, allowNull: true },
-  createdAt: DataTypes.DATE,
-  updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false },
+  updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'MobileDevice', tableName: 'mobile_devices', indexes: [{ name: 'idx_mobile_devices_user_active', fields: ['user_id', 'is_active'] }, { name: 'idx_mobile_devices_device_id', fields: ['device_id'] }] });
 
 export default MobileDevice;

@@ -73,6 +73,7 @@ CommunicationSetting.init(
     sequelize,
     modelName: 'CommunicationSetting',
     tableName: 'communication_settings',
+    indexes: [{ name: 'idx_communication_settings_version', fields: ['version'] }],
   },
 );
 

@@ -21,7 +21,9 @@ import { pricingService } from '../modules/pricing/pricing.service';
 import { customizationService } from '../modules/customization/customization.service';
 import { plansService } from '../modules/plans/plans.service';
 import { walletService } from '../modules/plans/wallet.service';
+import { settingsService } from '../modules/settings/settings.service';
 import { quoteSchema, placeSchema } from '../modules/checkout/checkout.validation';
+import { createGuestAccessCredentials } from '../modules/orders/guestAccess';
 
 afterEach(() => mock.restoreAll());
 const request = { user: { sub: 8, branchIds: [2], isSuperAdmin: false } } as Request;
@@ -173,6 +175,22 @@ test('la consulta privada por cliente busca simultáneamente pedido y propietari
     userId: 42,
   });
 });
+test('el invitado puede acceder a la experiencia únicamente con la credencial de su pedido', async () => {
+  const credentials = createGuestAccessCredentials();
+  mock.method(Order, 'findOne', async () => ({
+    id: 4,
+    userId: null,
+    guestAccessTokenHash: credentials.hash,
+    guestAccessTokenExpiresAt: credentials.expiresAt,
+  }));
+  const experience = project();
+  const lookup = mock.method(ExperienceProject, 'findOne', async () => experience);
+  await assert.rejects(experienceService.customer('PEDIDO-INVITADO', null));
+  await assert.rejects(experienceService.customer('PEDIDO-INVITADO', null, undefined, 'credencial-incorrecta'));
+  assert.equal(lookup.mock.callCount(), 0);
+  const result = await experienceService.customer('PEDIDO-INVITADO', null, undefined, credentials.token);
+  assert.equal(result.project, experience);
+});
 test('el estudio respeta el alcance de la sede', async () => {
   mock.method(ExperienceProject, 'findByPk', async () => project());
   mock.method(Order, 'findByPk', async () => ({ branchId: 99 }));
@@ -294,6 +312,7 @@ test('no se pueden incorporar archivos privados de otro pedido ni convertirlos e
 });
 test('el adicional suma al total y al IGV, pero no recibe el descuento destinado a productos', async () => {
   mock.method(CakeProductProfile, 'findByPk', async () => ({ isActive: true }));
+  mock.method(settingsService, 'getBusinessInfo', async () => ({ taxRate: 0.18, currency: 'PEN' }));
   mock.method(customizationService, 'quote', async () => ({
     productId: 1,
     variantId: 1,

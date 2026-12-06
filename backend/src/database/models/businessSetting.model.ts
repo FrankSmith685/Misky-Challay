@@ -6,6 +6,7 @@ import {
   Model,
 } from 'sequelize';
 import { sequelize } from '../connection';
+import type { BusinessSocialLink } from '@modules/settings/socialLinks';
 
 /** Perfil legal y de contacto editable por el superadmin. Existe una sola fila (id=1). */
 export class BusinessSetting extends Model<
@@ -20,6 +21,7 @@ export class BusinessSetting extends Model<
   declare phone: string;
   declare email: string;
   declare supportEmail: string;
+  declare socialLinksJson: CreationOptional<BusinessSocialLink[] | null>;
   declare complaintResponseDays: number;
   declare timeZone: string;
   declare currency: string;
@@ -41,6 +43,7 @@ BusinessSetting.init(
     phone: { type: DataTypes.STRING(30), allowNull: false },
     email: { type: DataTypes.STRING(160), allowNull: false },
     supportEmail: { type: DataTypes.STRING(160), allowNull: false },
+    socialLinksJson: { field: 'social_links_json', type: DataTypes.JSON, allowNull: true },
     complaintResponseDays: { type: DataTypes.TINYINT.UNSIGNED, allowNull: false, defaultValue: 15 },
     timeZone: { field: 'time_zone', type: DataTypes.STRING(64), allowNull: false, defaultValue: 'America/Lima' },
     currency: { type: DataTypes.CHAR(3), allowNull: false, defaultValue: 'PEN' },
@@ -55,6 +58,7 @@ BusinessSetting.init(
     sequelize,
     modelName: 'BusinessSetting',
     tableName: 'business_settings',
+    indexes: [{ name: 'idx_business_settings_version', fields: ['version'] }],
   },
 );
 

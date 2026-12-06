@@ -29,7 +29,9 @@ export const ENDPOINTS = {
     password: '/account/password',
     foodPreferences: '/account/food-preferences',
     notifications: '/account/notifications',
+    notification: (id: number | string) => `/account/notifications/${id}`,
     notificationsRead: '/account/notifications/read',
+    notificationsReadClear: '/account/notifications/read',
     availabilityAlerts: '/account/availability-alerts',
     addresses: '/account/addresses',
     address: (id: number | string) => `/account/addresses/${id}`,
@@ -40,8 +42,6 @@ export const ENDPOINTS = {
 
   catalog: {
     categories: '/catalog/categories',
-    allergens: '/catalog/allergens',
-    dietaryTags: '/catalog/dietary-tags',
     products: '/catalog/products',
     product: (slug: string) => `/catalog/products/${slug}`,
   },
@@ -65,7 +65,9 @@ export const ENDPOINTS = {
 
   orders: {
     root: '/orders',
+    removeHistory: '/orders/history',
     detail: (id: number | string) => `/orders/${id}`,
+    remove: (id: number | string) => `/orders/${id}`,
     cancel: (id: number | string) => `/orders/${id}/cancel`,
     repeat: (id: number | string) => `/orders/${id}/repeat`,
   },
@@ -79,8 +81,9 @@ export const ENDPOINTS = {
   },
 
   payments: {
-    /** Solo desarrollo: simulador de pago mientras no haya claves de Stripe. */
+    /** Solo desarrollo: simulador de pago mientras no haya una pasarela configurada. */
     simulate: '/payments/dev/simulate',
+    culqiCharge: (paymentId: number | string) => `/payments/${paymentId}/culqi/charge`,
   },
 
   settings: {

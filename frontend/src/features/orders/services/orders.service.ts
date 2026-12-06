@@ -3,6 +3,7 @@ import { api } from '@services/api/client';
 import { ENDPOINTS } from '@services/api/endpoints';
 import type { ApiSuccess } from '@/types/api';
 import type { OrderDetail, OrderWithPayment } from '@features/checkout/types';
+import { guestOrderConfig } from '@features/checkout/services/checkout.service';
 import { announceOrderChanged } from '../orderChanged';
 
 /**
@@ -39,30 +40,59 @@ export const ordersApi = {
   async detail(orderNumber: string): Promise<OrderWithPayment> {
     const { data } = await api.get<ApiSuccess<OrderWithPayment>>(
       ENDPOINTS.orders.detail(orderNumber),
+      guestOrderConfig(orderNumber),
+    );
+    announceOrderChanged(data.data.order);
+    return data.data;
+  },
+
+  /**
+   * Consulta la pasarela cuando un webhook todavía no ha actualizado el pedido.
+   * El backend aplica la operación de forma idempotente: si ya está pagado no
+   * crea otro cobro ni vuelve a confirmar el pedido.
+   */
+  async reconcilePayment(orderNumber: string): Promise<OrderWithPayment> {
+    const { data } = await api.post<ApiSuccess<OrderWithPayment>>(
+      `/orders/${encodeURIComponent(orderNumber)}/payment/reconcile`,
+      undefined,
+      guestOrderConfig(orderNumber),
     );
     announceOrderChanged(data.data.order);
     return data.data;
   },
 
   async stopWhatsapp(orderNumber: string): Promise<void> {
-    await api.post(`/orders/${encodeURIComponent(orderNumber)}/whatsapp/stop`);
+    await api.post(`/orders/${encodeURIComponent(orderNumber)}/whatsapp/stop`, undefined, guestOrderConfig(orderNumber));
   },
 
   /** RN-018: el backend decide si todavia se puede cancelar. */
   async cancel(orderNumber: string, reason: string): Promise<string> {
-    const { data } = await api.post(ENDPOINTS.orders.cancel(orderNumber), { reason });
+    const { data } = await api.post(ENDPOINTS.orders.cancel(orderNumber), { reason }, guestOrderConfig(orderNumber));
     announceOrderChanged();
     return data.message ?? 'Pedido cancelado';
   },
 
+  async remove(orderNumber: string): Promise<string> {
+    const { data } = await api.delete(ENDPOINTS.orders.remove(orderNumber));
+    announceOrderChanged();
+    return data.message ?? 'Pedido eliminado de tu historial';
+  },
+
+  async removeHistory(): Promise<{ message: string; deletedCount: number }> {
+    const { data } = await api.delete(ENDPOINTS.orders.removeHistory);
+    announceOrderChanged();
+    return { message: data.message ?? 'Historial cancelado eliminado', deletedCount: data.data?.deletedCount ?? 0 };
+  },
+
   async payBalance(orderNumber: string): Promise<{ checkoutUrl: string | null }> {
-    const { data } = await api.post<ApiSuccess<{ checkoutUrl: string | null }>>(`/orders/${encodeURIComponent(orderNumber)}/payment/balance`, { client: 'WEB' });
+    const { data } = await api.post<ApiSuccess<{ checkoutUrl: string | null }>>(`/orders/${encodeURIComponent(orderNumber)}/payment/balance`, { client: 'WEB' }, guestOrderConfig(orderNumber));
     return data.data;
   },
 
   async retryPayment(orderNumber: string): Promise<{ checkoutUrl: string | null }> {
     const { data } = await api.post<ApiSuccess<{ checkoutUrl: string | null }>>(
       `/orders/${encodeURIComponent(orderNumber)}/payment/retry`, { client: 'WEB' },
+      guestOrderConfig(orderNumber),
     );
     return data.data;
   },

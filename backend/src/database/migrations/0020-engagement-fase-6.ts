@@ -1,6 +1,29 @@
-import { DataTypes, type QueryInterface } from 'sequelize';
+import { DataTypes, QueryTypes, type QueryInterface } from 'sequelize';
 import type { MigrationParams } from 'umzug';
 import { addIndexIfMissing, tableExists } from '../migrationHelpers';
+
+const ENGAGEMENT_EVENT_TYPES = [
+  'COVERAGE_SUCCESS', 'COVERAGE_FAIL', 'COVERAGE_ERROR', 'CHECKOUT_START',
+  'CHECKOUT_ERROR', 'PAYMENT_REDIRECT', 'APP_OPEN', 'MENU_VIEW', 'PRODUCT_VIEW',
+  'FAVORITE_ADD', 'FAVORITE_REMOVE', 'CART_ADD', 'CHECKOUT_STEP', 'ORDER_COMPLETED',
+  'REVIEW_SUBMITTED', 'RECOMMENDATION_OPEN',
+] as const;
+
+/**
+ * Una base creada antes de adoptar migraciones puede haber sido sincronizada
+ * con un modelo más nuevo. En ese caso el ENUM ya contiene eventos AR/video
+ * y no debe volver a estrecharse antes de que lleguen sus migraciones propias.
+ */
+const shouldExpandEventType = async (context: QueryInterface): Promise<boolean> => {
+  const rows = await context.sequelize.query<{ Type?: string }>(
+    "SHOW COLUMNS FROM `ux_events` LIKE 'event_type'",
+    { type: QueryTypes.SELECT },
+  );
+  const type = rows[0]?.Type ?? '';
+  if (!type.toLowerCase().startsWith('enum(')) return true;
+  const currentValues = [...type.matchAll(/'((?:''|[^'])*)'/g)].map((match) => match[1].replace(/''/g, "'"));
+  return currentValues.every((value) => (ENGAGEMENT_EVENT_TYPES as readonly string[]).includes(value));
+};
 
 export const up = async ({ context }: MigrationParams<QueryInterface>): Promise<void> => {
   if (!(await tableExists(context, 'product_favorites'))) await context.createTable('product_favorites', {
@@ -42,10 +65,12 @@ export const up = async ({ context }: MigrationParams<QueryInterface>): Promise<
   await addIndexIfMissing(context, 'newsletter_subscriptions', ['email'], { name: 'uq_newsletter_subscriptions_email', unique: true });
   await addIndexIfMissing(context, 'newsletter_subscriptions', ['user_id'], { name: 'idx_newsletter_subscriptions_user' });
 
-  await context.changeColumn('ux_events', 'event_type', {
-    type: DataTypes.ENUM('COVERAGE_SUCCESS', 'COVERAGE_FAIL', 'COVERAGE_ERROR', 'CHECKOUT_START', 'CHECKOUT_ERROR', 'PAYMENT_REDIRECT', 'APP_OPEN', 'MENU_VIEW', 'PRODUCT_VIEW', 'FAVORITE_ADD', 'FAVORITE_REMOVE', 'CART_ADD', 'CHECKOUT_STEP', 'ORDER_COMPLETED', 'REVIEW_SUBMITTED', 'RECOMMENDATION_OPEN'),
-    allowNull: false,
-  });
+  if (await shouldExpandEventType(context)) {
+    await context.changeColumn('ux_events', 'event_type', {
+      type: DataTypes.ENUM(...ENGAGEMENT_EVENT_TYPES),
+      allowNull: false,
+    });
+  }
 };
 
 export const down = async ({ context }: MigrationParams<QueryInterface>): Promise<void> => {

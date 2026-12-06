@@ -16,13 +16,13 @@ test('acepta branchId nulo cuando el cliente aun no eligio direccion', () => {
   if (result.success) assert.equal(result.data.body.branchId, undefined);
 });
 
-test('rechaza cantidades de ingredientes fuera del limite', () => {
+test('rechaza cantidades de opciones fuera del límite de mil piezas', () => {
   const result = quoteSchema.safeParse({
     body: {
       productId: 1,
       variantId: 2,
       quantity: 1,
-      selections: [{ optionId: 10, quantity: 11 }],
+      selections: [{ optionId: 10, quantity: 1001 }],
     },
   });
   assert.equal(result.success, false);

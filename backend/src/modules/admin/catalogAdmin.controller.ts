@@ -3,14 +3,23 @@ import { created, noContent, ok } from '@shared/http/ApiResponse';
 import { asyncHandler } from '@shared/utils/asyncHandler';
 import { audit } from '@shared/utils/audit';
 import { resolveBranchId } from '@shared/utils/scope';
-import { Allergen, DietaryTag } from '@database/models';
-import { ensureAllergenOptions } from '@database/seeders/foodTaxonomy.seeder';
 import type { ProductStatus } from '@database/models/product.model';
 import { catalogAdminService } from './catalogAdmin.service';
 import { demoProductPurgeService } from './demoProductPurge.service';
+import { readyStockConnectionService } from './readyStockConnection.service';
 
 /** ABM de catalogo (M04). Cada endpoint exige su permiso; los cambios sensibles se auditan. */
 export const catalogAdminController = {
+  inventoryConnection: asyncHandler(async (req: Request, res: Response) => {
+    const branchId = resolveBranchId(req, req.query.branchId as string);
+    return ok(res, await readyStockConnectionService.read(Number(req.params.productId), branchId));
+  }),
+
+  saveInventoryConnection: asyncHandler(async (req: Request, res: Response) => {
+    const result = await readyStockConnectionService.save(Number(req.params.variantId), req.body);
+    await audit(req, { action: 'catalog.variant.inventory.connect', entity: 'recipes', entityId: result.recipeId, after: { variantId: result.variantId, ...req.body } });
+    return ok(res, result, 'Conexión con Inventario guardada');
+  }),
   products: asyncHandler(async (req: Request, res: Response) => {
     const products = await catalogAdminService.listProducts({
       search: req.query.search as string | undefined,
@@ -22,16 +31,14 @@ export const catalogAdminController = {
     return ok(res, products, `${products.length} productos`);
   }),
 
-  /** Catalogos auxiliares para los formularios (categorias, alergenos, etiquetas). */
+  /** Catálogos auxiliares para los formularios del catálogo. */
   meta: asyncHandler(async (_req: Request, res: Response) => {
-    const [categories, allergens, tags, health] = await Promise.all([
+    const [categories, health] = await Promise.all([
       catalogAdminService.listCategories(),
-      Allergen.findAll({ order: [['name', 'ASC']] }),
-      DietaryTag.findAll({ order: [['name', 'ASC']] }),
       catalogAdminService.health(),
     ]);
 
-    return ok(res, { categories, allergens, dietaryTags: tags, health });
+    return ok(res, { categories, health });
   }),
 
   categories: asyncHandler(async (_req: Request, res: Response) => {
@@ -146,7 +153,7 @@ export const catalogAdminController = {
       action: 'catalog.variant.create',
       entity: 'product_variants',
       entityId: variant.id,
-      after: { name: variant.name, basePrice: Number(variant.basePrice), servingSize: variant.servingSize },
+      after: { name: variant.name, basePrice: Number(variant.basePrice), servingSize: variant.servingSize, servingUnit: variant.servingUnit, saleFormat: variant.saleFormat },
     });
 
     return created(res, { id: variant.id }, 'Presentacion agregada');
@@ -168,39 +175,13 @@ export const catalogAdminController = {
         name: variant.name,
         basePrice: Number(variant.basePrice),
         servingSize: variant.servingSize,
+        servingUnit: variant.servingUnit,
+        saleFormat: variant.saleFormat,
         isActive: variant.isActive,
       },
     });
 
     return ok(res, { id: variant.id }, 'Presentacion actualizada');
-  }),
-
-  setAllergens: asyncHandler(async (req: Request, res: Response) => {
-    const productId = Number(req.params.productId);
-    const result = await catalogAdminService.setAllergens(productId, req.body.allergenIds);
-
-    await audit(req, {
-      action: 'catalog.allergens.update',
-      entity: 'products',
-      entityId: productId,
-      before: { allergenIds: result.before },
-      after: { allergenIds: result.after },
-    });
-
-    return ok(res, { productId }, 'Alergenos actualizados');
-  }),
-
-  initializeAllergens: asyncHandler(async (req: Request, res: Response) => {
-    const before = await Allergen.count();
-    await ensureAllergenOptions();
-    const allergens = await Allergen.findAll({ order: [['name', 'ASC']] });
-    await audit(req, {
-      action: 'catalog.allergens.initialize',
-      entity: 'allergens',
-      before: { count: before },
-      after: { count: allergens.length },
-    });
-    return ok(res, allergens, 'Opciones básicas de alérgenos disponibles');
   }),
 
   setDietaryTags: asyncHandler(async (req: Request, res: Response) => {
@@ -256,6 +237,7 @@ export const catalogAdminController = {
       after: {
         name: category.name,
         slug: category.slug,
+        family: category.family,
         sortOrder: category.sortOrder,
         isActive: category.isActive,
         imageUrl: category.imageUrl,
@@ -275,6 +257,7 @@ export const catalogAdminController = {
       after: {
         name: category.name,
         slug: category.slug,
+        family: category.family,
         sortOrder: category.sortOrder,
         isActive: category.isActive,
         imageUrl: category.imageUrl,

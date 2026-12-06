@@ -26,16 +26,17 @@ export class CustomerWorkspace extends Model<
 }
 CustomerWorkspace.init(
   {
-    userId: { type: DataTypes.BIGINT.UNSIGNED, primaryKey: true },
-    revision: { type: DataTypes.INTEGER.UNSIGNED, defaultValue: 1 },
-    cartJson: { type: DataTypes.JSON, defaultValue: [] },
-    favoritesJson: { type: DataTypes.JSON, defaultValue: [] },
-    draftsJson: { type: DataTypes.JSON, defaultValue: {} },
+    userId: { type: DataTypes.BIGINT.UNSIGNED, primaryKey: true, references: { model: 'users', key: 'id' } },
+    revision: { type: DataTypes.INTEGER.UNSIGNED, defaultValue: 1, allowNull: false },
+    cartJson: { type: DataTypes.JSON, defaultValue: [], allowNull: false },
+    favoritesJson: { type: DataTypes.JSON, defaultValue: [], allowNull: false },
+    draftsJson: { type: DataTypes.JSON, defaultValue: {}, allowNull: false },
     channelsJson: {
       type: DataTypes.JSON,
       defaultValue: { email: true, whatsapp: true, push: true },
+      allowNull: false,
     },
-    updatedAt: DataTypes.DATE,
+    updatedAt: { type: DataTypes.DATE, allowNull: false },
   },
   { sequelize, tableName: 'customer_workspaces', modelName: 'CustomerWorkspace', createdAt: false },
 );
@@ -55,18 +56,20 @@ export class CustomerMedia extends Model<
 CustomerMedia.init(
   {
     id: { type: DataTypes.STRING(36), primaryKey: true },
-    userId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false },
+    userId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false, references: { model: 'users', key: 'id' } },
     hash: { type: DataTypes.STRING(64), allowNull: false },
     mime: { type: DataTypes.STRING(40), allowNull: false },
     bytes: { type: DataTypes.BLOB('medium'), allowNull: false },
-    createdAt: DataTypes.DATE,
-    updatedAt: DataTypes.DATE,
+    createdAt: { type: DataTypes.DATE, allowNull: false },
+    updatedAt: { type: DataTypes.DATE, allowNull: false },
   },
   {
     sequelize,
     tableName: 'customer_media',
     modelName: 'CustomerMedia',
-    indexes: [{ unique: true, fields: ['user_id', 'hash'] }],
+    indexes: [
+      { name: 'uq_customer_media_owner_hash', unique: true, fields: ['user_id', 'hash'] },
+    ],
   },
 );
 
@@ -97,22 +100,26 @@ export class CustomerOrderCase extends Model<
 CustomerOrderCase.init(
   {
     id: { type: DataTypes.BIGINT.UNSIGNED, primaryKey: true, autoIncrement: true },
-    orderId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false },
-    userId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false },
-    branchId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false },
+    orderId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false, references: { model: 'orders', key: 'id' } },
+    userId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false, references: { model: 'users', key: 'id' } },
+    branchId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false, references: { model: 'branches', key: 'id' } },
     kind: { type: DataTypes.STRING(20), allowNull: false },
-    status: { type: DataTypes.STRING(30), defaultValue: 'OPEN' },
-    version: { type: DataTypes.INTEGER.UNSIGNED, defaultValue: 1 },
+    status: { type: DataTypes.STRING(30), defaultValue: 'OPEN', allowNull: false },
+    version: { type: DataTypes.INTEGER.UNSIGNED, defaultValue: 1, allowNull: false },
     payloadJson: { type: DataTypes.JSON, allowNull: false },
     messagesJson: { type: DataTypes.JSON, allowNull: false },
-    createdAt: DataTypes.DATE,
-    updatedAt: DataTypes.DATE,
+    createdAt: { type: DataTypes.DATE, allowNull: false },
+    updatedAt: { type: DataTypes.DATE, allowNull: false },
   },
   {
     sequelize,
     tableName: 'customer_order_cases',
     modelName: 'CustomerOrderCase',
-    indexes: [{ fields: ['order_id', 'id'] }, { fields: ['branch_id', 'status'] }],
+    indexes: [
+      { fields: ['order_id', 'id'] },
+      { fields: ['branch_id', 'status'] },
+      { name: 'user_id', fields: ['user_id'] },
+    ],
   },
 );
 
@@ -128,11 +135,11 @@ export class CustomerCarePolicy extends Model<
 }
 CustomerCarePolicy.init(
   {
-    id: { type: DataTypes.INTEGER.UNSIGNED, primaryKey: true, defaultValue: 1 },
-    version: { type: DataTypes.INTEGER.UNSIGNED, defaultValue: 1 },
+    id: { type: DataTypes.INTEGER.UNSIGNED, primaryKey: true, defaultValue: () => 1 },
+    version: { type: DataTypes.INTEGER.UNSIGNED, defaultValue: () => 1, allowNull: false },
     content: { type: DataTypes.TEXT, allowNull: false },
     productInstructionsJson: { type: DataTypes.JSON, allowNull: false },
-    updatedAt: DataTypes.DATE,
+    updatedAt: { type: DataTypes.DATE, allowNull: false },
   },
   {
     sequelize,

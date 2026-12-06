@@ -13,8 +13,9 @@ import { round2 } from '@shared/utils/money';
 import { addDaysToIsoDate, zonedDateAt, zonedParts } from '@shared/utils/datetime';
 import { splitTaxFromGross } from '@shared/utils/tax';
 import { confirmPaidOrder } from '@modules/payments/payments.service';
+import { culqiSubscriptions, type CulqiSubscription } from './culqiSubscriptions';
 import { validateMercadoPagoSignature } from '@integrations/payments/mercadopago.provider';
-import { mpSubscriptions, type MpInvoice, type MpSubscription } from './mercadoPagoSubscriptions';
+import { mpSubscriptions } from './mercadoPagoSubscriptions';
 
 export const SUBSCRIPTION_TERMS_VERSION = '2026-10-27';
 
@@ -77,81 +78,65 @@ const publicPlan = async (plan: SubscriptionPlan) => {
   };
 };
 
-const resolveRemote = async (subscription: Subscription): Promise<MpSubscription | null> => {
-  const payer = subscription.providerReference ? null : await User.findByPk(subscription.userId);
-  const remote = subscription.providerReference
-    ? await mpSubscriptions.get(subscription.providerReference)
-    : payer?.email ? await mpSubscriptions.findByExternalReference(`BOX-${subscription.id}`, payer.email) : null;
-  if (!remote) return null;
-  if (remote.external_reference !== `BOX-${subscription.id}`) throw ApiError.conflict('La referencia de la suscripción no coincide');
-  if (subscription.providerReference && remote.id !== subscription.providerReference) throw ApiError.conflict('La suscripción del proveedor no coincide');
-  if (!subscription.providerReference) {
-    subscription.providerReference = remote.id;
-    await subscription.save();
-  }
+const dateFromProvider = (value: number | string | undefined, fallback = new Date()): Date => {
+  if (value === undefined || value === null || value === '') return fallback;
+  const numeric = Number(value);
+  if (Number.isFinite(numeric)) return new Date(numeric < 10_000_000_000 ? numeric * 1000 : numeric);
+  const parsed = new Date(String(value));
+  return Number.isNaN(parsed.getTime()) ? fallback : parsed;
+};
+
+const subscriptionStatusFromProvider = (status: number | string | undefined): typeof SUBSCRIPTION_STATUS[keyof typeof SUBSCRIPTION_STATUS] => {
+  const numeric = Number(status);
+  if (numeric === 4 || numeric === 6 || String(status).toLowerCase().includes('cancel')) return SUBSCRIPTION_STATUS.CANCELED;
+  if (numeric === 3 || String(status).toLowerCase().includes('active')) return SUBSCRIPTION_STATUS.ACTIVE;
+  return SUBSCRIPTION_STATUS.PENDING;
+};
+
+const resolveRemote = async (subscription: Subscription): Promise<CulqiSubscription | null> => {
+  if (!subscription.providerReference) return null;
+  const remote = await culqiSubscriptions.get(subscription.providerReference);
+  if (!remote.id || remote.id !== subscription.providerReference) throw ApiError.conflict('La suscripción de Culqi no coincide');
   return remote;
 };
 
-const reconcileInvoice = async (invoice: MpInvoice): Promise<boolean> => {
-  const reference = String(invoice.preapproval_id ?? '');
-  if (!reference) return false;
-  let subscription = await Subscription.findOne({ where: { providerReference: reference } });
-  if (!subscription) {
-    // El primer webhook puede llegar antes de guardar el ID devuelto por POST
-    // /preapproval. Recuperar el contrato solo tras verificar la referencia remota.
-    const remote = await mpSubscriptions.get(reference);
-    const localId = Number(remote.external_reference?.replace(/^BOX-/, ''));
-    if (!Number.isSafeInteger(localId) || localId < 1 || remote.id !== reference) return false;
-    subscription = await Subscription.findByPk(localId);
-    if (!subscription || (subscription.providerReference && subscription.providerReference !== reference)) return false;
-    if (!subscription.providerReference) {
-      subscription.providerReference = reference;
-      await subscription.save();
+const reconcileCulqiPeriods = async (subscription: Subscription, remote: CulqiSubscription): Promise<number> => {
+  let paidCycles = 0;
+  for (const period of culqiSubscriptions.normalizePeriods(remote.periods)) {
+    for (const charge of culqiSubscriptions.normalizeCharges(period.charges)) {
+      const chargeId = charge.charge_id?.trim();
+      const chargerStatus = String(charge.charger_status ?? '').toLowerCase();
+      const successful = chargeId && (!chargerStatus || chargerStatus === '1' || chargerStatus === 'succeeded' || chargerStatus === 'approved' || chargerStatus === 'success');
+      if (!successful) continue;
+      if (await SubscriptionCycle.count({ where: { providerInvoiceId: chargeId } })) continue;
+      const amount = charge.amount === undefined ? Number(subscription.priceSnapshot) : round2(Number(charge.amount) / 100);
+      if (round2(amount) !== round2(Number(subscription.priceSnapshot)) || (charge.currency && charge.currency !== 'PEN')) {
+        throw ApiError.unprocessable('La cuota de Culqi no coincide con el plan contratado');
+      }
+      const paidAt = dateFromProvider(charge.charge_day);
+      await sequelize.transaction(async (transaction) => {
+        const locked = await Subscription.findByPk(subscription.id, { transaction, lock: transaction.LOCK.UPDATE });
+        if (!locked) return;
+        const [cycle, created] = await SubscriptionCycle.findOrCreate({
+          where: { providerInvoiceId: chargeId },
+          defaults: { subscriptionId: locked.id, providerInvoiceId: chargeId, providerPaymentId: chargeId, amount, paidAt, expiresAt: monthAfter(paidAt) },
+          transaction,
+        });
+        if (cycle.subscriptionId !== locked.id) throw ApiError.conflict('La cuota corresponde a otra suscripción');
+        if (created && locked.status !== SUBSCRIPTION_STATUS.CANCELED) locked.status = SUBSCRIPTION_STATUS.ACTIVE;
+        await locked.save({ transaction });
+        if (created) paidCycles += 1;
+      });
     }
   }
-  if (!subscription) return false;
-  const invoiceId = String(invoice.id);
-  const providerPaymentId = invoice.payment?.id;
-  if (invoice.payment?.status !== 'approved' || !providerPaymentId) {
-    if (subscription.status === SUBSCRIPTION_STATUS.ACTIVE && ['rejected', 'failed'].includes(invoice.payment?.status ?? '')) {
-      subscription.status = SUBSCRIPTION_STATUS.PAST_DUE;
-      await subscription.save();
-    }
-    return false;
-  }
-  if (await SubscriptionCycle.count({ where: { providerInvoiceId: invoiceId } })) return true;
-  if (invoice.currency_id !== 'PEN' || round2(Number(invoice.transaction_amount)) !== round2(Number(subscription.priceSnapshot))) {
-    throw ApiError.unprocessable('La cuota recibida no coincide con la suscripción contratada');
-  }
-  const payment = await mpSubscriptions.payment(String(providerPaymentId));
-  if (String(payment.id) !== String(providerPaymentId) || payment.status !== 'approved') return false;
-  if (payment.currency_id !== 'PEN' || round2(Number(payment.transaction_amount)) !== round2(Number(subscription.priceSnapshot))) {
-    throw ApiError.unprocessable('El pago recibido no coincide con la suscripción contratada');
-  }
-  const paidDate = payment.date_approved ?? invoice.date_created;
-  const paidAt = paidDate && !Number.isNaN(Date.parse(paidDate)) ? new Date(paidDate) : new Date();
-  await sequelize.transaction(async (transaction) => {
-    const locked = await Subscription.findByPk(subscription.id, { transaction, lock: transaction.LOCK.UPDATE });
-    if (!locked) return;
-    const [cycle, created] = await SubscriptionCycle.findOrCreate({
-      where: { providerInvoiceId: invoiceId },
-      defaults: { subscriptionId: locked.id, providerInvoiceId: invoiceId, providerPaymentId: String(providerPaymentId),
-        amount: Number(locked.priceSnapshot), paidAt, expiresAt: monthAfter(paidAt) },
-      transaction,
-    });
-    if (cycle.subscriptionId !== locked.id) throw ApiError.conflict('La cuota corresponde a otra suscripción');
-    if (created && locked.status !== SUBSCRIPTION_STATUS.CANCELED) locked.status = SUBSCRIPTION_STATUS.ACTIVE;
-    await locked.save({ transaction });
-  });
-  subscription.lastSyncAt = paidAt;
-  subscription.lastSyncError = null;
-  await subscription.save();
-  return true;
+  return paidCycles;
 };
 
 export const subscriptionsService = {
   async listPublic() {
-    if (!mpSubscriptions.enabled()) return [];
+    // Los planes son contenido comercial y deben poder consultarse aunque el
+    // proveedor de cobro todavía no esté configurado. La disponibilidad para
+    // contratar se expone por separado en /config y se valida al suscribirse.
     const plans = await SubscriptionPlan.findAll({ where: { isActive: true, archivedAt: null, [Op.or]: [{ effectiveFrom: null }, { effectiveFrom: { [Op.lte]: new Date() } }] }, order: [['sortOrder', 'ASC'], ['id', 'ASC']] });
     const visible = [];
     for (const plan of plans) {
@@ -181,7 +166,8 @@ export const subscriptionsService = {
     if (items.reduce((sum, item) => sum + item.catalogPrice * item.quantity, 0) <= 0) throw ApiError.badRequest('La caja necesita productos con precio');
     const plan = id ? await SubscriptionPlan.findByPk(id) : null;
     if (id && !plan) throw ApiError.notFound('Suscripción no encontrada');
-    if (input.isActive && !mpSubscriptions.enabled()) throw new ApiError(503, 'Configura Mercado Pago antes de publicar una caja mensual', 'SUBSCRIPTIONS_UNAVAILABLE');
+    // La publicación controla la visibilidad del catálogo. La contratación
+    // sigue validando el proveedor de cobro en subscribe().
     if (plan && input.expectedVersion !== undefined && input.expectedVersion !== plan.version) throw ApiError.conflict('La caja cambió mientras la editabas. Recarga la página e inténtalo otra vez');
     const effectiveFrom = input.effectiveFrom ? new Date(input.effectiveFrom) : null;
     if (effectiveFrom && Number.isNaN(effectiveFrom.getTime())) throw ApiError.badRequest('La fecha de publicación no es válida');
@@ -204,9 +190,9 @@ export const subscriptionsService = {
     await plan.save();
     return publicPlan(plan);
   },
-  async subscribe(userId: number, planId: number, branchId: number, termsVersion: string, client: 'WEB' | 'MOBILE' = 'WEB') {
+  async subscribe(userId: number, planId: number, branchId: number, termsVersion: string, sourceId: string, client: 'WEB' | 'MOBILE' = 'WEB') {
 
-    if (!mpSubscriptions.enabled()) throw new ApiError(503, 'Las suscripciones aún no tienen una pasarela configurada', 'SUBSCRIPTIONS_UNAVAILABLE');
+    if (!culqiSubscriptions.enabled()) throw new ApiError(503, 'Culqi aún no está configurado para suscripciones', 'SUBSCRIPTIONS_UNAVAILABLE');
     const user = await User.findByPk(userId);
     if (!user?.email) throw ApiError.badRequest('Añade un correo a tu perfil antes de suscribirte');
     const plan = await SubscriptionPlan.findByPk(planId);
@@ -226,13 +212,33 @@ export const subscriptionsService = {
       return Subscription.create({ planId, userId, branchId, planNameSnapshot: currentPlan.name, priceSnapshot: Number(currentPlan.monthlyPrice),
         itemsSnapshotJson: items, leadDaysSnapshot: currentPlan.leadDays, termsSnapshotJson: { ...terms, acceptedAt: new Date().toISOString(), channel: client }, termsVersion, termsAcceptedAt: new Date() }, { transaction });
     });
-      const back = new URL(client === 'MOBILE' ? '/planes/movil' : '/cuenta/suscripciones', client === 'MOBILE' ? (env.MOBILE_RETURN_BASE_URL ?? env.FRONTEND_URL) : env.FRONTEND_URL);
-      if (client === 'MOBILE') back.searchParams.set('subscription', String(subscription.id));
-      const remote = await mpSubscriptions.create({ id: subscription.id, email: user.email, name: subscription.planNameSnapshot, amount: Number(subscription.priceSnapshot), backUrl: back.toString() });
-      if (!remote.id || !remote.init_point) throw ApiError.internal('La pasarela no devolvió un enlace para suscribirse');
-      subscription.providerReference = remote.id;
-      await subscription.save();
-      return { id: subscription.id, checkoutUrl: remote.init_point };
+      try {
+        let providerPlanId = plan.providerPlanId;
+        if (providerPlanId) {
+          const providerPlan = await culqiSubscriptions.getPlan(providerPlanId);
+          if (Number(providerPlan.amount) !== Math.round(Number(subscription.priceSnapshot) * 100) || providerPlan.currency !== 'PEN') providerPlanId = null;
+        }
+        if (!providerPlanId) {
+          providerPlanId = await culqiSubscriptions.createPlan({ code: plan.code, name: plan.name, description: plan.description, monthlyPrice: Number(plan.monthlyPrice) });
+          plan.providerPlanId = providerPlanId;
+          await plan.save();
+        }
+        const customerId = await culqiSubscriptions.createCustomer({ email: user.email, firstName: user.firstName, lastName: user.lastName, phone: user.phone });
+        const cardId = await culqiSubscriptions.createCard(customerId, sourceId);
+        const remote = await culqiSubscriptions.create({ cardId, planId: providerPlanId, subscriptionId: subscription.id, userId });
+        if (!remote.id) throw ApiError.internal('Culqi no devolvió el identificador de la suscripción');
+        subscription.providerReference = remote.id;
+        subscription.status = subscriptionStatusFromProvider(remote.status);
+        subscription.nextChargeAt = remote.next_billing_date ? dateFromProvider(remote.next_billing_date) : null;
+        await subscription.save();
+        return { id: subscription.id, status: subscription.status, provider: 'culqi' as const, client };
+      } catch (error) {
+        subscription.status = SUBSCRIPTION_STATUS.CANCELED;
+        subscription.canceledAt = new Date();
+        subscription.lastSyncError = error instanceof ApiError ? error.message.slice(0, 500) : 'No se pudo registrar la suscripción en Culqi';
+        await subscription.save();
+        throw error;
+      }
   },
   async mine(userId: number) {
     const rows = await Subscription.findAll({ where: { userId }, order: [['createdAt', 'DESC']], limit: 30 });
@@ -285,7 +291,7 @@ export const subscriptionsService = {
       return { planId, active: planSubscriptions.filter((row) => row.status === SUBSCRIPTION_STATUS.ACTIVE).length, pastDue: planSubscriptions.filter((row) => row.status === SUBSCRIPTION_STATUS.PAST_DUE).length, grossCollected: round2(planCycles.reduce((sum, cycle) => sum + Number(cycle.amount), 0)), pendingRedemption: planCycles.filter((cycle) => cycle.orderId === null && cycle.expiresAt > new Date()).length };
     });
     return {
-      providerAvailable: mpSubscriptions.enabled(),
+      providerAvailable: culqiSubscriptions.enabled(),
       mrr: round2(active.reduce((sum, row) => sum + Number(row.priceSnapshot), 0)),
       active: active.length,
       pastDue: pastDue.length,
@@ -311,17 +317,12 @@ export const subscriptionsService = {
       if (subscription.status === SUBSCRIPTION_STATUS.CANCELED) await subscription.update({ updatedAt: new Date() });
       return { status: subscription.status, paidCycles: 0 };
     }
-    if (subscription.status === SUBSCRIPTION_STATUS.CANCELED && remote.status !== 'canceled') {
-      await mpSubscriptions.cancel(remote.id);
-    }
-    if (remote.status === 'canceled') { subscription.status = SUBSCRIPTION_STATUS.CANCELED; subscription.canceledAt ??= new Date(); }
-    else if (remote.status === 'paused') subscription.status = SUBSCRIPTION_STATUS.PAST_DUE;
-    subscription.nextChargeAt = subscription.status === SUBSCRIPTION_STATUS.CANCELED ? null : remote.next_payment_date ? new Date(remote.next_payment_date) : null;
+    const providerStatus = subscriptionStatusFromProvider(remote.status);
+    if (providerStatus === SUBSCRIPTION_STATUS.CANCELED) subscription.canceledAt ??= new Date();
+    if (subscription.status !== SUBSCRIPTION_STATUS.PAST_DUE || providerStatus === SUBSCRIPTION_STATUS.CANCELED) subscription.status = providerStatus;
+    subscription.nextChargeAt = providerStatus === SUBSCRIPTION_STATUS.CANCELED ? null : remote.next_billing_date ? dateFromProvider(remote.next_billing_date) : null;
     await subscription.save();
-    let paidCycles = 0;
-    for (const invoice of await mpSubscriptions.invoices(remote.id)) {
-      if (await reconcileInvoice(invoice)) paidCycles += 1;
-    }
+    const paidCycles = await reconcileCulqiPeriods(subscription, remote);
     subscription.lastSyncAt = new Date();
     subscription.lastSyncError = null;
     await subscription.save();
@@ -332,42 +333,52 @@ export const subscriptionsService = {
     if (!subscription || subscription.userId !== userId) throw ApiError.notFound('Suscripción no encontrada');
     if (subscription.status !== SUBSCRIPTION_STATUS.PENDING) throw ApiError.conflict('Esta suscripción ya no espera autorización');
     const remote = await resolveRemote(subscription);
-    if (!remote?.init_point) throw ApiError.conflict('El enlace aún no está disponible. Actualiza el estado o contacta a soporte.');
-    return { checkoutUrl: remote.init_point };
+    if (!remote?.id) throw ApiError.conflict('La suscripción aún no está disponible. Actualiza el estado o contacta a soporte.');
+    return { checkoutUrl: `${env.FRONTEND_URL}/cuenta/suscripciones` };
   },
   async cancel(id: number, userId?: number, reason?: string) {
     const subscription = await Subscription.findByPk(id);
     if (!subscription || (userId !== undefined && subscription.userId !== userId)) throw ApiError.notFound('Suscripción no encontrada');
     if (subscription.status === SUBSCRIPTION_STATUS.CANCELED) return;
     const remote = await resolveRemote(subscription);
-    if (remote && remote.status !== 'canceled') await mpSubscriptions.cancel(remote.id);
+    if (remote) await culqiSubscriptions.cancel(remote.id!);
     subscription.status = SUBSCRIPTION_STATUS.CANCELED;
     subscription.canceledAt = new Date();
     subscription.nextChargeAt = null;
     subscription.cancellationReason = reason?.trim().slice(0, 500) || null;
     await subscription.save();
   },
-  async handleWebhook(signature: string | undefined, requestId: string | undefined, resourceId: string | undefined, type: string) {
-    const id = validateMercadoPagoSignature(signature, { requestId, resourceId }, env.MERCADOPAGO_WEBHOOK_SECRET ?? '');
-    if (type === 'subscription_preapproval') {
-      const remote = await mpSubscriptions.get(id);
-      const localId = Number(remote.external_reference?.replace(/^BOX-/, ''));
-      if (!Number.isSafeInteger(localId) || localId < 1) return { handled: false };
-      const subscription = await Subscription.findByPk(localId);
-      if (!subscription) return { handled: false };
-      await subscriptionsService.sync(localId);
+  async handleCulqiWebhook(type: string, data: Record<string, unknown>) {
+    const subscriptionId = typeof data.subscription_id === 'string'
+      ? data.subscription_id
+      : typeof data.subscription === 'object' && data.subscription && 'id' in data.subscription && typeof data.subscription.id === 'string'
+        ? data.subscription.id
+        : typeof data.id === 'string' && data.id.startsWith('sxn_') ? data.id : undefined;
+    const localId = typeof data.metadata === 'object' && data.metadata && 'local_subscription_id' in data.metadata
+      ? Number(data.metadata.local_subscription_id)
+      : NaN;
+    const providerChargeId = typeof data.id === 'string' && data.id.startsWith('chr_') ? data.id : undefined;
+    const cycle = providerChargeId ? await SubscriptionCycle.findOne({ where: { providerPaymentId: providerChargeId } }) : null;
+    const subscription = subscriptionId
+      ? await Subscription.findOne({ where: { providerReference: subscriptionId } })
+      : Number.isSafeInteger(localId) ? await Subscription.findByPk(localId)
+        : cycle ? await Subscription.findByPk(cycle.subscriptionId) : null;
+    if (!subscription) return { handled: false };
+    if (type === 'subscription.charge.failed') {
+      subscription.status = SUBSCRIPTION_STATUS.PAST_DUE;
+      subscription.lastSyncAt = new Date();
+      subscription.lastSyncError = 'Culqi rechazó el cobro de la mensualidad';
+      await subscription.save();
       return { handled: true };
     }
-    if (type === 'subscription_authorized_payment') {
-      const invoice = await mpSubscriptions.invoice(id);
-      return { handled: await reconcileInvoice(invoice) };
-    }
-    if (type === 'payment') {
-      // Mercado Pago también envía el tópico de pagos para suscripciones. Su ID
-      // es el del pago, no el de una order de Checkout Pro.
-      if (!/^\d+$/.test(id)) return { handled: false };
-      const invoice = await mpSubscriptions.invoiceByPayment(id);
-      return { handled: invoice ? await reconcileInvoice(invoice) : false };
+    await subscriptionsService.sync(subscription.id);
+    return { handled: true };
+  },
+  /** Compatibilidad de lectura para integraciones antiguas; las rutas nuevas usan Culqi. */
+  async handleWebhook(signature: string | undefined, requestId: string | undefined, resourceId: string | undefined, type: string) {
+    const id = validateMercadoPagoSignature(signature, { requestId, resourceId }, env.MERCADOPAGO_WEBHOOK_SECRET ?? '');
+    if (type === 'payment' && /^\d+$/.test(id)) {
+      await mpSubscriptions.invoiceByPayment(id);
     }
     return { handled: false };
   },
@@ -376,8 +387,9 @@ export const subscriptionsService = {
     const owner = paidCycle ? await Subscription.findByPk(paidCycle.subscriptionId) : null;
     if (!paidCycle || !owner || owner.userId !== userId) throw ApiError.notFound('Mensualidad no encontrada');
     if (!paidCycle.providerPaymentId) throw ApiError.conflict('El pago de esta mensualidad no está verificado');
-    const livePayment = await mpSubscriptions.payment(paidCycle.providerPaymentId);
-    if (livePayment.status !== 'approved' || livePayment.currency_id !== 'PEN' || round2(Number(livePayment.transaction_amount)) !== round2(Number(paidCycle.amount))) {
+    const livePayment = await culqiSubscriptions.getCharge(paidCycle.providerPaymentId);
+    const paymentStatus = String(livePayment.status ?? '').toLowerCase();
+    if (!['succeeded', 'captured', 'paid', 'completed', 'approved'].includes(paymentStatus) || livePayment.currency_code !== 'PEN' || round2(Number(livePayment.amount ?? 0) / 100) !== round2(Number(paidCycle.amount))) {
       throw ApiError.conflict('Esta mensualidad ya no figura pagada. Contacta a soporte antes de programar el recojo');
     }
     return sequelize.transaction(async (transaction) => {
@@ -423,7 +435,7 @@ export const subscriptionsService = {
           productNameSnapshot: item.productName, variantNameSnapshot: item.variantName, descriptionSnapshot: `Caja mensual ${subscription.planNameSnapshot}`,
           quantity: item.quantity, unitPrice: round2(line / item.quantity), lineTotal: line, taxableBase: lineTax.base, taxTotal: lineTax.tax }, { transaction });
       }
-      const payment = await Payment.create({ payableType: PAYABLE_TYPE.ORDER, payableId: order.id, userId, provider: PAYMENT_PROVIDER.MERCADOPAGO_SUBSCRIPTION,
+      const payment = await Payment.create({ payableType: PAYABLE_TYPE.ORDER, payableId: order.id, userId, provider: PAYMENT_PROVIDER.CULQI_SUBSCRIPTION,
         providerReference: cycle.providerPaymentId, amount: price, status: PAYMENT_STATUS.SUCCEEDED, idempotencyKey: `subscription-cycle-${cycle.id}-payment`, capturedAt: cycle.paidAt }, { transaction });
       cycle.orderId = order.id;
       cycle.scheduledAt = slot.startsAt;

@@ -1,0 +1,489 @@
+.communications-configuration {
+  font-size: 1rem;
+  line-height: 1.6;
+}
+
+/* Configuration workspace */
+.configuration-channel-summary {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 0.5rem;
+}
+.configuration-channel-card {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  padding: 0.5rem 0.75rem;
+}
+.configuration-channel-heading {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.configuration-channel-icon {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: var(--radius-field);
+  background: var(--color-brand-50);
+  color: var(--color-brand-700);
+}
+.configuration-channel-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.configuration-channel-heading h3 {
+  font-size: 0.875rem;
+  font-weight: 650;
+  margin-bottom: 0.125rem;
+}
+.configuration-channel-card > p {
+  grid-column: 1 / -1;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--color-ink-muted);
+}
+.configuration-channel-card > a {
+  grid-column: 2;
+  grid-row: 1;
+  display: inline-flex;
+  min-height: 40px;
+  max-width: 9rem;
+  align-items: center;
+  color: var(--color-brand-700);
+  font-weight: 600;
+  font-size: 0.8125rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.configuration-layout,
+.configuration-sections {
+  display: grid;
+  min-width: 0;
+  gap: 1rem;
+  align-items: start;
+}
+.configuration-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+@container communications (width >= 640px) {
+  .configuration-channel-card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto;
+  }
+  .configuration-channel-card > a {
+    grid-column: 1;
+    grid-row: auto;
+  }
+}
+.configuration-nav-label {
+  display: none;
+  padding: 0.25rem 0.375rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--color-ink-muted);
+}
+.communications-section-nav > div:not(.configuration-mobile-navigation) {
+  display: none;
+  gap: 0.375rem;
+}
+.communications-section-link > svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+.communications-section-link > span {
+  display: grid;
+  gap: 0.125rem;
+  min-width: 0;
+}
+.communications-section-link strong {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.communications-section-link small {
+  font-size: 0.75rem;
+  line-height: 1.5;
+  font-weight: 400;
+}
+.communications-section-link[aria-current='location'] {
+  background: var(--color-brand-50);
+  border-color: var(--color-brand-100);
+  color: var(--color-brand-800);
+}
+.configuration-connection-guide {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.875rem;
+  padding: 1rem;
+  border: 1px solid var(--color-brand-100);
+  border-radius: var(--radius-field);
+  background: var(--color-surface-muted);
+}
+.configuration-connection-guide > div {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.configuration-connection-guide > div > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--color-brand-700);
+}
+.configuration-connection-guide > p {
+  grid-column: 1 / -1;
+  font-size: 0.8125rem;
+  color: var(--color-ink-muted);
+  border-top: 1px solid var(--color-brand-100);
+  padding-top: 0.75rem;
+}
+.configuration-credentials-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 1rem;
+}
+.configuration-credential {
+  height: 100%;
+  background: var(--color-surface-muted);
+}
+.configuration-credential > div:first-child {
+  align-items: flex-start;
+}
+.configuration-credential > div:first-child p {
+  flex: 1;
+  font-size: 0.9375rem;
+}
+.configuration-credential-management summary {
+  font-size: 0.875rem;
+}
+.configuration-verify {
+  border-color: var(--color-brand-100);
+}
+.configuration-webhook {
+  background: white;
+}
+.configuration-webhook > summary {
+  font-size: 0.9375rem;
+}
+.configuration-schedule {
+  padding: 1.125rem;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-field);
+  background: var(--color-surface-muted);
+}
+.configuration-schedule > div > p,
+.configuration-schedule legend {
+  font-size: 0.875rem;
+}
+.configuration-weekdays > label {
+  font-size: 0.875rem;
+  background: white;
+}
+.configuration-event-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1rem;
+}
+.configuration-event-search > p {
+  color: var(--color-ink-muted);
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+.configuration-event-groups {
+  min-width: 0;
+}
+.configuration-event-groups .MuiTabs-list {
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.configuration-event-groups .MuiTabs-scroller {
+  overflow: visible !important;
+}
+.configuration-event-groups .MuiTabs-scrollButtons {
+  display: none;
+}
+.configuration-event-groups .MuiTab-root {
+  min-width: 0;
+  padding: 0.625rem 0.75rem;
+  font-size: 0.875rem;
+}
+.configuration-event-groups .MuiTabs-root {
+  overflow: visible;
+}
+.configuration-event-channels {
+  gap: 0;
+}
+.configuration-event-channels .MuiFormControlLabel-label {
+  font-size: 0.875rem;
+}
+.configuration-event {
+  padding: 1.25rem;
+}
+.configuration-event-fields > div:first-child > p {
+  font-size: 0.9375rem;
+}
+.configuration-event-fields > div:first-child > button {
+  font-size: 0.8125rem;
+}
+.configuration-template-pending {
+  display: block;
+  color: #92400e;
+  font-size: 0.75rem;
+  margin-top: 0.25rem;
+}
+.configuration-email-editor {
+  padding: 1.125rem;
+}
+.configuration-events-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.875rem;
+  padding: 2.5rem 1rem;
+  text-align: center;
+  color: var(--color-ink-muted);
+}
+.configuration-events-empty h4 {
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.configuration-events-empty p {
+  font-size: 0.9375rem;
+}
+
+.communications-page > nav .MuiTab-root {
+  min-height: 44px;
+  font-size: 0.875rem;
+}
+
+.communications-configuration [data-ui-form-section] {
+  min-width: 0;
+  scroll-margin-top: 0;
+  box-shadow: 0 2px 8px rgb(23 50 77 / 3%);
+}
+
+.communications-configuration [data-ui-form-section] > div:first-child {
+  padding-bottom: 1.125rem;
+  border-bottom: 1px solid var(--color-line);
+  margin-bottom: 1.5rem;
+}
+
+.communications-configuration [data-ui-form-section] > div:first-child h3 {
+  font-size: 1.125rem;
+  line-height: 1.5;
+}
+
+.communications-configuration [data-ui-form-section] > div:first-child p,
+.communications-configuration .text-xs {
+  font-size: 0.8125rem;
+  line-height: 1.65;
+}
+
+.communications-configuration .text-sm {
+  font-size: 1rem;
+}
+
+.communications-configuration [data-ui-form-section] > div:first-child p {
+  font-size: 1rem;
+  margin-top: 0.375rem;
+}
+.communications-configuration .MuiFormControlLabel-root {
+  border-radius: var(--radius-field);
+}
+
+.communications-section-nav {
+  min-width: 0;
+  padding: 0.625rem;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+.communications-section-link {
+  display: flex;
+  min-height: 64px;
+  align-items: flex-start;
+  gap: 0.625rem;
+  padding: 0.75rem 0.625rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-field);
+  color: var(--color-ink-muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+
+.communications-section-link:hover,
+.communications-section-link:focus-visible {
+  color: var(--color-brand-800);
+  background: var(--color-brand-50);
+}
+
+.communications-section-link:focus-visible {
+  outline: 2px solid var(--color-brand-600);
+  outline-offset: 2px;
+}
+
+.communications-configuration a:focus-visible,
+.communications-configuration summary:focus-visible {
+  outline: 2px solid var(--color-brand-600);
+  outline-offset: 2px;
+}
+
+@media (max-width: 639px) {
+
+  .communications-section-link {
+    padding-inline: 0.5rem;
+    font-size: 0.8125rem;
+  }
+
+}
+
+.configuration-event-columns,
+.configuration-event-fields {
+  grid-template-columns: minmax(0, 1fr) minmax(160px, 175px) minmax(180px, 1fr);
+}
+@media (min-width: 1280px) and (max-width: 1535px) {
+  .configuration-event-columns {
+    display: none;
+  }
+  .configuration-event-fields {
+    grid-template-columns: minmax(0, 1fr) minmax(200px, 1fr);
+  }
+  .configuration-event-fields > div:first-child {
+    grid-column: 1 / -1;
+  }
+  .configuration-schedule {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 1279px) {
+  .configuration-event-columns {
+    display: none;
+  }
+  .configuration-event-fields {
+    grid-template-columns: minmax(0, 1fr) minmax(220px, 1fr);
+  }
+  .configuration-event-fields > div:first-child {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 767px) {
+
+  .configuration-credentials-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 639px) {
+  .configuration-channel-card > p,
+
+  .communications-configuration .text-sm,
+  .communications-configuration .MuiFormControlLabel-label {
+    font-size: 1rem;
+  }
+  .configuration-connection-guide {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+    padding: 0.875rem;
+  }
+  .configuration-connection-guide > div,
+  .configuration-connection-guide > p {
+    font-size: 1rem;
+  }
+  .configuration-credential {
+    padding: 1rem;
+  }
+  .configuration-credential > div:first-child p {
+    font-size: 1rem;
+  }
+  .configuration-credential-management summary,
+  .configuration-webhook > summary {
+    font-size: 1rem;
+  }
+  .configuration-verify > button {
+    width: 100%;
+    white-space: normal;
+  }
+  .configuration-schedule {
+    padding: 1rem;
+  }
+  .configuration-schedule > div > p,
+  .configuration-schedule legend,
+  .configuration-weekdays > label {
+    font-size: 1rem;
+  }
+  .configuration-weekdays > label {
+    padding-inline: 0.625rem;
+  }
+  .configuration-event-search {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+  }
+  .configuration-event-search > p {
+    font-size: 1rem;
+  }
+  .configuration-event-groups .MuiTab-root {
+    padding: 0.625rem;
+    font-size: 0.9375rem;
+  }
+  .configuration-event-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .configuration-event-fields > div:first-child {
+    grid-column: auto;
+  }
+  .configuration-event {
+    padding: 1rem;
+  }
+  .configuration-event-fields > div:first-child > p {
+    font-size: 1rem;
+  }
+  .configuration-template-pending {
+    font-size: 0.9375rem;
+  }
+  .configuration-event-fields > div:first-child > button,
+  .configuration-event-channels .MuiFormControlLabel-label {
+    font-size: 1rem;
+  }
+  .configuration-email-editor {
+    padding: 0.875rem;
+  }
+
+}
+
+
+@media (min-height: 701px) {
+  @container communications (width >= 1000px) {
+    .configuration-layout {
+      grid-template-columns: 216px minmax(0, 1fr);
+      gap: 1.25rem;
+    }
+    .communications-section-nav {
+      position: sticky;
+      top: calc(var(--admin-header-height, 76px) + 1rem);
+    }
+    .configuration-nav-label,
+    .communications-section-nav > div:not(.configuration-mobile-navigation) {
+      display: grid;
+    }
+    .configuration-mobile-navigation {
+      display: none;
+    }
+  }
+}

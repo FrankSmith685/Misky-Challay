@@ -23,8 +23,8 @@ ThemeSetting.init({
   publishedVersion: { field: 'published_version', type: DataTypes.INTEGER.UNSIGNED, allowNull: false, defaultValue: 1 },
   updatedBy: { field: 'updated_by', type: DataTypes.BIGINT.UNSIGNED, allowNull: true },
   publishedBy: { field: 'published_by', type: DataTypes.BIGINT.UNSIGNED, allowNull: true },
-  createdAt: { field: 'created_at', type: DataTypes.DATE },
-  updatedAt: { field: 'updated_at', type: DataTypes.DATE },
+  createdAt: { field: 'created_at', type: DataTypes.DATE, allowNull: false },
+  updatedAt: { field: 'updated_at', type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'ThemeSetting', tableName: 'theme_settings' });
 
 export default ThemeSetting;

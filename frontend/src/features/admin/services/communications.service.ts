@@ -12,7 +12,7 @@ export const EVENT_LABELS: Record<string, string> = {
   PAYMENT_APPROVED: 'Pago verificado',
   PAYMENT_REJECTED: 'Reporte rechazado',
   PAYMENT_REFUNDED: 'Devolución registrada',
-  EXPERIENCE_REVIEW_READY: 'Experiencia QR lista para revisi?n',
+  EXPERIENCE_REVIEW_READY: 'Experiencia QR lista para revisión',
   EXPERIENCE_PUBLISHED: 'Experiencia QR publicada',
   ORDER_CONFIRMED: 'Pedido confirmado',
   ORDER_RECEIVED: 'Pedido recibido · contacto inicial',
@@ -54,6 +54,13 @@ export interface MessagingConfig {
     activatedAt: string | null;
   };
   phoneNumberId: string;
+  businessAccountId?: string;
+  templateChecks?: {
+    businessAccountId: string;
+    language: string;
+    checkedAt: string;
+    templates: Record<string, { name: string; status: string; compatible: boolean }>;
+  };
   graphVersion: string;
   language: string;
   welcome: string;
@@ -152,6 +159,40 @@ export interface DeliverySummary {
 export interface DeliveryPage extends Paged<Delivery> {
   summary: DeliverySummary;
 }
+export interface MetaTemplate {
+  id: string;
+  name: string;
+  language: string;
+  status: string;
+  category: string;
+  body: string;
+  compatible: boolean;
+}
+export interface TemplateAccount {
+  id: string;
+  name: string;
+  phone: string;
+  verifiedName: string;
+}
+export interface TemplatePage {
+  account: TemplateAccount;
+  items: MetaTemplate[];
+  next: string | null;
+}
+export interface TemplateDraft {
+  businessAccountId: string;
+  name: string;
+  category: 'UTILITY' | 'MARKETING';
+  body: string;
+  exampleReference: string;
+  exampleUrl: string;
+}
+export interface DefaultTemplateResult {
+  account: TemplateAccount;
+  items: Array<MetaTemplate & { event: string; created: boolean; error?: string }>;
+  settings: MessagingSettings;
+  summary: { total: number; created: number; approved: number; pending: number; attention: number };
+}
 const base = '/communications';
 /** El sondeo continúa si el proxy corta la conexión de eventos. */
 export const subscribeCommunications = (onChange: () => void): (() => void) => {
@@ -188,15 +229,42 @@ export const subscribeCommunications = (onChange: () => void): (() => void) => {
   };
 };
 export const communicationsApi = {
-  async checkConnection() {
+  async installDefaultTemplates() {
+    return (await api.post<ApiSuccess<MessagingSettings>>(`${base}/templates/defaults/install`)).data.data;
+  },
+  async syncDefaultTemplates(businessAccountId: string, createMissing = false) {
+    return (await api.post<ApiSuccess<DefaultTemplateResult>>(`${base}/templates/defaults/sync`, { businessAccountId, createMissing }, { timeout: 360_000 })).data.data;
+  },
+  async templates(businessAccountId: string, after?: string, signal?: AbortSignal) {
     return (
-      await api.post<
-        ApiSuccess<{ displayPhone: string; verifiedName: string; matchesSupportPhone: boolean }>
-      >(`${base}/connection/check`)
+      await api.get<ApiSuccess<TemplatePage>>(`${base}/templates`, {
+        params: { businessAccountId, after },
+        signal,
+        timeout: 90_000,
+      })
     ).data.data;
   },
-  async settings() {
-    return (await api.get<ApiSuccess<MessagingSettings>>(`${base}/settings`)).data.data;
+  async createTemplate(input: TemplateDraft) {
+    return (
+      await api.post<ApiSuccess<{ account: TemplateAccount; template: MetaTemplate }>>(
+        `${base}/templates`, input, { timeout: 90_000 },
+      )
+    ).data.data;
+  },
+  async checkConnection(input?: {
+    phoneNumberId: string;
+    graphVersion: string;
+    supportPhone: string;
+    accessToken?: string;
+  }) {
+    return (
+      await api.post<
+        ApiSuccess<{ displayPhone: string; verifiedName: string; matchesSupportPhone: boolean | null }>
+      >(`${base}/connection/check`, input)
+    ).data.data;
+  },
+  async settings(signal?: AbortSignal) {
+    return (await api.get<ApiSuccess<MessagingSettings>>(`${base}/settings`, { signal })).data.data;
   },
   async save(
     config: MessagingConfig,
@@ -209,7 +277,15 @@ export const communicationsApi = {
     },
   ) {
     return (
-      await api.put<ApiSuccess<MessagingSettings>>(`${base}/settings`, { config, ...secrets })
+      await api.put<ApiSuccess<MessagingSettings>>(`${base}/settings`, {
+        config,
+        clearAccessToken: secrets.clearAccessToken,
+        clearAppSecret: secrets.clearAppSecret,
+        rotateVerifyToken: secrets.rotateVerifyToken,
+        // An empty editor means keep the saved credential; deletion is explicit.
+        ...(secrets.accessToken.trim() ? { accessToken: secrets.accessToken.trim() } : {}),
+        ...(secrets.appSecret.trim() ? { appSecret: secrets.appSecret.trim() } : {}),
+      })
     ).data.data;
   },
   async conversations(

@@ -7,12 +7,14 @@ interface FilterPillsOption<T extends string> {
   count?: number;
 }
 
-interface FilterPillsProps<T extends string> {
+export interface FilterPillsProps<T extends string> {
   options: Array<FilterPillsOption<T>>;
   value: T;
   onChange: (value: T) => void;
   /** Obligatorio: sin nombre de grupo, un lector de pantalla anuncia seis botones sueltos. */
   ariaLabel: string;
+  /** Muestra todas las opciones en varias líneas también en móvil. */
+  wrap?: boolean;
 }
 
 /**
@@ -33,13 +35,17 @@ export const FilterPills = <T extends string>({
   value,
   onChange,
   ariaLabel,
+  wrap = false,
 }: FilterPillsProps<T>) => (
   <div
     role="group"
     aria-label={ariaLabel}
     // El margen negativo con relleno igual evita que el anillo de foco del primer
     // y del ultimo chip queden recortados por el contenedor con scroll.
-    className="-mx-1 flex max-w-full gap-2 overflow-x-auto px-1 pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0"
+    className={cn(
+      '-mx-1 flex gap-2 px-1 pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0',
+      wrap ? 'flex-wrap' : 'max-w-full overflow-x-auto',
+    )}
   >
     {options.map((option) => {
       const isActive = option.value === value;
@@ -51,7 +57,7 @@ export const FilterPills = <T extends string>({
           aria-pressed={isActive}
           onClick={() => onChange(option.value)}
           className={cn(
-            'inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-field border px-3.5 text-sm transition-colors',
+            'inline-flex min-h-[44px] shrink-0 items-center gap-2 whitespace-nowrap rounded-field border px-3.5 text-[14px] leading-5 transition-colors',
             isActive
               ? 'border-brand-600 bg-brand-600 font-bold text-white'
               : 'border-line bg-surface font-medium text-ink-muted hover:border-brand-300 hover:text-ink',

@@ -24,6 +24,11 @@ export interface CheckoutAddressInput {
 }
 
 export interface CheckoutInput {
+  priceConfirmation?: {
+    items: Array<Pick<QuoteLine, 'productId' | 'variantId' | 'quantity' | 'unitPrice' | 'lineTotal'>>;
+    subtotal: number; deliveryFee: number; discountTotal: number; walletAmount: number; grandTotal: number;
+    paymentPlan: 'FULL' | 'DEPOSIT_BALANCE'; amountDueNow: number;
+  };
   gift?: { recipientName: string; recipientPhone?: string; hidePrices: boolean; message?: string };
   experience?: { packageId: number; expectedVersion: number; brief: string };
   items: CheckoutItemInput[];
@@ -36,7 +41,7 @@ export interface CheckoutInput {
   /** Gastar el saldo del plan en este pedido. */
   useWallet?: boolean;
   /** Pasarela online o transferencia directa a la cuenta de Yape/Plin de la tienda. */
-  paymentMethod?: 'ONLINE' | 'YAPE' | 'PLIN' | 'CASH';
+  paymentMethod?: 'ONLINE' | 'YAPE' | 'PLIN';
   mobilePayment?: { operationCode: string; payerPhone?: string };
   /** Comprobante: boleta (por defecto) o factura con RUC. */
   billing?: {
@@ -47,6 +52,7 @@ export interface CheckoutInput {
   };
   contactName?: string;
   contactPhone?: string;
+  contactEmail?: string;
   whatsappOptIn?: boolean;
   termsAccepted?: boolean;
   termsVersion?: number;
@@ -54,7 +60,8 @@ export interface CheckoutInput {
 }
 
 export interface QuoteLine {
-  allergenCodes?: string[];
+  variantName?: string;
+
   productId: number;
   variantId: number;
   quantity: number;
@@ -124,6 +131,7 @@ export interface PlacedOrder {
   checkoutUrl: string | null;
   provider: string | null;
   reused: boolean;
+  guestAccessToken?: string;
 }
 
 /**
@@ -163,11 +171,12 @@ export interface OrderItemDetail {
   quantity: number;
   unitPrice: number;
   lineTotal: number;
-  allergenSnapshotJson: string[] | null;
+
   customizations?: OrderItemCustomizationDetail[];
 }
 
 export interface OrderDetail {
+  contactEmail?: string | null;
   termsAcceptanceJson?: import('@features/orders/components/OrderTermsEvidence').TermsAcceptance | null;
   deliveryVehicleType?: 'CAR' | null;
   deliveryHandlingInstructions?: string | null;
@@ -212,6 +221,7 @@ export interface OrderDetail {
   confirmedAt: string | null;
   cancelReason: string | null;
   addressSnapshotJson: { line1: string; districtName?: string | null } | null;
+  slot?: { startsAt: string; endsAt: string } | null;
   items: OrderItemDetail[];
   discounts: Array<{ code: string | null; description: string; amount: number }>;
   branch?: { id: number; name: string; addressLine: string } | null;
@@ -226,6 +236,7 @@ export interface OrderWithPayment {
     id: number;
     status: string;
     provider: string;
+    providerReference?: string | null;
     checkoutUrl: string | null;
     checkoutUrlIsLive?: boolean;
     amount: number;

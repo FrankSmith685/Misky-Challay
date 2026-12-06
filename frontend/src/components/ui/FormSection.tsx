@@ -5,27 +5,44 @@ import { cn } from '@lib/cn';
 
 interface FormSectionProps {
   id?: string;
+  tabIndex?: number;
   title: string;
   description?: string;
   icon?: LucideIcon;
   children: ReactNode;
   className?: string;
   tone?: 'default' | 'brand';
+  density?: 'default' | 'compact';
+  headingLevel?: 2 | 3;
 }
 
 /** Agrupa campos relacionados y hace escaneables los formularios extensos. */
-export const FormSection = ({ id, title, description, icon: Icon, children, className, tone = 'default' }: FormSectionProps) => (
-  <section id={id} data-ui-form-section className={cn('rounded-card border p-5 sm:p-6', tone === 'brand' ? 'border-brand-200 bg-brand-50/45' : 'border-line bg-white', className)}>
-    <div className="mb-5 flex items-start gap-3">
-      {Icon && <span className="grid size-9 shrink-0 place-items-center rounded-card bg-brand-50 text-brand-700 ring-1 ring-brand-100"><Icon className="size-4" /></span>}
-      <div className="min-w-0">
-        <h3 className="text-sm font-extrabold text-ink">{title}</h3>
-        {description && <p className="mt-0.5 text-xs leading-relaxed text-ink-muted">{description}</p>}
+export const FormSection = ({ id, tabIndex, title, description, icon: Icon, children, className, tone = 'default', density = 'default', headingLevel = 3 }: FormSectionProps) => {
+  const Heading = headingLevel === 2 ? 'h2' : 'h3';
+  return (
+    <section
+      id={id}
+      tabIndex={tabIndex}
+      aria-labelledby={tabIndex !== undefined && id ? `${id}-titulo` : undefined}
+      data-ui-form-section
+      className={cn(
+        'rounded-card border',
+        density === 'compact' ? 'p-4 @min-[600px]:p-5' : 'p-5 sm:p-6',
+        tone === 'brand' ? 'border-brand-200 bg-brand-50/45' : 'border-line bg-white',
+        className,
+      )}
+    >
+      <div data-ui-form-section-header className={cn('flex items-start gap-3', density === 'compact' ? 'mb-4' : 'mb-5')}>
+        {Icon && <span className="grid size-9 shrink-0 place-items-center rounded-card bg-brand-50 text-brand-700 ring-1 ring-brand-100"><Icon className="size-4" /></span>}
+        <div className="min-w-0">
+          <Heading id={tabIndex !== undefined && id ? `${id}-titulo` : undefined} className={cn('font-extrabold text-ink', density === 'compact' ? 'text-[16px]' : 'text-sm')}>{title}</Heading>
+          {description && <p className="mt-0.5 text-xs leading-relaxed text-ink-muted">{description}</p>}
+        </div>
       </div>
-    </div>
-    {children}
-  </section>
-);
+      {children}
+    </section>
+  );
+};
 
 /** Columna de campos con el ritmo vertical oficial de formularios. */
 export const FormStack = ({
@@ -51,20 +68,26 @@ export const FormGrid = ({
   children,
   className,
   minColumnWidth = 240,
+  maxColumns,
 }: {
   children: ReactNode;
   className?: string;
   minColumnWidth?: number;
+  maxColumns?: 2 | 3 | 4;
 }) => (
   <Box
     className={cn('min-w-0', className)}
-    sx={{
+    sx={(theme) => ({
       display: 'grid',
-      gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${minColumnWidth}px), 1fr))`,
-      gap: { xs: 2.25, sm: 2.5 },
+      '--form-grid-gap': theme.spacing(2.25),
+      [theme.breakpoints.up('sm')]: { '--form-grid-gap': theme.spacing(2.5) },
+      gridTemplateColumns: maxColumns
+        ? `repeat(auto-fit, minmax(min(100%, max(${minColumnWidth}px, calc((100% + var(--form-grid-gap)) / ${maxColumns} - var(--form-grid-gap)))), 1fr))`
+        : `repeat(auto-fit, minmax(min(100%, ${minColumnWidth}px), 1fr))`,
+      gap: 'var(--form-grid-gap)',
       alignItems: 'start',
       minWidth: 0,
-    }}
+    })}
   >
     {children}
   </Box>

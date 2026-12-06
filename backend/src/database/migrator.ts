@@ -31,6 +31,26 @@ const requireMigration = createRequire(__filename);
 /** Primera migracion: el esquema completo tal como existia al adoptar migraciones. */
 export const BASELINE_NAME = '0001-baseline.sql';
 
+const migrationExtension = path.extname(__filename);
+const scriptMigrationExtension = /\.(?:ts|js)$/;
+
+class MigrationHistory extends SequelizeStorage {
+  // El mismo archivo se registra como .ts en desarrollo y .js en el build.
+  // Se reconocen ambos formatos sin reescribir el historial guardado.
+  override async executed(): Promise<string[]> {
+    const names = await super.executed();
+    return [...new Set(names.map((name) => name.replace(scriptMigrationExtension, migrationExtension)))];
+  }
+
+  override async unlogMigration({ name }: { name: string }): Promise<void> {
+    await this.syncModel();
+    const names = scriptMigrationExtension.test(name)
+      ? [name.replace(scriptMigrationExtension, '.ts'), name.replace(scriptMigrationExtension, '.js')]
+      : [name];
+    await this.model.destroy({ where: { [this.columnName]: names } });
+  }
+}
+
 interface MigrationModule {
   up: (params: MigrationParams<QueryInterface>) => Promise<void>;
   down?: (params: MigrationParams<QueryInterface>) => Promise<void>;
@@ -142,7 +162,7 @@ export const migrator = new Umzug({
     },
   },
   context: sequelize.getQueryInterface(),
-  storage: new SequelizeStorage({ sequelize, modelName: 'SchemaMigration', tableName: 'migrations' }),
+  storage: new MigrationHistory({ sequelize, modelName: 'SchemaMigration', tableName: 'migrations' }),
   logger: {
     info: (message) => logger.info(String(message.event ?? message.name ?? message)),
     warn: (message) => logger.warn(String(message)),

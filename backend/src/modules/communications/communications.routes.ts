@@ -24,6 +24,13 @@ import { audit } from '@shared/utils/audit';
 import { whatsappRecipient } from '@shared/utils/whatsappPhone';
 import { settingsService } from '@modules/settings/settings.service';
 import { messagingConfigService, messagingUpdateSchema } from './communications.config';
+import { metaConnectionInputSchema, metaConnectionService } from './communications.connection';
+import {
+  metaTemplateService,
+  templateCreateSchema,
+  templateListSchema,
+  defaultTemplateSetupSchema,
+} from './communications.templates';
 import { validWebhookSignature } from './communications.logic';
 import { communicationQueue } from './communications.queue';
 import { whatsappInbox } from './whatsapp.inbox';
@@ -176,35 +183,69 @@ router.put(
 router.post(
   '/connection/check',
   requireSuperAdmin,
-  asyncHandler(async (_req, res) => {
-    const { config, accessToken } = await messagingConfigService.runtime();
-    if (!accessToken || !config.phoneNumberId || !config.graphVersion)
-      throw ApiError.unprocessable(
-        'Guarda el token, el identificador del número y la versión Graph antes de verificar.',
-      );
-    const response = await fetch(
-      `https://graph.facebook.com/${config.graphVersion}/${config.phoneNumberId}?fields=display_phone_number,verified_name`,
-      { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(10000) },
-    );
-    const result = (await response.json()) as {
-      display_phone_number?: string;
-      verified_name?: string;
-      error?: { code?: number };
-    };
-    if (!response.ok || !result.display_phone_number)
-      throw ApiError.badRequest(
-        `Meta no pudo verificar el número (HTTP ${response.status}, código ${result.error?.code ?? 'sin código'}). Revisa el token y sus permisos.`,
-      );
-    const digits = result.display_phone_number.replace(/\D/g, '');
+  validate(z.object({ body: metaConnectionInputSchema.default({}) })),
+  asyncHandler(async (req, res) => {
+    const result = await metaConnectionService.check(req.body);
     return ok(
       res,
-      {
-        displayPhone: result.display_phone_number,
-        verifiedName: result.verified_name ?? '',
-        matchesSupportPhone: digits === `51${config.supportPhone}`,
-      },
+      result,
       'Conexión consultada; no se enviaron mensajes',
     );
+  }),
+);
+router.get(
+  '/templates/defaults',
+  requireSuperAdmin,
+  asyncHandler(async (_req, res) => {
+    const { DEFAULT_WHATSAPP_TEMPLATES, defaultWhatsappTemplate } = await import('./communications.defaults');
+    return ok(res, Object.keys(DEFAULT_WHATSAPP_TEMPLATES).map(event => ({ event, ...defaultWhatsappTemplate(event as keyof typeof DEFAULT_WHATSAPP_TEMPLATES) })));
+  }),
+);
+router.post(
+  '/templates/defaults/install',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    const result = await messagingConfigService.installDefaultTemplates(req.user!.sub);
+    await audit(req, { action: 'communications.templates.defaults.install', entity: 'messaging_settings', entityId: 1 });
+    return ok(res, result, 'Plantillas predeterminadas preparadas');
+  }),
+);
+router.post(
+  '/templates/defaults/sync',
+  requireSuperAdmin,
+  validate(z.object({ body: defaultTemplateSetupSchema })),
+  asyncHandler(async (req, res) => {
+    const result = await metaTemplateService.prepareDefaults(req.body, req.user!.sub);
+    await audit(req, { action: 'communications.templates.defaults.sync', entity: 'messaging_settings', entityId: 1, after: { businessAccountId: result.account.id, ...result.summary } });
+    return ok(res, result, 'Preparación de plantillas consultada');
+  }),
+);
+router.get(
+  '/templates',
+  requireSuperAdmin,
+  validate(z.object({ query: templateListSchema })),
+  asyncHandler(async (req, res) =>
+    ok(res, await metaTemplateService.list(templateListSchema.parse(req.query))),
+  ),
+);
+router.post(
+  '/templates',
+  requireSuperAdmin,
+  validate(z.object({ body: templateCreateSchema })),
+  asyncHandler(async (req, res) => {
+    const result = await metaTemplateService.create(req.body);
+    await audit(req, {
+      action: 'communications.template.create',
+      entity: 'whatsapp_template',
+      entityId: result.template.id,
+      after: {
+        businessAccountId: result.account.id,
+        name: result.template.name,
+        language: result.template.language,
+        status: result.template.status,
+      },
+    });
+    return ok(res, result, 'Plantilla presentada a Meta');
   }),
 );
 router.get(

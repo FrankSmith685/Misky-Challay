@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex/superadmin-ci]
   pull_request:
 
 # Una sola corrida por rama: un push nuevo cancela el anterior.
@@ -21,9 +21,15 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            mobile/package-lock.json
 
       - name: Instalar dependencias
         run: npm ci
+
+      - name: Instalar dependencias de la app móvil
+        run: npm ci --prefix mobile
 
       - name: Typecheck
         run: npm run typecheck

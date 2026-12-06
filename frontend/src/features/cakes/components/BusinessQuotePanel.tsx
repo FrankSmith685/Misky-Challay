@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { BriefcaseBusiness, CalendarDays, FileText, MessageCircle, ShieldCheck, Users } from 'lucide-react';
+import { BriefcaseBusiness, FileText, MessageCircle } from 'lucide-react';
 import { Button } from '@components/ui/Button';
 import { Card } from '@components/ui/Card';
 import { Checkbox } from '@components/ui/Checkbox';
@@ -47,29 +47,26 @@ export const BusinessQuotePanel = ({ selectedLocation }: { selectedLocation?: st
 
   return (
     <section id="solicitar-propuesta" className="scroll-mt-24" aria-labelledby="business-quote-title">
-      <Card className="overflow-hidden border-brand-200 bg-gradient-to-br from-brand-50 via-white to-accent-50/50 p-0 shadow-e2">
-        <div className="grid gap-7 p-5 sm:p-7 lg:grid-cols-[.8fr_1.2fr] lg:gap-10">
-          <div>
-            <span className="inline-flex items-center gap-2 rounded-pill bg-brand-700 px-3 py-1.5 text-[11px] font-bold text-white">
-              <BriefcaseBusiness className="size-3.5" aria-hidden="true" />
-              Atención empresarial
+      <Card className="overflow-hidden border-line bg-white p-0 shadow-e2">
+        <div className="border-b border-line bg-gradient-to-r from-brand-50 via-white to-white px-5 py-5 sm:px-7 sm:py-6">
+          <div className="flex items-start gap-3">
+            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-700 text-white sm:size-11">
+              <BriefcaseBusiness className="size-5" aria-hidden="true" />
             </span>
-            <h2 id="business-quote-title" className="mt-4 text-2xl font-black tracking-tight text-ink sm:text-3xl">
-              ¿Tienes un pedido grande o una fecha especial?
-            </h2>
-            <p className="mt-3 text-sm leading-6 text-ink-muted">
-              Cuéntanos lo esencial y te responderemos con una propuesta de productos, cantidad,
-              fecha y entrega. El precio final se confirma antes de pagar.
-            </p>
-            <ul className="mt-5 space-y-3 text-xs leading-5 text-ink-muted">
-              <li className="flex items-start gap-2"><Users className="mt-0.5 size-4 shrink-0 text-brand-700" aria-hidden="true" />Atendemos celebraciones, regalos y pedidos por volumen.</li>
-              <li className="flex items-start gap-2"><CalendarDays className="mt-0.5 size-4 shrink-0 text-brand-700" aria-hidden="true" />Coordinamos anticipación, horario y cobertura antes de confirmar.</li>
-              <li className="flex items-start gap-2"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-brand-700" aria-hidden="true" />Puedes solicitar factura y compartir referencias de marca.</li>
-            </ul>
+            <div>
+              <p className="text-label font-bold uppercase tracking-[0.14em] text-brand-700">Cotización empresarial</p>
+              <h1 id="business-quote-title" className="mt-1 text-2xl font-black tracking-tight text-ink sm:text-3xl">
+                Cuéntanos qué necesita tu empresa
+              </h1>
+              <p className="mt-2 max-w-2xl text-sm leading-6 text-ink-muted">
+                Completa los datos esenciales y coordinaremos cantidad, fecha, entrega y precio antes de cualquier pago.
+              </p>
+            </div>
           </div>
+        </div>
 
-          <div className="rounded-card border border-line bg-white p-4 sm:p-5">
-            <div className="grid gap-4 sm:grid-cols-2">
+        <div className="p-4 sm:p-6 lg:p-7">
+          <div className="grid gap-3 sm:grid-cols-2">
               <Select label="Necesidad" value={requestType} onChange={(event) => setRequestType(event.target.value as typeof requestType)}>
                 {REQUEST_TYPES.map((item) => <SelectOption key={item.value} value={item.value}>{item.label}</SelectOption>)}
               </Select>
@@ -80,26 +77,24 @@ export const BusinessQuotePanel = ({ selectedLocation }: { selectedLocation?: st
               <Input label="Correo de contacto" type="email" placeholder="nombre@empresa.com" value={email} onChange={(event) => setEmail(event.target.value)} />
               <Input label="Fecha del evento" type="date" value={eventDate} onChange={(event) => setEventDate(event.target.value)} />
               <Input className="sm:col-span-2" label="Dirección o zona de entrega" placeholder={selectedLocation ?? 'Distrito, local o dirección del evento'} value={deliveryAddress} onChange={(event) => setDeliveryAddress(event.target.value)} />
-            </div>
-            <Checkbox
-              className="mt-4"
-              checked={needsInvoice}
-              onChange={(event) => setNeedsInvoice(event.target.checked)}
-              label="Necesito factura para este pedido"
-            />
-            <div className="mt-5 grid gap-2 sm:grid-cols-2">
-              <Button component="a" href={whatsapp ?? undefined} target="_blank" rel="noopener noreferrer" className="w-full" disabled={!whatsapp} leftIcon={<MessageCircle className="size-4" />}>
-                Solicitar por WhatsApp
-              </Button>
-              <Button component="a" href={emailHref} className="w-full" variant="outline" leftIcon={<FileText className="size-4" />}>
-                Enviar por correo
-              </Button>
-            </div>
-            <p className="mt-3 text-[11px] leading-5 text-ink-muted">
-              La solicitud es gratuita y no confirma una compra. Nuestro equipo validará disponibilidad,
-              cobertura y condiciones antes de enviarte el precio.
-            </p>
           </div>
+          <Checkbox
+            className="mt-4"
+            checked={needsInvoice}
+            onChange={(event) => setNeedsInvoice(event.target.checked)}
+            label="Necesito factura para este pedido"
+          />
+          <div className="mt-5 grid gap-2 sm:grid-cols-2">
+            <Button component="a" href={whatsapp ?? undefined} target="_blank" rel="noopener noreferrer" className="w-full" disabled={!whatsapp} leftIcon={<MessageCircle className="size-4" />}>
+              Solicitar por WhatsApp
+            </Button>
+            <Button component="a" href={emailHref} className="w-full" variant="outline" leftIcon={<FileText className="size-4" />}>
+              Enviar por correo
+            </Button>
+          </div>
+          <p className="mt-3 text-label leading-5 text-ink-muted">
+            La solicitud es gratuita y no confirma una compra. Validaremos disponibilidad y condiciones antes de enviarte el precio.
+          </p>
         </div>
       </Card>
     </section>

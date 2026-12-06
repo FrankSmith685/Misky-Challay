@@ -25,10 +25,10 @@ afterEach(() => mock.restoreAll());
 test('la compra sin diseño conserva el comportamiento anterior', async () => {
   assert.equal(await resolveCakeTheme({ productId: 1, variantId: 2 }), null);
 });
-test('el diseño conserva recargo, materiales, alérgenos y anticipación', async () => {
+test('el diseño conserva recargo, materiales y anticipación', async () => {
   const result = await resolveCakeTheme(input);
   assert.equal(result?.snapshot.priceDelta, 35);
-  assert.deepEqual(result?.snapshot.allergens, ['sesamo']);
+  assert.equal('allergens' in (result?.snapshot ?? {}), false);
   assert.equal(result?.minLeadHours, 96);
   assert.equal(result?.snapshot.materials[0].quantity, 2);
 });
@@ -66,9 +66,9 @@ test('no permite diseños retirados ni una receta base diferente', async () => {
   theme.productId = 99;
   await assert.rejects(resolveCakeTheme(input), /disponible/);
 });
-test('bloquea materiales sin clasificación de alérgenos', async () => {
+test('permite materiales activos sin clasificación alimentaria', async () => {
   material.allergens = null;
-  await assert.rejects(resolveCakeTheme(input), /alérgenos/);
+  assert.equal((await resolveCakeTheme(input))?.snapshot.priceDelta, 35);
 });
 test('los materiales retirados bloquean la compra del diseño', async () => {
   mock.restoreAll();

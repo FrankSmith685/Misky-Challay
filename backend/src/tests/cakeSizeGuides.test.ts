@@ -17,8 +17,13 @@ test('acepta rangos aproximados y porciones adicionales desde 27', () => {
   assert.doesNotThrow(() => validateCakeSizeGuides(guides, variants, 3, true, 27));
 });
 
-test('impide anunciar más porciones que el rendimiento registrado', () => {
-  assert.throws(() => validateCakeSizeGuides(guides, [{ ...variants[0] }, { ...variants[1], servingSize: 12 }, variants[2]], 3, true, 27), /rendimiento/);
+test('permite un rango mayor que la porcion de referencia cuando la incluye', () => {
+  assert.doesNotThrow(() => validateCakeSizeGuides([
+    { ...guides[0], minServings: 8, maxServings: 14 },
+    { ...guides[1], minServings: 15, maxServings: 26 },
+    { ...guides[2], minServings: 27, maxServings: 32 },
+  ], variants, 3, true, 33));
+  assert.throws(() => validateCakeSizeGuides([{ ...guides[0], maxServings: 14 }, { ...guides[1], minServings: 14 }, guides[2]], variants, 3, true, 27), /superponerse/);
 });
 
 test('impide rangos superpuestos o comenzar porciones libres antes de 27', () => {

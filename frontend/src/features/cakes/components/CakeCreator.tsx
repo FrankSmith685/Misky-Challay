@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CakeSlice, Plus } from 'lucide-react';
 import toast from '@components/mui/MuiToast';
 import { Button } from '@components/ui/Button';
 import { Card } from '@components/ui/Card';
 import { Modal } from '@components/ui/Modal';
+import { RecipeWastePreview, WasteHelp } from '@components/common/WasteHelp';
 import { ROUTES } from '@constants/routes';
 import { PERM } from '@constants/permissions';
 import { usePermissions } from '@hooks/usePermissions';
@@ -29,11 +30,11 @@ const field = 'mt-1 w-full rounded-lg border border-line bg-white p-2 font-norma
 
 export const CakeCreator = ({ onCreated }: { onCreated: () => Promise<void> }) => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const requestedProductId = Number(searchParams.get('producto'));
+  const wasteHelpId = useId();
+  const requestedProductId = searchParams.get('accion') === 'completar' ? Number(searchParams.get('producto')) : 0;
   const prefilledRef = useRef(false);
   const { can } = usePermissions();
   const canCreateCategory = can(PERM.CATALOG_CATEGORY_WRITE);
-  const canRepairAllergens = can(PERM.ALLERGEN_WRITE);
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
   const [items, setItems] = useState<RecipeInventoryItem[]>([]);
@@ -42,8 +43,6 @@ export const CakeCreator = ({ onCreated }: { onCreated: () => Promise<void> }) =
   const [existingProducts, setExistingProducts] = useState<AdminProduct[]>([]);
   const [configuredProduct, setConfiguredProduct] = useState<AdminProduct | null>(null);
   const [existingProductId, setExistingProductId] = useState(0);
-  const [allergenOptionCount, setAllergenOptionCount] = useState<number | null>(null);
-  const [repairingAllergens, setRepairingAllergens] = useState(false);
   const [categoryId, setCategoryId] = useState(0);
   const [categoryName, setCategoryName] = useState('');
   const [categoryImageUrl, setCategoryImageUrl] = useState('');
@@ -61,7 +60,7 @@ export const CakeCreator = ({ onCreated }: { onCreated: () => Promise<void> }) =
   const [selectedGroups, setSelectedGroups] = useState<number[]>([]);
   const [newGroups, setNewGroups] = useState<NewCakeGroup[]>([]);
   const [lines, setLines] = useState<Line[]>([blankLine()]);
-  const [leadHours, setLeadHours] = useState(48);
+  const [leadHours, setLeadHours] = useState(24);
   const [price, setPrice] = useState(0);
   const [effort, setEffort] = useState<Partial<Record<Station, number>>>(initialEffort);
   const [busy, setBusy] = useState(false);
@@ -99,7 +98,7 @@ export const CakeCreator = ({ onCreated }: { onCreated: () => Promise<void> }) =
       const activeCategories = setup.categories;
       const convertible = catalogProducts.filter((product) => product.status === 'DRAFT' && !product.cakeProfile && product.variants.length === 1);
       const configured = catalogProducts.find((product) => product.cakeProfile && (product.cakeProfile.saleMode === 'SEMI_CUSTOM' || product.cakeProfile.saleMode === 'ADVANCED')) ?? null;
-      setItems(data.inventoryItems); setGroups(available); setCategories(activeCategories); setExistingProducts(convertible); setConfiguredProduct(configured); setAllergenOptionCount(setup.allergenOptionCount);
+      setItems(data.inventoryItems); setGroups(available); setCategories(activeCategories); setExistingProducts(convertible); setConfiguredProduct(configured);
       setError('');
       if (!prefilledRef.current) {
         const requested = requestedProductId > 0 ? convertible.find((product) => product.id === requestedProductId) : undefined;
@@ -120,17 +119,6 @@ export const CakeCreator = ({ onCreated }: { onCreated: () => Promise<void> }) =
   }, [chooseExistingProduct, requestedProductId]);
   useEffect(() => { if (open) void refreshOptions(); }, [open, refreshOptions]);
 
-  const repairAllergens = async () => {
-    setRepairingAllergens(true);
-    try {
-      const count = await catalogAdminApi.initializeAllergens();
-      setAllergenOptionCount(count);
-      setError('');
-      toast.success('Opciones disponibles. Clasifica los insumos en Inventario antes de publicar la torta.');
-    } catch (cause) { setError(getApiErrorMessage(cause)); }
-    finally { setRepairingAllergens(false); }
-  };
-
   const createCategory = async () => {
     const requestedName = categoryName.trim();
     if (requestedName.length < 3 || requestedName.length > 80) {
@@ -139,7 +127,7 @@ export const CakeCreator = ({ onCreated }: { onCreated: () => Promise<void> }) =
     }
     setCategoryBusy(true); setCategoryError('');
     try {
-      const created = await catalogAdminApi.createCategory({ name: requestedName, imageUrl: categoryImageUrl || null });
+      const created = await catalogAdminApi.createCategory({ name: requestedName, family: 'CAKE', imageUrl: categoryImageUrl || null });
       setCategories((current) => [...current, { id: created.id, name: requestedName, slug: '' }]);
       setCategoryId(created.id); setCategoryName(''); setCategoryImageUrl(''); setError('');
       toast.success(`Categoría «${requestedName}» creada y seleccionada.`);
@@ -154,21 +142,20 @@ export const CakeCreator = ({ onCreated }: { onCreated: () => Promise<void> }) =
   const missingCosts = lines.some((line) => line.inventoryItemId > 0 && Number(items.find((item) => item.id === line.inventoryItemId)?.unitCost ?? 0) <= 0);
   const reset = () => {
     setStep(0); setName(''); setDescription(''); setImageUrl(''); setImageAlt(''); setSaleMode('SEMI_CUSTOM');
-    setCategories([]); setExistingProducts([]); setConfiguredProduct(null); setExistingProductId(0); setCategoryId(0); setCategoryName(''); setCategoryImageUrl(''); setCategoryError(''); setAllergenOptionCount(null);
+    setCategories([]); setExistingProducts([]); setConfiguredProduct(null); setExistingProductId(0); setCategoryId(0); setCategoryName(''); setCategoryImageUrl(''); setCategoryError('');
     setVariantName('12 porciones'); setServings(12); setYieldQuantity(1); setSelectedGroups([]); setNewGroups([]);
     setLines([blankLine()]); setLeadHours(48); setPrice(0); setEffort(initialEffort()); setError('');
     prefilledRef.current = false;
   };
-  const clearRequestedProduct = () => {
-    if (!searchParams.has('producto')) return;
+  const clearCompletionRequest = () => {
+    if (searchParams.get('accion') !== 'completar') return;
     const next = new URLSearchParams(searchParams);
-    next.delete('producto');
+    next.delete('accion');
     setSearchParams(next, { replace: true });
   };
   const close = () => {
-    if (busy || categoryBusy || repairingAllergens) return;
     if ((name.trim() || price || lines.some((line) => line.inventoryItemId) || newGroups.length) && !window.confirm('¿Cerrar sin guardar? Se perderán los datos escritos en este asistente.')) return;
-    setOpen(false); reset(); clearRequestedProduct();
+    setOpen(false); reset(); clearCompletionRequest();
   };
   const patchGroup = (index: number, patch: Partial<NewCakeGroup>) => {
     setNewGroups((current) => current.map((group, i) => i === index ? { ...group, ...patch } : group));
@@ -210,7 +197,6 @@ export const CakeCreator = ({ onCreated }: { onCreated: () => Promise<void> }) =
     return '';
   };
   const next = () => {
-    if (categoryBusy || repairingAllergens || loadingOptions) return;
     if (configuredProduct) {
       setStep(0);
       setError(`Ya existe la torta personalizable «${configuredProduct.name}». Edita ese producto desde Producción de tortas o Catálogo antes de crear otro.`);
@@ -221,7 +207,6 @@ export const CakeCreator = ({ onCreated }: { onCreated: () => Promise<void> }) =
     setError(''); setStep((value) => value + 1);
   };
   const save = async () => {
-    if (categoryBusy || repairingAllergens || loadingOptions) return;
     if (configuredProduct) {
       setStep(0);
       setError(`Ya existe la torta personalizable «${configuredProduct.name}». Edita ese producto desde Producción de tortas o Catálogo antes de crear otro.`);
@@ -246,7 +231,7 @@ export const CakeCreator = ({ onCreated }: { onCreated: () => Promise<void> }) =
       setError(message); setBusy(false); return;
     }
     const converted = Boolean(existingProductId);
-    setOpen(false); reset(); clearRequestedProduct(); setBusy(false);
+    setOpen(false); reset(); clearCompletionRequest(); setBusy(false);
     toast.success(converted ? 'Perfil y receta guardados. Clasifica los insumos y publica desde Catálogo.' : 'Borrador creado. Revisa sus opciones en Constructor y publica desde Catálogo.');
     try { await onCreated(); }
     catch (cause) { toast.error(`El borrador se creó, pero no se pudo actualizar la lista: ${getApiErrorMessage(cause)}`); }
@@ -254,25 +239,20 @@ export const CakeCreator = ({ onCreated }: { onCreated: () => Promise<void> }) =
 
   return <>
     <Card className="flex flex-wrap items-center justify-between gap-4 p-5">
-      <div><p className="text-xs font-black uppercase tracking-wider text-brand-700">Primero, configura la torta</p><h3 className="mt-1 text-lg font-black">Crear o completar una torta</h3><p className="mt-1 max-w-2xl text-sm text-ink-muted">Crea una nueva o completa un producto en borrador de Catálogo con perfil, receta, precio y tiempos. Clasifica sus insumos en Inventario y publícala.</p></div>
+      <div className="min-w-0 flex-1 basis-72"><p className="text-xs font-black uppercase tracking-wider text-brand-700">Configurar productos</p><h3 className="mt-1 text-lg font-black">Crear o completar una torta</h3><p className="mt-1 max-w-2xl text-sm leading-6 text-ink-muted">Completa aquí el perfil, la receta y los tiempos de una torta. Para postres, turrones y bocaditos, crea el producto en Catálogo y configura después su preparación.</p></div>
       <Button leftIcon={<Plus className="size-4" />} onClick={() => setOpen(true)}>Crear o completar torta</Button>
     </Card>
-    <Modal isOpen={open} onClose={close} disableBackdropClose maxWidth="lg" icon={CakeSlice} eyebrow={`TORTA · PASO ${step + 1} DE 3`} title={configuredProduct ? 'Torta personalizable ya configurada' : existingProductId ? 'Completar producto como torta' : 'Crear borrador de torta'} description="Completa cada paso. La torta no aparecerá al cliente hasta que revises sus datos y la publiques en Catálogo." actions={<><Button variant="outline" onClick={close} disabled={busy || categoryBusy || repairingAllergens}>Cancelar</Button>{step > 0 && <Button variant="outline" onClick={() => { setError(''); setStep((value) => value - 1); }} disabled={busy || categoryBusy || repairingAllergens}>Atrás</Button>}{step < 2 ? <Button onClick={next} disabled={busy || categoryBusy || repairingAllergens || loadingOptions || Boolean(configuredProduct)}>Continuar</Button> : <Button onClick={() => void save()} isLoading={busy} disabled={busy || categoryBusy || repairingAllergens || loadingOptions || Boolean(configuredProduct)}>{existingProductId ? 'Guardar perfil y receta' : 'Crear borrador'}</Button>}</>}> 
+    <Modal isOpen={open} onClose={close} disableBackdropClose maxWidth="lg" icon={CakeSlice} eyebrow={`TORTA · PASO ${step + 1} DE 3`} title={configuredProduct ? 'Torta personalizable ya configurada' : existingProductId ? 'Completar producto como torta' : 'Crear borrador de torta'} description="Completa cada paso. La torta no aparecerá al cliente hasta que revises sus datos y la publiques en Catálogo." actions={<><Button variant="outline" onClick={close} disabled={busy || categoryBusy}>Cancelar</Button>{step > 0 && <Button variant="outline" onClick={() => { setError(''); setStep((value) => value - 1); }} disabled={busy || categoryBusy}>Atrás</Button>}{step < 2 ? <Button onClick={next} disabled={busy || categoryBusy || loadingOptions || Boolean(configuredProduct)}>Continuar</Button> : <Button onClick={() => void save()} isLoading={busy} disabled={busy || categoryBusy || loadingOptions || Boolean(configuredProduct)}>{existingProductId ? 'Guardar perfil y receta' : 'Crear borrador'}</Button>}</>}>
       <nav aria-label="Pasos para crear la torta" className="grid grid-cols-3 gap-2 text-center text-xs font-bold">{['1. Producto', '2. Receta', '3. Venta y tiempos'].map((label, index) => <span key={label} className={`rounded-lg p-2 ${index === step ? 'bg-brand-700 text-white' : 'bg-surface-muted text-ink-muted'}`}>{label}</span>)}</nav>
       {error && <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-      {!loadingOptions && allergenOptionCount === 0 && <div role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-        <p className="font-semibold">Faltan las opciones básicas de alérgenos.</p>
-        <p className="mt-1">Puedes preparar el borrador, pero no publicarlo hasta cargar las opciones y clasificar sus insumos en Inventario. La categoría no necesita alérgenos.</p>
-        {canRepairAllergens ? <Button size="sm" variant="outline" className="mt-3" isLoading={repairingAllergens} disabled={repairingAllergens} onClick={() => void repairAllergens()}>Cargar opciones básicas</Button> : <p className="mt-2 text-xs">Pide a una persona con permiso de catálogo que cargue las opciones básicas.</p>}
-      </div>}
       {loadingOptions && <p className="mt-4 text-sm text-ink-muted">Cargando categorías, insumos y opciones…</p>}
-      {(step === 0 || step === 1) && <Button size="sm" variant="outline" className="mt-4" disabled={loadingOptions || categoryBusy || repairingAllergens} onClick={() => void refreshOptions()}>Actualizar categorías, insumos y opciones</Button>}
+      {(step === 0 || step === 1) && <Button size="sm" variant="outline" className="mt-4" disabled={loadingOptions || categoryBusy} onClick={() => void refreshOptions()}>Actualizar categorías, insumos y opciones</Button>}
       {step === 0 && <div className="mt-5 space-y-4">
         {configuredProduct && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
           <p className="font-bold">Ya existe una torta personalizable configurada</p>
           <p className="mt-1">«{configuredProduct.name}» ya tiene perfil y reglas de producción. Crear otra aquí duplicaría el producto y no estará permitido.</p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" component={Link} to={ROUTES.adminCakes} onClick={close}>Abrir Producción de tortas</Button>
+            <Button size="sm" variant="outline" component={Link} to={`${ROUTES.adminCakes}?producto=${configuredProduct.id}&seccion=recipes`} onClick={close}>Abrir Producción de tortas</Button>
             <Button size="sm" variant="outline" component={Link} to={`${ROUTES.adminCatalog}?producto=${configuredProduct.id}`} onClick={close}>Abrir ficha en Catálogo</Button>
           </div>
           {existingProducts.length > 0 && <p className="mt-3 text-xs font-semibold">También hay borradores sin perfil. Elimínalos desde Catálogo si son duplicados.</p>}
@@ -366,10 +346,20 @@ export const CakeCreator = ({ onCreated }: { onCreated: () => Promise<void> }) =
         </section>}
       </div>}
       {step === 1 && <div className="mt-5 space-y-4">
-        <div><h3 className="font-bold">¿Qué insumos usa y para cuántas tortas alcanza?</h3><p className="mt-1 text-sm text-ink-muted">La receta calcula reservas y consumo de Inventario. Escribe cantidades en la unidad mostrada junto a cada insumo; la merma suma pérdidas previstas.</p></div>
+        <div><h3 className="font-bold">¿Qué insumos usa y para cuántas tortas alcanza?</h3><p className="mt-1 text-sm text-ink-muted">La receta calcula reservas y consumo de Inventario. Escribe cantidades en la unidad mostrada junto a cada insumo.</p></div>
+        <WasteHelp context="recipe" id={wasteHelpId} />
         <label className="block max-w-xs text-sm font-semibold">Rendimiento de la receta (tortas)<input type="number" min="1" max="1000" className={field} value={yieldQuantity} onChange={(event) => setYieldQuantity(Number(event.target.value))} /></label>
         {!items.length && !loadingOptions && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">No hay insumos disponibles. <Link className="font-bold underline" to={ROUTES.adminInventory} target="_blank" rel="noopener noreferrer">Regístralos en Inventario</Link> para crear una receta.</p>}
-        <div className="space-y-3">{lines.map((line, index) => <div key={index} className="grid gap-2 rounded-xl border border-line p-3 sm:grid-cols-[1fr_110px_110px_auto] sm:items-end"><label className="text-xs font-semibold">Insumo<select className={field} value={line.inventoryItemId} onChange={(event) => setLines((current) => current.map((entry, i) => i === index ? { ...entry, inventoryItemId: Number(event.target.value) } : entry))}><option value="0">Seleccionar</option>{items.map((item) => <option key={item.id} value={item.id}>{item.name} ({item.unit})</option>)}</select></label><label className="text-xs font-semibold">Cantidad<input type="number" min="0" step="0.01" className={field} value={line.quantity} onChange={(event) => setLines((current) => current.map((entry, i) => i === index ? { ...entry, quantity: Number(event.target.value) } : entry))} /></label><label className="text-xs font-semibold">Merma %<input type="number" min="0" max="100" step="0.1" className={field} value={line.wastePercent} onChange={(event) => setLines((current) => current.map((entry, i) => i === index ? { ...entry, wastePercent: Number(event.target.value) } : entry))} /></label><Button size="sm" variant="outline" onClick={() => setLines((current) => current.filter((_, i) => i !== index))}>Quitar</Button></div>)}</div>
+        <div className="space-y-3">{lines.map((line, index) => {
+          const item = items.find(item => item.id === line.inventoryItemId);
+          return <div key={index} className="grid min-w-0 gap-2 rounded-xl border border-line p-3 sm:grid-cols-[minmax(0,1fr)_110px_110px_auto] sm:items-end">
+            <label className="min-w-0 text-xs font-semibold">Insumo<select className={field} value={line.inventoryItemId} onChange={(event) => setLines((current) => current.map((entry, i) => i === index ? { ...entry, inventoryItemId: Number(event.target.value) } : entry))}><option value="0">Seleccionar</option>{items.map((item) => <option key={item.id} value={item.id}>{item.name} ({item.unit})</option>)}</select></label>
+            <label className="text-xs font-semibold">Cantidad<input type="number" min="0" step="0.01" className={field} value={line.quantity} onChange={(event) => setLines((current) => current.map((entry, i) => i === index ? { ...entry, quantity: Number(event.target.value) } : entry))} /></label>
+            <label className="text-xs font-semibold">Merma prevista (%)<input aria-label="Merma porcentual" aria-describedby={wasteHelpId} type="number" min="0" max="100" step="0.1" className={field} value={line.wastePercent} onChange={(event) => setLines((current) => current.map((entry, i) => i === index ? { ...entry, wastePercent: Number(event.target.value) } : entry))} /></label>
+            <Button size="sm" variant="outline" onClick={() => setLines((current) => current.filter((_, i) => i !== index))}>Quitar</Button>
+            {item && <RecipeWastePreview quantity={line.quantity} percent={line.wastePercent} unit={item.unit} yieldQuantity={yieldQuantity} className="sm:col-span-4" />}
+          </div>;
+        })}</div>
         <Button size="sm" variant="outline" leftIcon={<Plus className="size-4" />} onClick={() => setLines((current) => [...current, blankLine()])}>Agregar insumo</Button>
         <div className="rounded-lg bg-surface-muted p-3 text-sm"><strong>Costo estimado de insumos por torta: {formatCurrency(estimate)}</strong>{missingCosts && <p className="mt-1 text-amber-800">Hay insumos sin costo registrado; esta estimación aún no es confiable.</p>}</div>
       </div>}
@@ -378,7 +368,7 @@ export const CakeCreator = ({ onCreated }: { onCreated: () => Promise<void> }) =
         <div className="grid gap-3 sm:grid-cols-2"><label className="text-sm font-semibold">Anticipación mínima (horas)<input type="number" min="0" max="720" className={field} value={leadHours} onChange={(event) => setLeadHours(Number(event.target.value))} /></label><label className="text-sm font-semibold">Precio al cliente (S/)<input type="number" min="0.01" max="100000" step="0.01" className={field} value={price} onChange={(event) => setPrice(Number(event.target.value))} /></label></div>
         <fieldset><legend className="text-sm font-bold">Minutos necesarios por estación</legend><div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4">{stations.map(([id, label]) => <label key={id} className="text-xs font-semibold">{label}<input type="number" min="0" max="1440" className={field} value={effort[id] ?? 0} onChange={(event) => setEffort((current) => ({ ...current, [id]: Number(event.target.value) }))} /></label>)}</div></fieldset>
         <div className="rounded-xl border border-line p-4 text-sm"><p><strong>Categoría:</strong> {categories.find((category) => category.id === categoryId)?.name ?? 'Sin seleccionar'}</p><p className="mt-1"><strong>Precio:</strong> {formatCurrency(price)} · <strong>Insumos estimados:</strong> {formatCurrency(estimate)}</p><p className="mt-1 text-ink-muted">También influyen mano de obra, empaque, pagos y otros gastos. Podrás revisar el resultado en Costos y gastos.</p>{price > 0 && estimate > price && <p className="mt-2 rounded-lg bg-amber-50 p-2 font-semibold text-amber-900">El precio no cubre los insumos estimados. Revisa precio y receta antes de publicar.</p>}{missingCosts && <p className="mt-2 text-amber-800">Hay insumos sin costo registrado; el costo estimado puede ser mayor.</p>}</div>
-        <p className="rounded-lg bg-brand-50 p-3 text-sm text-brand-900"><strong>Después de crear:</strong> {saleMode === 'SEMI_CUSTOM' && 'revisa el insumo, precio y alérgenos de cada opción en Constructor. '}Clasifica los insumos de la receta en Inventario y publícala desde Catálogo. El borrador aún no se ofrece al cliente.</p>
+        <p className="rounded-lg bg-brand-50 p-3 text-sm text-brand-900"><strong>Después de crear:</strong> {saleMode === 'SEMI_CUSTOM' && 'revisa el insumo, precio y os de cada opción en Constructor. '}Clasifica los insumos de la receta en Inventario y publícala desde Catálogo. El borrador aún no se ofrece al cliente.</p>
       </div>}
     </Modal>
   </>;

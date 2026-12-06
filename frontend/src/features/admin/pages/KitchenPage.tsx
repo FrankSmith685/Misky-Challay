@@ -1,15 +1,20 @@
 import { OrderCakeReference } from '@features/cakes/components/OrderCakeReference';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, Banknote, Bell, BellOff, CalendarClock, Clock, Download, Maximize2, Minimize2, MonitorUp, PauseCircle, PlayCircle, Printer, Radio, RefreshCw, Store, Utensils, WifiOff, Zap } from 'lucide-react';
+import { useTheme } from '@mui/material/styles';
+import { AlertTriangle, Banknote, Bell, BellOff, CalendarClock, CheckCircle2, ChevronDown, Clock, Download, Maximize2, Minimize2, MonitorUp, PauseCircle, PlayCircle, Printer, Radio, RefreshCw, Store, Utensils, WifiOff, Zap } from 'lucide-react';
 import { useAppSelector } from '@app/hooks';
 import toast from '@components/mui/MuiToast';
 import { Badge } from '@components/ui/Badge';
 import { Button } from '@components/ui/Button';
 import { Card } from '@components/ui/Card';
+import { FormSection } from '@components/ui/FormSection';
+import { ResponsiveSectionNav } from '@components/ui/ResponsiveSectionNav';
+import { Select, SelectOption } from '@components/ui/Select';
 import { useConfirm } from '@components/ui/ConfirmDialog';
-import { PageLoader } from '@components/common/PageLoader';
-import { PageHeader } from '@components/common/PageHeader';
+import { ModuleLoader } from '@components/common/PageLoader';
+import { AdminHeaderRefreshButton } from '@features/admin/components/AdminHeaderControls';
+import { AdminPageHeader } from '@features/admin/components/AdminPageHeader';
 import { EmptyState } from '@components/common/EmptyState';
 import { LoadError } from '@components/common/LoadError';
 import { getApiErrorMessage } from '@services/api/client';
@@ -25,7 +30,7 @@ import { useActiveBranch } from '../hooks/useActiveBranch';
 import { BranchSelector } from '../components/BranchSelector';
 import { OperationFlowGuide } from '../components/OperationFlowGuide';
 import { OperationsMetricStrip } from '../components/OperationsMetricStrip';
-import type { KitchenBoard, KitchenTicket, ScheduledKitchenOrder, TicketStatus } from '../types';
+import type { AdminOrderDetail, KitchenBoard, KitchenTicket, ScheduledKitchenOrder, TicketStatus } from '../types';
 import { useKitchenRealtime } from '../hooks/useKitchenRealtime';
 import { useKdsDevice } from '../hooks/useKdsDevice';
 import { useKitchenPush } from '../hooks/useKitchenPush';
@@ -36,6 +41,7 @@ import { useReceiptSettings } from '@services/businessInfo';
 
 type KitchenAdvanceStatus = 'ACCEPTED' | 'PREPARING' | 'READY' | 'DISPATCHED';
 type KitchenAssignment = { station?: string | null; assignedTo?: number | null };
+type KitchenSection = 'commands' | 'scheduled' | 'equipment';
 const STATIONS = ['GENERAL', 'HORNO', 'DECORACION', 'FRIO', 'DESPACHO'] as const;
 
 const NEXT_STEP: Partial<Record<TicketStatus, { status: KitchenAdvanceStatus; label: string }>> = {
@@ -45,17 +51,25 @@ const NEXT_STEP: Partial<Record<TicketStatus, { status: KitchenAdvanceStatus; la
   READY: { status: 'DISPATCHED', label: 'Despachar' },
 };
 
-const COLUMNS: Array<{ status: TicketStatus; title: string; description: string }> = [
-  { status: 'QUEUED', title: 'En cola', description: 'Pedidos confirmados que cocina debe aceptar.' },
-  { status: 'ACCEPTED', title: 'Aceptados', description: 'Aceptados, pendientes de empezar.' },
-  { status: 'PREPARING', title: 'Preparando', description: 'En elaboracion; revisa notas y alergenos.' },
-  { status: 'READY', title: 'Listos', description: 'Esperan recojo, Reparto o Salon.' },
-  { status: 'ON_HOLD', title: 'Incidencias', description: 'Pedidos detenidos hasta resolver un problema.' },
+const PREPARATION_COLUMNS: Array<{ status: TicketStatus; title: string }> = [
+  { status: 'QUEUED', title: 'En cola' },
+  { status: 'ACCEPTED', title: 'Aceptadas' },
+  { status: 'PREPARING', title: 'En preparación' },
 ];
 
+const isAutomaticReadyTicket = (ticket: Pick<KitchenTicket, 'status' | 'notes'>): boolean =>
+  ticket.status === 'READY' && ticket.notes?.startsWith('Producto preparado validado') === true;
+
 const stepHelp = (ticket: KitchenTicket): string => {
+  if (isAutomaticReadyTicket(ticket)) return 'Producto preparado validado y listo. No requiere preparacion en Cocina; Reparto, Recojo o Salon debe completar la entrega.';
+  if (ticket.productionOnly && ['QUEUED', 'ACCEPTED', 'PREPARING'].includes(ticket.status)) {
+    return ticket.productionReady
+      ? 'Producción completada. Revisa el pedido y confirma que está listo para entregar.'
+      : 'La elaboración continúa en Producción de pastelería. Completa las etapas y Calidad para dejarlo listo.';
+  }
   if (ticket.status === 'QUEUED') return 'Aceptar confirma que esta cocina se encargará del pedido. Todavía no se consumen insumos.';
-  if (ticket.status === 'ACCEPTED') return 'Al empezar, el inventario registra el consumo de insumos. Verifica productos, cambios, notas y alérgenos antes.';
+  if (ticket.status === 'ACCEPTED' && ticket.productionReady) return 'La torta ya está producida. Prepara los demás productos antes de marcar el pedido completo como listo.';
+  if (ticket.status === 'ACCEPTED') return 'Al empezar, el inventario registra el consumo de insumos. Verifica productos, cambios, notas antes.';
   if (ticket.status === 'PREPARING') return 'Marca listo solo cuando todo esté terminado. El pedido quedará disponible para Reparto, Salón o mostrador según su tipo.';
   if (ticket.order?.deliveryType === 'PICKUP') return 'Entrega el pedido en mostrador antes de confirmar: esta acción lo marca como entregado.';
   if (ticket.status === 'ON_HOLD') return 'El pedido esta detenido por una incidencia. Resuelve el motivo y reanuda el estado anterior.';
@@ -91,6 +105,7 @@ const TicketCard = ({
   canSeeCakes,
   canSeeDelivery,
   canSeeDining,
+  isHandoff = false,
 }: {
   ticket: KitchenTicket;
   onAdvance: (ticket: KitchenTicket, status: KitchenAdvanceStatus) => void;
@@ -112,34 +127,45 @@ const TicketCard = ({
   canSeeCakes: boolean;
   canSeeDelivery: boolean;
   canSeeDining: boolean;
+  isHandoff?: boolean;
 }) => {
   const next = ticket.status === 'READY' && ticket.order?.deliveryType !== 'PICKUP'
     ? undefined
+    : ['ACCEPTED', 'PREPARING'].includes(ticket.status) && ticket.productionOnly
+      ? ticket.productionReady ? { status: 'READY' as const, label: 'Marcar listo' } : undefined
     : NEXT_STEP[ticket.status];
+  const assignable = ['QUEUED', 'ACCEPTED', 'PREPARING'].includes(ticket.status);
 
   return (
     <Card
       id={`kitchen-ticket-${ticket.id}`}
       shadow="e1"
       className={cn(
-        'p-4 transition-shadow hover:shadow-e3',
+        'min-w-0 transition-shadow hover:shadow-e2',
+        isHandoff ? 'overflow-hidden border-brand-200 bg-white p-0' : 'p-3.5',
         ticket.isLate && 'border-red-300 bg-red-50',
         ticket.status === 'QUEUED' && waitingMinutes >= 2 && 'border-accent-400 bg-accent-50/70',
         ticket.status === 'QUEUED' && waitingMinutes >= CRITICAL_AFTER_MS / 60_000 && 'border-red-400 bg-red-50 ring-2 ring-red-200',
         (isFresh || isTarget) && 'border-brand-500 ring-2 ring-brand-200',
       )}
     >
-      <div className="flex items-start justify-between gap-2">
-        <p className="flex items-center gap-2 font-semibold text-ink">
-          {ticket.order?.orderNumber}
+      <div className={cn('flex items-start justify-between gap-2', isHandoff && 'border-b border-brand-100 bg-gradient-to-r from-brand-50 via-white to-white px-4 py-4 sm:px-5')}>
+        <div className="min-w-0">
+          {isHandoff && <p className="mb-1 text-[11px] font-black uppercase tracking-[.14em] text-brand-700">Pedido listo</p>}
+        <div className="flex flex-wrap items-center gap-2">
+          <h4 className="text-base font-extrabold wrap-anywhere">{ticket.order?.orderNumber ?? `Comanda ${ticket.id}`}</h4>
           {isFresh && <Badge variant="solid">Nuevo</Badge>}
           {isTarget && <Badge variant="brand">Buscado</Badge>}
-        </p>
+          {isHandoff && <Badge variant={isAutomaticReadyTicket(ticket) ? 'success' : 'brand'}>{isAutomaticReadyTicket(ticket) ? 'Listo automáticamente' : 'Listo para entrega'}</Badge>}
+        </div>
+        </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          <button type="button" onClick={() => onPrint(ticket)} disabled={!ticket.order} title="Imprimir comanda de cocina" className="grid size-8 place-items-center rounded-field text-ink-muted transition hover:bg-white hover:text-brand-700 disabled:opacity-40" aria-label={`Imprimir comanda ${ticket.order?.orderNumber ?? ''}`}><Printer className="size-4" /></button>
-          <span className={cn('flex items-center gap-1 text-xs', ticket.isLate ? 'font-medium text-red-600' : 'text-ink-muted')} title="Hora objetivo del pedido"><Clock className="size-3.5" />Meta {formatTime(ticket.targetAt)}</span>
+          <button type="button" onClick={() => onPrint(ticket)} disabled={!ticket.order} title="Imprimir comanda de cocina" className="grid size-10 place-items-center rounded-field text-ink-muted transition hover:bg-brand-50 hover:text-brand-700 disabled:opacity-40" aria-label={`Imprimir comanda ${ticket.order?.orderNumber ?? ''}`}><Printer aria-hidden="true" className="size-4" /></button>
         </div>
       </div>
+
+      <div className={cn(isHandoff && 'px-4 pb-4 sm:px-5')}>
+      <div className={cn(isHandoff && 'min-w-0')}>
 
       {ticket.status === 'QUEUED' && waitingMinutes >= 2 && (
           <p className={cn('mt-2 flex items-center gap-1.5 rounded-field px-2 py-1.5 text-xs font-black', waitingMinutes >= CRITICAL_AFTER_MS / 60_000 ? 'bg-red-600 text-white' : 'bg-accent-400/20 text-accent-700')}>
@@ -147,28 +173,23 @@ const TicketCard = ({
         </p>
       )}
 
-      <p className="mt-0.5 text-xs text-ink-muted">
-        {ticket.order?.deliveryType === 'DELIVERY'
-          ? 'Delivery'
-          : ticket.order?.deliveryType === 'DINE_IN'
-            ? `Salón · ${ticket.order.diningTable?.code ?? 'Mesa'}`
-            : 'Recojo'}
-        {ticket.order?.contactName ? ` · ${ticket.order.contactName}` : ''}
-      </p>
-
-      {canOperate && !['DISPATCHED', 'CANCELLED'].includes(ticket.status) && (
-        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-field border border-line bg-surface-muted p-2">
-          <select aria-label="Estacion de cocina" value={ticket.station ?? 'GENERAL'} onChange={(event) => onAssign(ticket, { station: event.target.value })} className="min-w-0 flex-1 rounded-field border border-line bg-white px-2 py-1.5 text-xs font-semibold">
-            {STATIONS.map((station) => <option key={station} value={station}>{station}</option>)}
-          </select>
-          <Button size="sm" variant="ghost" disabled={isBusy || ticket.assignedTo === currentUserId} onClick={() => onAssign(ticket, { assignedTo: currentUserId })}>{ticket.assignedTo === currentUserId ? 'Asignado a ti' : 'Tomar ticket'}</Button>
-          {ticket.assignedName && ticket.assignedTo !== currentUserId && <span className="w-full text-xs text-ink-muted">Responsable: {ticket.assignedName}</span>}
-        </div>
-      )}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 text-xs text-ink-muted">
+        <p>
+          {ticket.order?.deliveryType === 'DELIVERY'
+            ? 'Delivery'
+            : ticket.order?.deliveryType === 'DINE_IN'
+              ? `Salón · ${ticket.order.diningTable?.code ?? 'Mesa'}`
+              : 'Recojo'}
+          {ticket.order?.contactName ? ` · ${ticket.order.contactName}` : ''}
+        </p>
+        <span className={cn('inline-flex items-center gap-1', ticket.isLate && 'font-semibold text-red-700')} title="Hora objetivo del pedido">
+          <Clock aria-hidden="true" className="size-3.5" /> Meta {formatTime(ticket.targetAt)}
+        </span>
+      </div>
       {ticket.status === 'ON_HOLD' && ticket.incidentReason && <p className="mt-2 rounded-card border border-red-200 bg-red-50 p-2 text-sm font-semibold text-red-800"><AlertTriangle className="mr-1 inline size-4" />{ticket.incidentReason}</p>}
-      {ticket.productionTasks && ticket.productionTasks.length > 0 && <p className="mt-2 rounded-card border border-accent-200 bg-accent-50 p-2 text-xs font-semibold text-accent-800">Produccion: {ticket.productionTasks.filter((task) => task.status === 'DONE').length}/{ticket.productionTasks.length} etapas completas{ticket.productionTasks.some((task) => !task.assigned) ? ' · hay etapas sin responsable' : ''}</p>}
+      {ticket.productionTasks && ticket.productionTasks.length > 0 && <p className={cn('mt-2 rounded-card border p-2 text-xs font-semibold', ticket.productionReady ? 'border-brand-200 bg-brand-50 text-brand-800' : 'border-accent-200 bg-accent-50 text-accent-800')}>{ticket.productionReady ? 'Producción completada' : `Producción: ${ticket.productionTasks.filter((task) => task.status === 'DONE').length}/${ticket.productionTasks.length} etapas completas`}{ticket.productionTasks.some((task) => task.status !== 'DONE' && !task.assigned) ? ' · hay etapas sin responsable' : ''}</p>}
 
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1.5 not-empty:mt-2">
         {ticket.order?.serviceMode === 'SCHEDULED' && (
           <Badge variant="warning">
             <CalendarClock className="size-3" /> Programado {ticket.order.scheduledAt ? formatTime(ticket.order.scheduledAt) : ''}
@@ -187,15 +208,15 @@ const TicketCard = ({
       </div>
 
       {ticket.notes && (
-        <p className="mt-2 flex items-start gap-1.5 rounded-card bg-accent-400/15 p-2 text-sm font-medium text-accent-700">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+        <p className={cn('mt-2 flex items-start gap-1.5 rounded-card border p-2 text-sm font-medium', isAutomaticReadyTicket(ticket) ? 'border-brand-200 bg-brand-50 text-brand-800' : 'border-accent-200 bg-accent-400/15 text-accent-700')}>
+          {isAutomaticReadyTicket(ticket) ? <CheckCircle2 className="mt-0.5 size-4 shrink-0" /> : <AlertTriangle className="mt-0.5 size-4 shrink-0" />}
           {ticket.notes}
         </p>
       )}
 
-      <ul className="mt-3 space-y-3 border-t border-line pt-3">
+      <ul className={cn('mt-3 space-y-3 border-t border-line pt-3', isHandoff && 'grid gap-2 sm:space-y-0', isHandoff && ticket.order?.items.length !== 1 && 'sm:grid-cols-2')}>
         {ticket.order?.items.map((item) => (
-          <li key={item.id} className="text-sm">
+          <li key={item.id} className={cn('text-sm', isHandoff && 'rounded-card border border-line bg-surface-muted/60 p-3')}>
             <p className="font-semibold text-ink">
               {item.quantity}x {item.name}
             </p>
@@ -206,16 +227,6 @@ const TicketCard = ({
             {item.themeSnapshotJson && <CakeThemeReference theme={item.themeSnapshotJson} />}
             <OrderCakeReference orderNumber={ticket.order!.orderNumber} itemId={item.id} images={item.designImages} hasReference={false} />
 
-            {item.allergens && item.allergens.length > 0 && (
-              <p className="mt-1 flex flex-wrap gap-1">
-                {item.allergens.map((allergen) => (
-                  <Badge key={allergen} variant="danger" className="bg-red-100 font-bold uppercase tracking-wide text-red-800">
-                    <AlertTriangle className="size-3" />
-                    {allergen.replace(/_/g, ' ')}
-                  </Badge>
-                ))}
-              </p>
-            )}
 
             {item.customizations.length > 0 && (
               <ul className="mt-1 pl-3 text-sm text-ink">
@@ -252,25 +263,43 @@ const TicketCard = ({
         </p>
       )}
 
-      <p className="mt-3 rounded-field bg-surface-muted px-3 py-2 text-xs leading-5 text-ink-muted">{stepHelp(ticket)}</p>
+      {ticket.status !== 'QUEUED' && !isAutomaticReadyTicket(ticket) && <p className="mt-3 rounded-field bg-surface-muted px-3 py-2 text-xs leading-5 text-ink-muted">{stepHelp(ticket)}</p>}
       <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs font-semibold">
         {canSeeOrders && ticket.order && <Link className="text-brand-700 hover:underline" to={`${ROUTES.adminOrders}?q=${encodeURIComponent(ticket.order.orderNumber)}`}>Ver pedido completo →</Link>}
         {ticket.status === 'READY' && ticket.order?.deliveryType === 'DELIVERY' && canSeeDelivery && <Link className="text-brand-700 hover:underline" to={ROUTES.adminDelivery}>Abrir Reparto →</Link>}
         {ticket.status === 'READY' && ticket.order?.deliveryType === 'DINE_IN' && canSeeDining && <Link className="text-brand-700 hover:underline" to={ROUTES.adminDining}>Abrir Salón →</Link>}
       </div>
 
+      </div>
+      <div className={cn(isHandoff && 'mt-4')}>
+        {isHandoff && (
+          <div className="mb-3 rounded-card border border-brand-200 bg-brand-50/70 p-3">
+            <p className="text-[11px] font-black uppercase tracking-[.14em] text-brand-700">Siguiente paso</p>
+            <p className="mt-1 text-sm font-bold leading-5 text-brand-900">
+              {ticket.order?.deliveryType === 'PICKUP'
+                ? 'Entrega el pedido en mostrador al cliente.'
+                : ticket.order?.deliveryType === 'DELIVERY'
+                  ? 'Reparto debe confirmar el retiro.'
+                  : 'Salón puede servir y cerrar la mesa.'}
+            </p>
+          </div>
+        )}
+
       {actionError && (
         <div role="alert" className="mt-3 rounded-field border border-red-200 bg-red-50 p-3 text-xs leading-5 text-red-800">
           <strong>No se cambió el estado.</strong> {actionError}
           {ticket.status === 'ACCEPTED' && /insumo|stock|inventario|receta/i.test(actionError) && canSeeInventory && <Link className="mt-1 block font-bold underline" to={ROUTES.adminInventory}>Revisar insumos en Inventario →</Link>}
-          {ticket.status === 'PREPARING' && /torta|calidad|producci[oó]n/i.test(actionError) && canSeeCakes && <Link className="mt-1 block font-bold underline" to={ROUTES.adminCakes}>Ir a Tortas, pestaña Producción →</Link>}
+          {['ACCEPTED', 'PREPARING'].includes(ticket.status) && /torta|calidad|producci[oó]n/i.test(actionError) && canSeeCakes && <Link className="mt-1 block font-bold underline" to={`${ROUTES.adminCakes}?seccion=production&pedido=${encodeURIComponent(ticket.order?.orderNumber ?? '')}`}>Abrir Producción de pastelería →</Link>}
         </div>
       )}
 
       {canOperate && (
-        <div className="mt-4 grid gap-2">
+        <div className={cn('mt-4 grid gap-2', isHandoff && 'mt-0 border-t border-line bg-surface-muted/40 py-4 sm:flex sm:flex-wrap sm:items-center sm:px-5')}>
+          {ticket.productionOnly && !ticket.productionReady && ['ACCEPTED', 'PREPARING'].includes(ticket.status) && canSeeCakes && (
+            <Button component={Link} to={`${ROUTES.adminCakes}?seccion=production&pedido=${encodeURIComponent(ticket.order?.orderNumber ?? '')}`} size="lg">Continuar Producción</Button>
+          )}
           {next && (
-            <Button size="lg" disabled={isBusy} onClick={() => onAdvance(ticket, next.status)}>
+            <Button className={isHandoff ? 'sm:min-w-[260px]' : undefined} size="lg" disabled={isBusy} onClick={() => onAdvance(ticket, next.status)}>
               {next.status === 'DISPATCHED'
                 ? 'Confirmar entrega en mostrador'
                 : next.status === 'READY'
@@ -283,10 +312,31 @@ const TicketCard = ({
             </Button>
           )}
 
-          {ticket.status === 'ON_HOLD' ? <Button size="lg" disabled={isBusy} onClick={() => onResume(ticket)} leftIcon={<PlayCircle className="size-4" />}>Reanudar ticket</Button> : <Button size="sm" variant="outline" disabled={isBusy} onClick={() => onHold(ticket)} leftIcon={<PauseCircle className="size-4" />}>Registrar incidencia</Button>}
+          {ticket.status === 'ON_HOLD' && <Button size="lg" disabled={isBusy} onClick={() => onResume(ticket)} leftIcon={<PlayCircle className="size-4" />}>Reanudar ticket</Button>}
+
+          {assignable && (
+            <details className="group rounded-card border border-line bg-surface-muted/50">
+              <summary className="flex min-h-10 cursor-pointer items-center justify-between gap-2 px-3 py-2 text-sm font-semibold">
+                <span>Gestión de comanda</span>
+                <ChevronDown aria-hidden="true" className="size-4 group-open:rotate-180" />
+              </summary>
+              <div className="grid gap-2 border-t border-line p-3" data-ui-field-layout="stacked">
+                {ticket.status === 'QUEUED' && <p className="text-xs leading-5 text-ink-muted">{stepHelp(ticket)}</p>}
+                <Select label="Estación de cocina" value={ticket.station ?? 'GENERAL'} disabled={isBusy} onChange={(event) => onAssign(ticket, { station: event.target.value })}>
+                  {STATIONS.map((station) => <SelectOption key={station} value={station}>{station}</SelectOption>)}
+                </Select>
+                {ticket.assignedName && ticket.assignedTo !== currentUserId && <p className="text-xs text-ink-muted">Responsable {ticket.assignedName}</p>}
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="ghost" disabled={isBusy || ticket.assignedTo === currentUserId} onClick={() => onAssign(ticket, { assignedTo: currentUserId })}>{ticket.assignedTo === currentUserId ? 'Asignado a ti' : 'Tomar ticket'}</Button>
+                  <Button size="sm" variant="outline" disabled={isBusy} onClick={() => onHold(ticket)} leftIcon={<PauseCircle className="size-4" />}>Registrar incidencia</Button>
+                </div>
+              </div>
+            </details>
+          )}
+          {!assignable && ticket.status !== 'ON_HOLD' && <Button size="sm" variant="outline" disabled={isBusy} onClick={() => onHold(ticket)} leftIcon={<PauseCircle className="size-4" />}>Registrar incidencia</Button>}
 
           {canCancel && (
-            <div className="border-t border-line pt-2">
+            <div className={cn('border-t border-line pt-2', isHandoff && 'sm:ml-auto sm:border-l sm:border-t-0 sm:pl-3 sm:pt-0')}>
               <Button
                 variant="ghost"
                 className="w-full"
@@ -300,6 +350,8 @@ const TicketCard = ({
           )}
         </div>
       )}
+      </div>
+      </div>
     </Card>
   );
 };
@@ -315,19 +367,19 @@ const ScheduledOrderCard = ({ order, isTarget, branchId }: { order: ScheduledKit
   <Card
     id={`kitchen-scheduled-${order.id}`}
     shadow="e1"
-    className={cn('min-w-[280px] border-accent-200 bg-accent-50/50 p-4', isTarget && 'ring-2 ring-brand-300')}
+    className={cn('min-w-0 p-3.5', isTarget && 'border-brand-400 ring-2 ring-brand-200')}
   >
-    <div className="flex items-start justify-between gap-3">
-      <div>
-        <p className="font-black text-ink">{order.orderNumber}</p>
+    <div className="flex flex-wrap items-start justify-between gap-2">
+      <div className="min-w-0">
+        <h3 className="font-extrabold wrap-anywhere">{order.orderNumber}</h3>
         <p className="mt-1 text-xs text-ink-muted">
-          {order.deliveryType === 'DELIVERY' ? 'Delivery' : order.deliveryType === 'DINE_IN' ? `Salon · ${order.diningTable?.code ?? 'Mesa'}` : 'Recojo'}
+          {order.deliveryType === 'DELIVERY' ? 'Delivery' : order.deliveryType === 'DINE_IN' ? `Salón · ${order.diningTable?.code ?? 'Mesa'}` : 'Recojo'}
           {order.contactName ? ` · ${order.contactName}` : ''}
         </p>
       </div>
       <Badge variant="warning"><CalendarClock className="size-3" /> Programado</Badge>
     </div>
-    <p className="mt-3 text-sm font-bold text-accent-800">Entrega: {formatDate(order.scheduledAt)}</p>
+    <p className="mt-3 text-sm font-bold text-brand-800">Entrega {formatDate(order.scheduledAt)}</p>
     <p className="mt-1 text-xs font-semibold text-ink-muted">
       Comanda de cierre prevista: {formatDate(order.releaseAt)}.
     </p>
@@ -344,7 +396,7 @@ const ScheduledOrderCard = ({ order, isTarget, branchId }: { order: ScheduledKit
           {item.customizations.length > 0 && <span className="block pl-3 text-xs text-ink-muted">{item.customizations.map((customization) => `${customization.group}: ${customization.option}${customization.quantity > 1 ? ` x${customization.quantity}` : ''}`).join(' · ')}</span>}
           {item.themeSnapshotJson && <CakeThemeReference theme={item.themeSnapshotJson} />}
           <OrderCakeReference orderNumber={order.orderNumber} itemId={item.id} images={item.designImages} hasReference={false} />
-          {item.allergens && item.allergens.length > 0 && <span className="block pl-3 text-xs font-bold text-red-700">Alérgenos: {item.allergens.join(', ').replace(/_/g, ' ')}</span>}
+
           {item.specialInstructions && <span className="block pl-3 text-xs text-accent-800">Indicación: {item.specialInstructions}</span>}
         </li>
       ))}
@@ -355,6 +407,7 @@ const ScheduledOrderCard = ({ order, isTarget, branchId }: { order: ScheduledKit
 };
 
 const KitchenPage = () => {
+  const theme = useTheme();
   const currentUserId = useAppSelector((state) => state.auth.user?.id ?? null);
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedOrderNumber = searchParams.get('pedido');
@@ -362,6 +415,7 @@ const KitchenPage = () => {
   const [busyId, setBusyId] = useState<number | null>(null);
   const [actionError, setActionError] = useState<{ ticketId: number; message: string } | null>(null);
   const [cancelFeedback, setCancelFeedback] = useState<{ orderNumber: string; message: string; pending: boolean } | null>(null);
+  const [section, setSection] = useState<KitchenSection>('commands');
   const receiptSettings = useReceiptSettings();
   const [autoPrint, setAutoPrint] = useState(() => {
     const stored = localStorage.getItem(AUTO_PRINT_KEY);
@@ -398,6 +452,7 @@ const KitchenPage = () => {
   }, [branchId, branches, requestedBranchId, setBranchId]);
 
   const changeBranch = (nextBranchId: number) => {
+    setSection('commands');
     setBranchId(nextBranchId);
     // El pedido del enlace pertenecía a otra cocina; no conservar una búsqueda
     // que haría parecer que desapareció al cambiar de sucursal.
@@ -451,6 +506,13 @@ const KitchenPage = () => {
 
   const queuedCount = data?.stats.queued ?? 0;
   const tickets = data?.tickets ?? [];
+  const preparationColumns = PREPARATION_COLUMNS.map((column) => ({
+    ...column,
+    tickets: tickets.filter((ticket) => ticket.status === column.status),
+  })).filter((column) => column.tickets.length > 0);
+  const preparationCount = preparationColumns.reduce((total, column) => total + column.tickets.length, 0);
+  const handoffTickets = tickets.filter((ticket) => ticket.status === 'READY');
+  const incidentTickets = tickets.filter((ticket) => ticket.status === 'ON_HOLD');
   const scheduledOrders = data?.scheduled ?? [];
   const requestedTicket = requestedOrderNumber
     ? tickets.find((ticket) => ticket.order?.orderNumber === requestedOrderNumber) ?? null
@@ -458,23 +520,51 @@ const KitchenPage = () => {
   const requestedScheduled = requestedOrderNumber
     ? scheduledOrders.find((order) => order.orderNumber === requestedOrderNumber) ?? null
     : null;
+  const requestedOrderMissing = Boolean(
+    requestedOrderNumber && !isLoading && data && !requestedTicket && !requestedScheduled,
+  );
+  const [requestedOrderDetail, setRequestedOrderDetail] = useState<AdminOrderDetail | null | undefined>(undefined);
+  useEffect(() => {
+    if (!requestedOrderMissing || !requestedOrderNumber) {
+      setRequestedOrderDetail(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    setRequestedOrderDetail(undefined);
+    void adminApi.orderDetail(requestedOrderNumber, controller.signal)
+      .then((detail) => setRequestedOrderDetail(detail))
+      .catch(() => {
+        if (!controller.signal.aborted) setRequestedOrderDetail(null);
+      });
+    return () => controller.abort();
+  }, [requestedOrderMissing, requestedOrderNumber]);
+  const requestedIsAutomaticReady = requestedOrderDetail?.kitchenTicket?.notes
+    ?.toLowerCase()
+    .includes('producto preparado') === true;
+  const requestedIsClosed = requestedOrderDetail?.status === 'DELIVERED'
+    || requestedOrderDetail?.status === 'CANCELLED'
+    || requestedOrderDetail?.status === 'REFUNDED'
+    || requestedOrderDetail?.kitchenTicket?.status === 'DISPATCHED'
+    || requestedOrderDetail?.kitchenTicket?.status === 'CANCELLED';
   const attentionTickets = tickets.filter(
     (ticket) => ticket.status === 'QUEUED' && now - new Date(ticket.createdAt).getTime() >= ESCALATE_AFTER_MS,
   );
+  const targetId = requestedTicket ? `kitchen-ticket-${requestedTicket.id}`
+    : requestedScheduled ? `kitchen-scheduled-${requestedScheduled.id}` : null;
+  const targetSection = requestedScheduled ? 'scheduled' : requestedTicket ? 'commands' : null;
 
   useEffect(() => {
-    if (!requestedTicket && !requestedScheduled) return;
+    if (!targetId || !targetSection) return;
+    if (!kdsMode) setSection(targetSection);
     const timer = window.setTimeout(() => {
-      const targetId = requestedTicket
-        ? `kitchen-ticket-${requestedTicket.id}`
-        : `kitchen-scheduled-${requestedScheduled?.id}`;
       document.getElementById(targetId)?.scrollIntoView({
-        behavior: 'smooth',
+        behavior: 'instant',
         block: 'center',
       });
     }, 100);
     return () => window.clearTimeout(timer);
-  }, [requestedScheduled, requestedTicket]);
+  }, [kdsMode, requestedTicket?.status, targetId, targetSection]);
 
   // Contador en la pestana: la tablet de cocina comparte navegador con el resto
   // del panel y el pedido nuevo tiene que verse desde otra pestana.
@@ -631,7 +721,7 @@ const KitchenPage = () => {
     }
   };
 
-  if ((isLoading && !data) || isLoadingBranches) return <PageLoader />;
+  if ((isLoading && !data) || isLoadingBranches) return <ModuleLoader />;
 
   const stats = data?.stats;
   const activeBranchName = branches.find((branch) => branch.id === branchId)?.name ?? null;
@@ -646,273 +736,323 @@ const KitchenPage = () => {
       : `datos de ${formatRelative(new Date(lastSuccessAt))}`;
   })();
 
-  let content: ReactNode;
-  if (branchesError) {
-    content = (
-      <LoadError
-        title="No pudimos cargar las cocinas"
-        message={branchesError}
-        onRetry={() => void reloadBranches()}
-      />
-    );
-  } else if (!branchId) {
-    content = (
-      <EmptyState
-        icon={Store}
-        title="Sin cocina seleccionada"
-        description="Elige una cocina arriba para ver su tablero. Si no aparece ninguna, pide que te asignen una sucursal."
-      />
-    );
-  } else if (error && !data) {
-    content = <LoadError title="No pudimos cargar el tablero" message={error} onRetry={refresh} />;
-  } else if (tickets.length === 0) {
-    content = (
-      <EmptyState
-        icon={Utensils}
-        title="Sin preparación activa"
-        description={scheduledOrders.length > 0
-          ? 'No hay comandas para preparar ahora. Los pedidos futuros están visibles arriba en Programados.'
-          : 'No hay comandas activas ni pedidos programados pendientes.'}
-      />
-    );
-  } else {
-    content = (
-      // lg y no xl: el hueco entre sm y xl cubria TODA la tablet (iPad 768, Air 820,
-      // Pro 11 vertical 834, horizontal 1024), y a dos columnas el flujo se partia en
-      // dos filas apiladas. Cada columna scrollea por dentro con altura acotada: sin
-      // eso, "Listos" con 8 tickets quedaba a 2000px de scroll de pagina.
-      <div className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-4 sm:mx-0 sm:grid sm:snap-none sm:grid-cols-2 sm:overflow-visible sm:px-0 lg:grid-cols-4">
-        {COLUMNS.map((column) => {
-          const columnTickets = tickets.filter((ticket) => ticket.status === column.status);
+  const renderTicketCard = (ticket: KitchenTicket, isHandoff = false) => (
+    <TicketCard
+      key={ticket.id}
+      ticket={ticket}
+      isBusy={busyId !== null}
+      canOperate={canOperate && !isStale}
+      canCancel={canCancel && !isStale}
+      isFresh={freshIds.includes(ticket.id)}
+      isTarget={requestedTicket?.id === ticket.id}
+      isHandoff={isHandoff}
+      actionError={actionError?.ticketId === ticket.id ? actionError.message : null}
+      canSeeOrders={can(PERM.ORDER_READ)}
+      canSeeInventory={can(PERM.INVENTORY_READ)}
+      canSeeCakes={can(PERM.KITCHEN_READ)}
+      canSeeDelivery={can(PERM.DELIVERY_READ) || can(PERM.DELIVERY_ASSIGN) || can(PERM.DELIVERY_OPERATE)}
+      canSeeDining={can(PERM.DINING_READ) || can(PERM.DINING_OPERATE)}
+      waitingMinutes={ticket.createdAt ? Math.max(0, Math.floor((now - new Date(ticket.createdAt).getTime()) / 60_000)) : 0}
+      onPrint={printTicket}
+      onAdvance={handleAdvance}
+      onCancel={(target) => void handleCancel(target)}
+      onHold={(target) => void handleHold(target)}
+      onResume={(target) => void handleResume(target)}
+      onAssign={(target, input) => void handleAssign(target, input)}
+      currentUserId={currentUserId}
+    />
+  );
 
-          return (
-            <section
-              key={column.status}
-              className={cn('flex w-[85vw] shrink-0 snap-start flex-col rounded-card bg-surface-muted/70 p-3 sm:w-auto', kdsMode ? 'max-h-[calc(100dvh-12rem)]' : 'max-h-[calc(100dvh-13rem)]')}
-            >
-              <h2 className="sticky top-0 z-10 mb-3 flex shrink-0 items-center justify-between rounded-card bg-surface-muted/95 py-1 text-xs font-bold uppercase tracking-wider text-ink-muted">
-                <span>{column.title}</span>
-                <span className="grid size-6 place-items-center rounded-pill bg-surface text-[11px] text-ink shadow-e1">{columnTickets.length}</span>
-              </h2>
+  const sections = [
+    {
+      label: 'Operación',
+      items: [
+        { value: 'commands', label: 'Comandas', icon: Utensils, status: queuedCount ? { label: `${queuedCount} en cola`, variant: 'warning' as const } : undefined },
+        { value: 'scheduled', label: 'Programados', icon: CalendarClock, status: scheduledOrders.length ? { label: String(scheduledOrders.length), variant: 'brand' as const } : undefined },
+      ],
+    },
+    { label: 'Configuración', items: [{ value: 'equipment', label: 'Equipo y avisos', icon: MonitorUp }] },
+  ];
+  const branchSelector = (
+    <BranchSelector
+      fullWidth
+      value={branchId}
+      branches={branches}
+      onChange={changeBranch}
+      hasError={Boolean(branchesError)}
+    />
+  );
+  const refreshButton = (
+    <AdminHeaderRefreshButton
+      label="Actualizar tablero"
+      disabled={!branchId || Boolean(branchesError)}
+      onClick={refresh}
+    />
+  );
 
-              {!kdsMode && <p className="mb-3 min-h-8 text-xs leading-4 text-ink-muted">{column.description}</p>}
-
-              <div className="grid min-h-0 flex-1 auto-rows-min gap-3 overflow-y-auto">
-                {columnTickets.length === 0 && <p className="rounded-field border border-dashed border-line bg-white/70 p-3 text-center text-xs text-ink-muted">No hay pedidos en esta etapa.</p>}
-                {columnTickets.map((ticket) => (
-                  <TicketCard
-                    key={ticket.id}
-                    ticket={ticket}
-                    isBusy={busyId !== null}
-                    canOperate={canOperate && !isStale}
-                    canCancel={canCancel && !isStale}
-                    isFresh={freshIds.includes(ticket.id)}
-                    isTarget={requestedTicket?.id === ticket.id}
-                    actionError={actionError?.ticketId === ticket.id ? actionError.message : null}
-                    canSeeOrders={can(PERM.ORDER_READ)}
-                    canSeeInventory={can(PERM.INVENTORY_READ)}
-                    canSeeCakes={can(PERM.KITCHEN_READ)}
-                    canSeeDelivery={can(PERM.DELIVERY_READ) || can(PERM.DELIVERY_ASSIGN) || can(PERM.DELIVERY_OPERATE)}
-                    canSeeDining={can(PERM.DINING_READ) || can(PERM.DINING_OPERATE)}
-                    waitingMinutes={ticket.createdAt ? Math.max(0, Math.floor((now - new Date(ticket.createdAt).getTime()) / 60_000)) : 0}
-                    onPrint={printTicket}
-                    onAdvance={handleAdvance}
-                    onCancel={(target) => void handleCancel(target)}
-                    onHold={(target) => void handleHold(target)}
-                    onResume={(target) => void handleResume(target)}
-                    onAssign={(target, input) => void handleAssign(target, input)}
-                    currentUserId={currentUserId}
-                  />
-                ))}
+  const commands = (
+    <div className="@container grid min-w-0 gap-4">
+      {!canOperate && (
+        <p role="status" className="rounded-card border border-accent-200 bg-accent-50 px-4 py-3 text-sm text-accent-800">
+          Tu acceso a Cocina es de consulta. Puedes revisar e imprimir las comandas.
+        </p>
+      )}
+      <FormSection title="Comandas pendientes" icon={Utensils} density="compact" headingLevel={2} className="p-3.5 [&>[data-ui-form-section-header]]:mb-3">
+        {preparationCount ? (
+          <div className={cn(
+            'grid min-w-0 items-start gap-3',
+            preparationColumns.length > 1 && '@min-[630px]:grid-cols-2',
+            preparationColumns.length > 2 && '@min-[830px]:grid-cols-3',
+          )}>
+            {preparationColumns.map(({ status, title, tickets: columnTickets }) => (
+              <div key={status} className="grid min-w-0 content-start gap-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-0.5">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <h3 className="text-sm font-extrabold">{title}</h3>
+                    <Badge variant={status === 'QUEUED' ? 'warning' : 'brand'}>{columnTickets.length}</Badge>
+                  </div>
+                  {status === 'QUEUED' && attentionTickets.length > 0 && (
+                    <>
+                      <span role="status" className="sr-only">Comandas con más de dos minutos en cola: {attentionTickets.length}.</span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        leftIcon={<AlertTriangle aria-hidden="true" className="size-4" />}
+                        sx={{ minHeight: 32, px: 0.5, color: 'error.main' }}
+                        onClick={() => document.getElementById(`kitchen-ticket-${attentionTickets[0].id}`)?.scrollIntoView({ block: 'center' })}
+                      >
+                        {attentionTickets.length === 1 ? 'Ver comanda urgente' : `Ver ${attentionTickets.length} urgentes`}
+                      </Button>
+                    </>
+                  )}
+                </div>
+                <div className={cn(
+                  'grid min-w-0 gap-3',
+                  preparationColumns.length === 1 && '@min-[630px]:grid-cols-2 @min-[1000px]:grid-cols-3',
+                )}>
+                  {columnTickets.map((ticket) => renderTicketCard(ticket))}
+                </div>
               </div>
-            </section>
-          );
-        })}
-      </div>
-    );
+            ))}
+          </div>
+        ) : (
+          <p className="rounded-card border border-line bg-surface-muted px-3 py-2.5 text-sm text-ink-muted">No hay preparación pendiente en esta sucursal.</p>
+        )}
+      </FormSection>
+      {handoffTickets.length > 0 && (
+        <FormSection
+          title={`Listos para entregar (${handoffTickets.length})`}
+          icon={CheckCircle2}
+          density="compact"
+          headingLevel={2}
+        >
+          <div className={cn('grid min-w-0 items-start gap-3', handoffTickets.length > 1 && '@min-[630px]:grid-cols-2', handoffTickets.length > 2 && '@min-[1000px]:grid-cols-3')}>
+            {handoffTickets.map((ticket) => renderTicketCard(ticket, true))}
+          </div>
+        </FormSection>
+      )}
+      {incidentTickets.length > 0 && (
+        <FormSection
+          title={`Incidencias (${incidentTickets.length})`}
+          icon={AlertTriangle}
+          density="compact"
+          headingLevel={2}
+          className="border-red-200"
+        >
+          <div className={cn('grid min-w-0 items-start gap-3', incidentTickets.length > 1 && '@min-[630px]:grid-cols-2', incidentTickets.length > 2 && '@min-[1000px]:grid-cols-3')}>
+            {incidentTickets.map((ticket) => renderTicketCard(ticket))}
+          </div>
+        </FormSection>
+      )}
+    </div>
+  );
+
+  const scheduled = (
+    <div className="@container min-w-0">
+      <FormSection title={`Programados (${scheduledOrders.length})`} icon={CalendarClock} density="compact" headingLevel={2}>
+        {scheduledOrders.length ? (
+          <div className="grid min-w-0 items-start gap-3 @min-[630px]:grid-cols-2 @min-[1000px]:grid-cols-3">
+            {scheduledOrders.map((order) => (
+              <ScheduledOrderCard key={order.id} order={order} branchId={branchId!} isTarget={requestedScheduled?.id === order.id} />
+            ))}
+          </div>
+        ) : <p className="text-sm text-ink-muted">No hay comandas programadas en esta sucursal.</p>}
+      </FormSection>
+    </div>
+  );
+
+  const equipment = (
+    <div className="@container grid min-w-0 gap-4">
+      <FormSection title="Equipo y avisos" icon={MonitorUp} density="compact" headingLevel={2}>
+        <div className="flex flex-wrap items-center gap-2" aria-label="Estado del equipo">
+          <Badge variant={realtime.status === 'connected' ? 'success' : 'warning'}>
+            <Radio aria-hidden="true" className="size-3.5" /> {realtime.status === 'connected' ? 'En vivo' : 'Reconectando'}
+          </Badge>
+          <Badge variant={device.wakeActive ? 'brand' : 'neutral'}>
+            {device.wakeActive ? 'Pantalla siempre activa' : device.wakeSupported ? 'Suspensión permitida' : 'Bloqueo de suspensión no disponible'}
+          </Badge>
+          <Badge variant={remotePush.isSubscribed ? 'brand' : 'neutral'}>{remotePush.isSubscribed ? 'Alertas fuera de la app activas' : 'Alertas fuera de la app inactivas'}</Badge>
+          {device.isInstalled && <Badge variant="brand">App instalada</Badge>}
+          <span className="text-xs text-ink-muted">{freshnessLabel}</span>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-4">
+          <Button size="sm" variant="outline" aria-pressed={isAlertOn} leftIcon={isAlertOn ? <Bell className="size-4" /> : <BellOff className="size-4" />} onClick={toggleAlert}>
+            {isAlertOn ? 'Sonido activo' : 'Activar sonido'}
+          </Button>
+          <Button size="sm" variant="outline" aria-pressed={autoPrint} leftIcon={<Printer className="size-4" />} onClick={toggleAutoPrint}>
+            {autoPrint ? 'Autoimpresión activa' : 'Activar autoimpresión'}
+          </Button>
+          {device.wakeSupported && <Button size="sm" variant="outline" aria-pressed={device.wakeEnabled} leftIcon={<MonitorUp className="size-4" />} onClick={() => void device.toggleWake()}>{device.wakeEnabled ? 'Mantener pantalla activa' : 'Evitar suspensión'}</Button>}
+          {remotePush.isSupported && !remotePush.isSubscribed && <Button size="sm" variant="outline" isLoading={remotePush.isBusy} leftIcon={<Bell className="size-4" />} onClick={() => void remotePush.enable().then((enabled) => enabled && toast.success('Alertas fuera de la app activadas'))}>Activar alertas fuera de la app</Button>}
+          {remotePush.isSubscribed && <Button size="sm" variant="outline" isLoading={remotePush.isBusy} leftIcon={<BellOff className="size-4" />} onClick={() => void remotePush.disable()}>Desactivar alertas fuera de la app</Button>}
+          {device.canInstall && <Button size="sm" variant="outline" leftIcon={<Download className="size-4" />} onClick={() => void device.install()}>Instalar como app</Button>}
+        </div>
+        {!kdsMode && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" aria-label={device.isFullscreen ? 'Salir de pantalla completa' : 'Usar pantalla completa'} leftIcon={device.isFullscreen ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />} onClick={() => void device.toggleFullscreen()}>
+              {device.isFullscreen ? 'Restaurar' : 'Pantalla completa'}
+            </Button>
+            <Button size="sm" leftIcon={<MonitorUp className="size-4" />} onClick={toggleKdsMode}>Modo KDS</Button>
+          </div>
+        )}
+        {remotePush.error && <p role="alert" className="mt-3 rounded-field bg-red-50 p-3 text-sm text-red-700">{remotePush.error}</p>}
+      </FormSection>
+      {stats && (
+        <FormSection title="Actividad de cocina" icon={Clock} density="compact" headingLevel={2}>
+          <OperationsMetricStrip
+            className="flex-wrap overflow-visible pb-0"
+            ariaLabel="Carga actual de cocina"
+            metrics={[
+              { label: 'En cola', value: stats.queued, tone: stats.queued ? 'accent' : 'neutral' },
+              { label: 'Preparando', value: stats.preparing, tone: 'brand' },
+              { label: 'Listos para entrega', value: stats.ready },
+              { label: 'Programados', value: stats.scheduled },
+              ...(stats.incidents > 0 ? [{ label: 'Incidencias', value: stats.incidents, tone: 'danger' as const }] : []),
+              ...(stats.escalated > 0 ? [{ label: 'Escaladas', value: stats.escalated, tone: 'accent' as const }] : []),
+              { label: 'Aceptación media', value: `${stats.acceptedAvgMinutes} min` },
+              { label: 'Preparación media', value: `${stats.prepAvgMinutes} min` },
+              ...(stats.late > 0 ? [{ label: 'Con retraso', value: stats.late, tone: 'danger' as const }] : []),
+            ]}
+          />
+        </FormSection>
+      )}
+      <details className="rounded-card border border-line bg-surface">
+        <summary className="cursor-pointer px-4 py-3 text-sm font-bold">Guía de trabajo en cocina</summary>
+        <div className="grid gap-3 border-t border-line p-4">
+          <OperationFlowGuide stage="kitchen" branchName={activeBranchName} className="mb-0" />
+          <p className="text-sm text-ink-muted">
+            Revisa los productos y sus indicaciones antes de aceptar. Al iniciar la preparación se registran los insumos consumidos. Salón atiende las mesas, Reparto retira los pedidos a domicilio y Cocina confirma el recojo en mostrador.
+          </p>
+          <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs font-semibold text-brand-700">
+            {can(PERM.ORDER_READ) && <Link className="hover:underline" to={ROUTES.adminOrders}>Pedidos y pagos →</Link>}
+            {can(PERM.INVENTORY_READ) && <Link className="hover:underline" to={ROUTES.adminInventory}>Revisar insumos →</Link>}
+            {can(PERM.KITCHEN_READ) && <Link className="hover:underline" to={ROUTES.adminCakes}>Producción de pastelería →</Link>}
+            {(can(PERM.DELIVERY_READ) || can(PERM.DELIVERY_ASSIGN) || can(PERM.DELIVERY_OPERATE)) && <Link className="hover:underline" to={ROUTES.adminDelivery}>Abrir Reparto →</Link>}
+            {(can(PERM.DINING_READ) || can(PERM.DINING_OPERATE)) && <Link className="hover:underline" to={ROUTES.adminDining}>Abrir Salón →</Link>}
+          </div>
+        </div>
+      </details>
+    </div>
+  );
+
+  let boardError: ReactNode;
+  if (branchesError) {
+    boardError = <LoadError title="No pudimos cargar las cocinas" message={branchesError} onRetry={() => void reloadBranches()} />;
+  } else if (!branchId) {
+    boardError = <EmptyState icon={Store} title="Sin cocina seleccionada" description="Elige una sucursal para ver sus comandas." />;
+  } else if (error && !data) {
+    boardError = <LoadError title="No pudimos cargar el tablero" message={error} onRetry={refresh} />;
   }
 
   return (
-    <div className={cn(kdsMode && 'fixed inset-0 z-[1400] overflow-y-auto bg-surface-muted p-3 sm:p-5')}>
-      <div className={cn('mb-5 flex flex-wrap items-end justify-between gap-4', kdsMode && 'hidden')}>
-        <PageHeader className="mb-0" eyebrow="Producción" icon={Utensils} title="Tablero de cocina" description="Acepta las comandas de tu sucursal, prepara cada producto y márcalo listo para la entrega. El tablero se actualiza en vivo y consulta al servidor cada 30 segundos como respaldo." />
-
-        <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
-          <BranchSelector value={branchId} branches={branches} onChange={changeBranch} hasError={Boolean(branchesError)} />
-
-          <Button variant="outline" size="sm" leftIcon={<RefreshCw className="size-4" />} disabled={!branchId} onClick={refresh}>Actualizar</Button>
-          <span className="text-xs text-ink-muted">{freshnessLabel}</span>
-
-          <Button
-            variant={isAlertOn ? 'outline' : 'ghost'}
-            aria-pressed={isAlertOn}
-            leftIcon={isAlertOn ? <Bell className="size-4" /> : <BellOff className="size-4" />}
-            onClick={toggleAlert}
-          >
-            {isAlertOn ? 'Aviso activo' : 'Aviso apagado'}
-          </Button>
-
-          <Button variant={kdsMode ? 'primary' : 'outline'} leftIcon={<MonitorUp className="size-4" />} onClick={toggleKdsMode}>
-            {kdsMode ? 'Salir de KDS' : 'Modo KDS'}
-          </Button>
-
-          <Button variant="outline" aria-label={device.isFullscreen ? 'Salir de pantalla completa' : 'Usar pantalla completa'} leftIcon={device.isFullscreen ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />} onClick={() => void device.toggleFullscreen()}>
-            {device.isFullscreen ? 'Restaurar' : 'Pantalla completa'}
-          </Button>
-
-          {stats && (
-            <OperationsMetricStrip
-              metrics={[
-                { label: 'En cola', value: stats.queued, tone: stats.queued > 0 ? 'accent' : 'neutral' },
-                { label: 'Programados', value: stats.scheduled, tone: stats.scheduled > 0 ? 'accent' : 'neutral' },
-                { label: 'Preparando', value: stats.preparing, tone: 'brand' },
-                { label: 'Listos', value: stats.ready },
-                ...(stats.incidents > 0 ? [{ label: 'Incidencias', value: stats.incidents, tone: 'danger' as const }] : []),
-                ...(stats.escalated > 0 ? [{ label: 'Escaladas', value: stats.escalated, tone: 'accent' as const }] : []),
-                { label: 'Aceptacion media', value: `${stats.acceptedAvgMinutes} min` },
-                { label: 'Preparacion media', value: `${stats.prepAvgMinutes} min` },
-                ...(stats.late > 0
-                  ? [{ label: 'Con retraso', value: stats.late, icon: AlertTriangle, tone: 'danger' as const }]
-                  : []),
-              ]}
-              ariaLabel="Carga actual de cocina"
-            />
-          )}
-        </div>
-      </div>
-
-      {kdsMode && (
-        <header className="sticky top-0 z-30 mb-3 rounded-card border border-line bg-white/95 p-3 shadow-e2 backdrop-blur">
-          <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-            <div className="flex min-w-0 items-center gap-3"><span className="grid size-11 shrink-0 place-items-center rounded-card bg-brand-700 text-white"><Utensils className="size-5" /></span><div className="min-w-0"><p className="text-[10px] font-black uppercase tracking-[.12em] text-brand-700">KDS · {activeBranchName ?? 'Cocina'}</p><h1 className="truncate text-xl font-black text-ink sm:text-2xl">Tablero de cocina</h1></div></div>
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <BranchSelector value={branchId} branches={branches} onChange={changeBranch} hasError={Boolean(branchesError)} />
-              <Button size="sm" variant={isAlertOn ? 'outline' : 'ghost'} leftIcon={isAlertOn ? <Bell className="size-4" /> : <BellOff className="size-4" />} onClick={toggleAlert}>{isAlertOn ? 'Sonido activo' : 'Activar sonido'}</Button>
-              <Button size="sm" variant="outline" leftIcon={<Zap className="size-4" />} onClick={() => setDevicePanelOpen((open) => !open)}>{devicePanelOpen ? 'Ocultar equipo' : 'Configurar equipo'}</Button>
+    <div
+      className={cn('grid min-w-0 content-start gap-4', kdsMode && 'fixed inset-0 overflow-y-auto bg-surface-muted p-3 sm:p-5')}
+      style={kdsMode ? { zIndex: theme.zIndex.modal - 1 } : undefined}
+    >
+      {kdsMode ? (
+        <AdminPageHeader
+          className="sticky top-0 z-30 mb-0"
+          eyebrow={`KDS · ${activeBranchName ?? 'Cocina'}`}
+          title="Tablero de cocina"
+          icon={Utensils}
+          action={
+            <>
+              <Button size="sm" variant="outline" aria-pressed={isAlertOn} leftIcon={isAlertOn ? <Bell className="size-4" /> : <BellOff className="size-4" />} onClick={toggleAlert}>{isAlertOn ? 'Sonido activo' : 'Activar sonido'}</Button>
+              <Button size="sm" variant="outline" aria-pressed={devicePanelOpen} leftIcon={<Zap className="size-4" />} onClick={() => setDevicePanelOpen((open) => !open)}>{devicePanelOpen ? 'Ocultar equipo' : 'Equipo'}</Button>
               <Button size="sm" variant="outline" aria-label={device.isFullscreen ? 'Salir de pantalla completa' : 'Usar pantalla completa'} onClick={() => void device.toggleFullscreen()}>{device.isFullscreen ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}</Button>
-              <Button size="sm" onClick={toggleKdsMode}>Salir</Button>
+              <Button size="sm" onClick={toggleKdsMode}>Salir de KDS</Button>
+            </>
+          }
+          toolbar={
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+              <div className="w-full max-w-sm">{branchSelector}</div>
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <Badge variant={realtime.status === 'connected' ? 'success' : 'warning'}>{realtime.status === 'connected' ? 'En vivo' : 'Reconectando'}</Badge>
+                <Badge variant={queuedCount ? 'warning' : 'neutral'}>En cola {queuedCount}</Badge>
+                {stats && <Badge variant="brand">Preparando {stats.preparing}</Badge>}
+                {stats && <Badge variant="success">Listos {stats.ready}</Badge>}
+                {scheduledOrders.length > 0 && <Badge variant="neutral">Programados {scheduledOrders.length}</Badge>}
+                {incidentTickets.length > 0 && <Badge variant="danger">Incidencias {incidentTickets.length}</Badge>}
+                {Boolean(stats?.late) && <Badge variant="danger">Con retraso {stats?.late}</Badge>}
+                <span className="text-xs text-ink-muted">{freshnessLabel}</span>
+              </div>
             </div>
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
-            <span className={cn('inline-flex items-center gap-1.5 rounded-pill px-2.5 py-1 text-xs font-bold', realtime.status === 'connected' ? 'bg-brand-100 text-brand-800' : 'bg-accent-50 text-accent-700')}><Radio className="size-3.5" /> {realtime.status === 'connected' ? 'En vivo' : 'Reconectando'}</span>
-            {stats && <><Badge variant={stats.scheduled ? 'warning' : 'neutral'}>Programados {stats.scheduled}</Badge><Badge variant={stats.queued ? 'warning' : 'neutral'}>En cola {stats.queued}</Badge><Badge variant="brand">Preparando {stats.preparing}</Badge><Badge variant="success">Listos {stats.ready}</Badge>{stats.incidents > 0 && <Badge variant="danger">Incidencias {stats.incidents}</Badge>}{stats.late > 0 && <Badge variant="danger">Con retraso {stats.late}</Badge>}</>}
-            <span className="ml-auto text-[11px] font-semibold text-ink-muted">{freshnessLabel}</span>
-          </div>
-          <details className="mt-2 border-t border-line pt-2 text-xs text-ink-muted">
-            <summary className="cursor-pointer font-bold text-brand-700">Cómo usar Cocina y qué hace cada botón</summary>
-            <p className="mt-2 leading-5">Acepta la comanda, comprueba notas y alérgenos, empieza a preparar (se consumen insumos) y marca listo. Reparto retira los pedidos a domicilio; Salón sirve las mesas. En recojo, confirma la entrega aquí solo después de dar el pedido al cliente.</p>
-          </details>
-        </header>
-      )}
-
-      <Card className={cn('mb-4 overflow-hidden p-0', kdsMode && !devicePanelOpen && 'hidden')} shadow="e1">
-        <div className="flex flex-col gap-3 border-b border-line bg-gradient-to-r from-brand-50 via-white to-accent-50 px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
-          <div><p className="flex items-center gap-2 text-sm font-black text-ink"><Zap className="size-4 text-brand-700" /> Estado del equipo de cocina</p><p className="mt-1 text-xs text-ink-muted">Al abrir el turno, comprueba la conexión, el sonido y la impresión. KDS amplía el tablero para usarlo en una pantalla de cocina; pantalla completa solo cambia la vista del navegador.</p></div>
-          <div className="flex flex-wrap gap-2 text-xs font-bold">
-            <span className={cn('inline-flex items-center gap-1.5 rounded-pill px-3 py-1.5', realtime.status === 'connected' ? 'bg-brand-100 text-brand-800' : 'bg-accent-50 text-accent-700')}><Radio className="size-3.5" /> {realtime.status === 'connected' ? 'Tiempo real conectado' : 'Reconectando · respaldo activo'}</span>
-            <span className={cn('inline-flex items-center gap-1.5 rounded-pill px-3 py-1.5', device.wakeActive ? 'bg-brand-100 text-brand-800' : 'bg-surface-muted text-ink-muted')}><MonitorUp className="size-3.5" /> {device.wakeActive ? 'Pantalla siempre activa' : device.wakeSupported ? 'Suspensión permitida' : 'Wake Lock no compatible'}</span>
-            <span className={cn('inline-flex items-center gap-1.5 rounded-pill px-3 py-1.5', remotePush.isSubscribed ? 'bg-brand-100 text-brand-800' : 'bg-surface-muted text-ink-muted')}><Bell className="size-3.5" /> {remotePush.isSubscribed ? 'Push fuera de la app activo' : 'Push de respaldo pendiente'}</span>
-            <span className={cn('inline-flex items-center gap-1.5 rounded-pill px-3 py-1.5', autoPrint ? 'bg-brand-100 text-brand-800' : 'bg-surface-muted text-ink-muted')}><Printer className="size-3.5" /> {autoPrint ? 'Impresión automática' : 'Impresión manual'}</span>
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-2 px-4 py-3">
-          {device.wakeSupported && <Button size="sm" variant={device.wakeEnabled ? 'outline' : 'ghost'} leftIcon={<MonitorUp className="size-4" />} onClick={() => void device.toggleWake()}>{device.wakeEnabled ? 'Mantener despierta: sí' : 'Evitar suspensión'}</Button>}
-          {remotePush.isSupported && !remotePush.isSubscribed && <Button size="sm" variant="outline" isLoading={remotePush.isBusy} leftIcon={<Bell className="size-4" />} onClick={() => void remotePush.enable().then((enabled) => enabled && toast.success('Alertas fuera de la app activadas'))}>Activar alertas fuera de la app</Button>}
-          {remotePush.isSubscribed && <Button size="sm" variant="ghost" isLoading={remotePush.isBusy} leftIcon={<BellOff className="size-4" />} onClick={() => void remotePush.disable()}>Desactivar push</Button>}
-          <Button size="sm" variant={autoPrint ? 'outline' : 'ghost'} leftIcon={<Printer className="size-4" />} onClick={toggleAutoPrint}>{autoPrint ? 'Autoimpresión activa' : 'Activar autoimpresión'}</Button>
-          {device.canInstall && <Button size="sm" variant="outline" leftIcon={<Download className="size-4" />} onClick={() => void device.install()}>Instalar como app</Button>}
-          {device.isInstalled && <span className="inline-flex items-center gap-1.5 rounded-pill bg-brand-50 px-3 text-xs font-bold text-brand-800"><Download className="size-3.5" /> App instalada</span>}
-        </div>
-        <p className="border-t border-line px-4 py-2 text-xs leading-5 text-ink-muted">El sonido avisa de comandas nuevas en esta pestaña. Las alertas fuera de la app requieren permiso del navegador. La autoimpresión intenta imprimir comandas nuevas cuando el tablero las recibe; puede aparecer el diálogo de impresión del navegador. También puedes imprimir cada comanda desde su tarjeta.</p>
-        {remotePush.error && <p role="alert" className="border-t border-red-100 bg-red-50 px-4 py-2 text-xs font-semibold text-red-700">{remotePush.error}</p>}
-      </Card>
-
-      {attentionTickets.length > 0 && (
-        <div role="alert" className="mb-4 flex flex-col gap-3 rounded-card border border-red-300 bg-red-50 px-4 py-3 text-red-800 shadow-e2 sm:flex-row sm:items-center sm:justify-between">
-          <p className="flex items-start gap-2 text-sm font-black"><Bell className="mt-0.5 size-4 shrink-0" /><span>{attentionTickets.length} {attentionTickets.length === 1 ? 'pedido lleva' : 'pedidos llevan'} más de 2 minutos sin aceptar. Revisa la columna En cola y acepta los que puedas preparar.</span></p>
-          <Button size="sm" onClick={() => document.getElementById(`kitchen-ticket-${attentionTickets[0].id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Ver urgente</Button>
-        </div>
-      )}
-
-      {!kdsMode && <OperationFlowGuide stage="kitchen" branchName={activeBranchName} />}
-
-      {!canOperate && branchId && (
-        <p role="status" className="mb-4 rounded-card border border-accent-200 bg-accent-50 px-4 py-3 text-sm text-accent-800">
-          Tu acceso a Cocina es de consulta. Puedes revisar e imprimir comandas, pero tu rol no permite aceptar, preparar ni marcar pedidos como listos.
-        </p>
-      )}
-
-      {!kdsMode && (
-        <Card className="mb-4 border-brand-200 bg-brand-50/40 p-4 sm:p-5" shadow="e1">
-          <h2 className="text-base font-black text-ink">¿Qué hace Cocina y en qué orden?</h2>
-          <p className="mt-1 text-sm leading-6 text-ink-muted">Aquí se trabajan las comandas de la sucursal seleccionada. Cada tarjeta muestra productos, cantidades, cambios, alérgenos, notas, destino y hora objetivo. La columna indica quién debe actuar ahora.</p>
-          <ol className="mt-4 grid gap-3 md:grid-cols-3">
-            <li className="rounded-card border border-line bg-white p-3"><strong className="text-sm text-ink">1. Revisa el pedido confirmado</strong><p className="mt-1 text-xs leading-5 text-ink-muted">Los programados aparecen en Agenda desde su confirmación. Las tortas tienen etapas en Producción desde ese momento; la comanda de cierre entra en la cola según el trabajo previsto para el día de entrega.</p></li>
-            <li className="rounded-card border border-line bg-white p-3"><strong className="text-sm text-ink">2. Revisa y prepara</strong><p className="mt-1 text-xs leading-5 text-ink-muted">Antes de empezar, revisa personalizaciones, instrucciones y alérgenos. Empezar registra el consumo en Inventario.</p></li>
-            <li className="rounded-card border border-line bg-white p-3"><strong className="text-sm text-ink">3. Marca listo y entrega</strong><p className="mt-1 text-xs leading-5 text-ink-muted">Al terminar, marca listo. Reparto retira el delivery, Salón atiende la mesa y Cocina confirma el recojo en mostrador tras entregarlo.</p></li>
-          </ol>
-          <p className="mt-3 text-xs leading-5 text-ink-muted">Si un pedido dice «Cobrar al entregar», Cocina solo lo prepara: la cobranza corresponde al equipo que hace la entrega o al Salón.</p>
-          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 border-t border-brand-200 pt-3 text-xs font-bold">
-            {can(PERM.ORDER_READ) && <Link className="text-brand-700 hover:underline" to={ROUTES.adminOrders}>Ver pedidos y pagos →</Link>}
-            {can(PERM.INVENTORY_READ) && <Link className="text-brand-700 hover:underline" to={ROUTES.adminInventory}>Revisar insumos →</Link>}
-            {can(PERM.KITCHEN_READ) && <Link className="text-brand-700 hover:underline" to={ROUTES.adminCakes}>Tortas: pestaña Producción →</Link>}
-            {(can(PERM.DELIVERY_READ) || can(PERM.DELIVERY_ASSIGN) || can(PERM.DELIVERY_OPERATE)) && <Link className="text-brand-700 hover:underline" to={ROUTES.adminDelivery}>Abrir Reparto →</Link>}
-            {(can(PERM.DINING_READ) || can(PERM.DINING_OPERATE)) && <Link className="text-brand-700 hover:underline" to={ROUTES.adminDining}>Abrir Salón →</Link>}
-          </div>
-        </Card>
+          }
+        />
+      ) : (
+        <AdminPageHeader
+          className="mb-0"
+          eyebrow="Operación"
+          title="Tablero de cocina"
+          icon={Utensils}
+          action={refreshButton}
+          scope={branchSelector}
+        />
       )}
 
       {cancelFeedback && (
-        <div role="status" className={cn('mb-4 rounded-card border px-4 py-3 text-sm', cancelFeedback.pending ? 'border-accent-300 bg-accent-50 text-accent-800' : 'border-brand-200 bg-brand-50 text-brand-800')}>
-          <strong>{cancelFeedback.orderNumber}: </strong>{cancelFeedback.message}{' '}
+        <div role="status" className={cn('rounded-card border px-4 py-3 text-sm', cancelFeedback.pending ? 'border-accent-300 bg-accent-50 text-accent-800' : 'border-brand-200 bg-brand-50 text-brand-800')}>
+          <strong>{cancelFeedback.orderNumber} · </strong>{cancelFeedback.message}{' '}
           {can(PERM.ORDER_READ) && <Link className="font-bold underline" to={`${ROUTES.adminOrders}?q=${encodeURIComponent(cancelFeedback.orderNumber)}`}>Abrir en Pedidos →</Link>}
         </div>
       )}
 
-      {requestedOrderNumber && !isLoading && data && !requestedTicket && !requestedScheduled && (
-        <div role="status" className="mb-4 rounded-card border border-accent-200 bg-accent-50 px-4 py-3 text-sm text-accent-800">
-          El pedido <strong>{requestedOrderNumber}</strong> no tiene una comanda activa en esta cocina. Puede estar pendiente de pago, fuera de la agenda de siete días, despachado o cerrado. Comprueba la sucursal seleccionada.
-          {can(PERM.ORDER_READ) && <> <Link className="font-bold underline" to={`${ROUTES.adminOrders}?q=${encodeURIComponent(requestedOrderNumber)}`}>Buscar en Pedidos →</Link></>}
+      {requestedOrderMissing && requestedOrderDetail !== undefined && !requestedIsAutomaticReady && !requestedIsClosed && (
+        <div role="status" className="rounded-card border border-accent-200 bg-accent-50 px-4 py-3 text-sm text-accent-800">
+          El pedido <strong>{requestedOrderNumber}</strong> no tiene una comanda activa en esta cocina. Comprueba la sucursal seleccionada.
+          {can(PERM.ORDER_READ) && <> <Link className="font-bold underline" to={`${ROUTES.adminOrders}?q=${encodeURIComponent(requestedOrderNumber ?? '')}`}>Buscar en Pedidos →</Link></>}
         </div>
       )}
 
-      {/* Banda persistente, no un toast: con la red caida el tablero se congelaba
-          y seguia diciendo "Cocina al dia". Se pone en rojo cuando lo que se ve ya
-          tiene edad suficiente para no poder confiarse. */}
-      {error && (
-        <div
-          role="status"
-          className={cn(
-            'mb-4 flex flex-col gap-3 rounded-card border px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between',
-            isStale ? 'border-red-200 bg-red-50 text-red-700' : 'border-accent-300 bg-accent-50 text-accent-700',
-          )}
-        >
+      {error && data && (
+        <div role="status" className={cn('flex flex-wrap items-center justify-between gap-2 rounded-card border px-4 py-3 text-sm', isStale ? 'border-red-200 bg-red-50 text-red-700' : 'border-accent-300 bg-accent-50 text-accent-700')}>
           <p className="flex items-start gap-2 font-medium">
-            <WifiOff className="mt-0.5 size-4 shrink-0" />
+            <WifiOff aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
             <span>Sin conexión con el servidor · {freshnessLabel}. Puede haber pedidos que no ves. {isStale && 'Las acciones se pausaron hasta recuperar datos recientes.'}</span>
           </p>
-          <Button variant="outline" className="shrink-0" leftIcon={<RefreshCw className="size-4" />} onClick={refresh}>
-            Reintentar
-          </Button>
+          <Button variant="outline" size="sm" leftIcon={<RefreshCw className="size-4" />} onClick={refresh}>Reintentar</Button>
         </div>
       )}
 
-      {scheduledOrders.length > 0 && (
-        <section className="mb-5 rounded-card border border-accent-200 bg-white p-4 shadow-e1" aria-labelledby="scheduled-kitchen-title">
-          <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
-            <div>
-              <p className="text-xs font-black uppercase tracking-wider text-accent-700">Agenda confirmada</p>
-              <h2 id="scheduled-kitchen-title" className="text-lg font-black text-ink">Programados ({scheduledOrders.length})</h2>
-            </div>
-            <p className="text-xs text-ink-muted">Los pedidos de torta ya tienen un plan de producción. Revisa las etapas de hoy; la comanda de cierre se activará antes de la entrega.</p>
-          </div>
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {scheduledOrders.map((order) => <ScheduledOrderCard key={order.id} order={order} branchId={branchId!} isTarget={requestedScheduled?.id === order.id} />)}
-          </div>
-        </section>
+      {kdsMode ? (
+        <>
+          {devicePanelOpen && equipment}
+          {boardError ?? commands}
+          {!boardError && scheduledOrders.length > 0 && scheduled}
+        </>
+      ) : (
+        <ResponsiveSectionNav
+          variant="sidebar"
+          label="Sección de cocina"
+          navigationLabel="Secciones de cocina"
+          value={section}
+          groups={sections}
+          showStatusInOptions
+          onChange={(value) => setSection(value as KitchenSection)}
+        >
+          {section === 'equipment' ? equipment : boardError ?? (section === 'scheduled' ? scheduled : commands)}
+        </ResponsiveSectionNav>
       )}
-
-      {content}
     </div>
   );
 };

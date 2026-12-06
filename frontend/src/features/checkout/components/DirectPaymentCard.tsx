@@ -16,6 +16,7 @@ import { Card } from '@components/ui/Card';
 import { Alert } from '@components/ui/Alert';
 import { Badge, type BadgeVariant } from '@components/ui/Badge';
 import { FormGrid } from '@components/ui/FormSection';
+import { StickyActionBar } from '@components/ui/StickyActionBar';
 import toast from '@components/mui/MuiToast';
 import { formatCurrency, formatDate } from '@lib/format';
 import { getApiErrorMessage } from '@services/api/client';
@@ -149,12 +150,14 @@ export const DirectPaymentCard = ({
   paymentId,
   initial,
   readOnly = false,
+  mobileStickyAction = false,
   onChange,
   onUpdate,
 }: {
   paymentId: number;
   initial?: DirectPaymentDetail | null;
   readOnly?: boolean;
+  mobileStickyAction?: boolean;
   onChange?: () => void;
   onUpdate?: (data: DirectPaymentDetail) => void;
 }) => {
@@ -181,14 +184,14 @@ export const DirectPaymentCard = ({
   const [now, setNow] = useState(Date.now());
   const refresh = useCallback(async () => {
     try {
-      const result = await directPaymentsApi.detail(paymentId);
+      const result = await directPaymentsApi.detail(paymentId, initial?.orderNumber);
       setData(result);
       setLoadError('');
       onUpdate?.(result);
     } catch (error) {
       setLoadError(getApiErrorMessage(error));
     }
-  }, [paymentId, onUpdate]);
+  }, [initial?.orderNumber, paymentId, onUpdate]);
   useEffect(() => {
     void refresh();
   }, [refresh]);
@@ -235,7 +238,7 @@ export const DirectPaymentCard = ({
         paidAt: new Date(`${paidAt}:00-05:00`).toISOString(),
         amount: Number(amount),
         evidenceDataUrl: evidence || undefined,
-      });
+      }, data?.orderNumber ?? initial?.orderNumber);
       setData(result);
       onUpdate?.(result);
       setFormOpen(false);
@@ -286,6 +289,18 @@ export const DirectPaymentCard = ({
   const amountMismatch =
     Number(amount) > 0 && Math.round(Number(amount) * 100) !== Math.round(data.amount * 100);
   const stage = PAYMENT_STAGE_LABELS[data.stage];
+  const openReportForm = () => {
+    setFormOpen(true);
+    setPaidAt(limaDateTime(data.claim?.paidAt));
+    window.requestAnimationFrame(() => {
+      const form = document.getElementById(`direct-payment-report-${paymentId}`);
+      form?.scrollIntoView({
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+        block: 'start',
+      });
+      form?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true });
+    });
+  };
   return (
     <Card
       shadow="e1"
@@ -328,10 +343,10 @@ export const DirectPaymentCard = ({
             <li
               key={label}
               aria-current={progress === index ? 'step' : undefined}
-              className="flex min-w-0 items-center gap-2 text-[11px] sm:text-xs"
+              className="flex min-w-0 items-center gap-2 text-label sm:text-xs"
             >
               <span
-                className={`grid size-6 shrink-0 place-items-center rounded-full text-[10px] font-bold ${index <= progress ? 'bg-brand-700 text-white' : 'bg-surface-muted text-ink-muted'}`}
+                className={`grid size-6 shrink-0 place-items-center rounded-full text-label-xs font-bold ${index <= progress ? 'bg-brand-700 text-white' : 'bg-surface-muted text-ink-muted'}`}
               >
                 {index < progress ? (
                   <CheckCircle2 className="size-3.5" aria-hidden="true" />
@@ -349,8 +364,7 @@ export const DirectPaymentCard = ({
       {loadError && <Alert variant="warning">{loadError} Conservamos los datos del pago.</Alert>}
       {data.state === 'REVIEW' && (
         <Alert title="Reporte recibido" className="text-sm leading-6">
-          Recibimos tu reporte. El taller comprobará el movimiento antes de confirmar el pago. No
-          necesitas volver a transferir.
+          Estamos verificando tu transferencia. No necesitas volver a pagar.
           {['CANCELLED', 'REFUNDED'].includes(data.orderStatus) &&
             ' El pedido está cancelado: si el dinero fue recibido, el taller coordinará su devolución.'}
         </Alert>
@@ -416,19 +430,18 @@ export const DirectPaymentCard = ({
                 Copiar número
               </Button>
             </div>
-            <p className="mt-3 text-xs leading-5 text-ink-muted">
+            <p className="mt-2 text-xs leading-5 text-ink-muted">
               {data.recipient.instructions ||
                 'Verifica el titular y el número antes de transferir.'}
             </p>
             {!readOnly && (
-              <p className="mt-3 text-xs font-medium leading-5 text-ink">
-                Transfiere una sola vez el importe exacto. Después, reporta tu operación en esta
-                página.
+              <p className="mt-2 text-xs font-medium leading-5 text-ink">
+                Transfiere una vez y reporta el pago aquí.
               </p>
             )}
           </div>
           {data.recipient.qrImageUrl && (
-            <div className="mx-auto w-56 max-w-full">
+            <div className="mx-auto w-44 max-w-full sm:w-56">
               <button
                 type="button"
                 aria-label={`Ampliar QR de ${name}`}
@@ -457,34 +470,11 @@ export const DirectPaymentCard = ({
           )}
         </div>
       )}
-      {!readOnly && canReport && (
-        <div className="border-t border-line pt-4">
-          <h3 className="text-sm font-bold text-ink">
-            2. {state === 'OBSERVED' ? 'Corrige tu reporte' : 'Reporta tu pago'}
-          </h3>
-          <p className="mt-1 text-xs leading-5 text-ink-muted">
-            Completa estos datos después de transferir. El taller verificará el movimiento recibido.
-          </p>
-        </div>
-      )}
       {!readOnly && canReport && !formOpen && (
         <Button
-          className="sm:justify-self-start"
+          className={mobileStickyAction ? 'hidden lg:inline-flex lg:justify-self-start' : 'sm:justify-self-start'}
           leftIcon={<CheckCircle2 className="size-4" />}
-          onClick={() => {
-            setFormOpen(true);
-            setPaidAt(limaDateTime(data.claim?.paidAt));
-            window.requestAnimationFrame(() => {
-              const form = document.getElementById(`direct-payment-report-${paymentId}`);
-              form?.scrollIntoView({
-                behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
-                  ? 'auto'
-                  : 'smooth',
-                block: 'start',
-              });
-              form?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true });
-            });
-          }}
+          onClick={openReportForm}
         >
           {data.state === 'OBSERVED' ? 'Corregir reporte' : 'Ya pagué · reportar pago'}
         </Button>
@@ -552,7 +542,7 @@ export const DirectPaymentCard = ({
                 <span className="block text-xs font-semibold text-ink">
                   Constancia del pago (opcional)
                 </span>
-                <span className="mt-0.5 block text-[11px] text-ink-muted">
+                <span className="mt-0.5 block text-label text-ink-muted">
                   JPG, PNG o WebP · hasta 10 MB
                 </span>
               </span>
@@ -720,6 +710,13 @@ export const DirectPaymentCard = ({
       >
         Actualizar pago
       </Button>
+      {mobileStickyAction && !readOnly && canReport && !formOpen && (
+        <StickyActionBar label="Total del pago" value={formatCurrency(data.amount)} maxWidth="lg">
+          <Button size="lg" leftIcon={<CheckCircle2 className="size-4" />} onClick={openReportForm}>
+            {data.state === 'OBSERVED' ? 'Corregir reporte' : 'Ya pagué · reportar pago'}
+          </Button>
+        </StickyActionBar>
+      )}
       <Modal
         isOpen={qrOpen && showRecipient}
         onClose={() => setQrOpen(false)}

@@ -20,6 +20,6 @@ CheckoutTerms.init({
   content: { type: DataTypes.TEXT('medium'), allowNull: false },
   acceptanceLabel: { type: DataTypes.STRING(300), allowNull: false },
   updatedBy: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true },
-  createdAt: DataTypes.DATE,
-  updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false },
+  updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'CheckoutTerms', tableName: 'checkout_terms' });

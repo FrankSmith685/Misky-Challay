@@ -28,6 +28,11 @@ import type { OrderItem } from './orderItem.model';
 import type { OrderTermsAcceptance } from '../../modules/settings/checkoutTerms.service';
 import type { CustomerContactRecord } from '../../modules/admin/orderContact.service';
 
+const foreignKeyIndexes = [
+  { name: 'coverage_zone_id', fields: ['coverage_zone_id'] },
+  { name: 'delivery_slot_id', fields: ['delivery_slot_id'] },
+];
+
 export interface AddressSnapshot {
   label: string;
   line1: string;
@@ -63,9 +68,12 @@ export class Order extends Model<InferAttributes<Order>, InferCreationAttributes
   declare addressSnapshotJson: CreationOptional<AddressSnapshot | null>;
   declare contactName: CreationOptional<string | null>;
   declare contactPhone: CreationOptional<string | null>;
+  declare contactEmail: CreationOptional<string | null>;
+  declare guestAccessTokenHash: CreationOptional<string | null>;
+  declare guestAccessTokenExpiresAt: CreationOptional<Date | null>;
   declare whatsappOptInAt: CreationOptional<Date | null>;
   declare termsAcceptanceJson: CreationOptional<OrderTermsAcceptance | null>;
-  declare giftJson: CreationOptional<{ recipientName: string; recipientPhone?: string; hidePrices: boolean; message?: string; token: string } | null>;
+  declare giftJson: CreationOptional<{ recipientName: string; recipientPhone?: string; hidePrices: boolean; message?: string; token?: string } | null>;
   declare customerContactJson: CreationOptional<CustomerContactRecord | null>;
 
   declare subtotal: number;
@@ -170,6 +178,9 @@ Order.init(
     addressSnapshotJson: { type: DataTypes.JSON, allowNull: true },
     contactName: { type: DataTypes.STRING(120), allowNull: true },
     contactPhone: { type: DataTypes.STRING(30), allowNull: true },
+    contactEmail: { type: DataTypes.STRING(255), allowNull: true },
+    guestAccessTokenHash: { type: DataTypes.STRING(64), allowNull: true },
+    guestAccessTokenExpiresAt: { type: DataTypes.DATE, allowNull: true },
     whatsappOptInAt: { type: DataTypes.DATE, allowNull: true },
     termsAcceptanceJson: { type: DataTypes.JSON, allowNull: true },
     giftJson: { type: DataTypes.JSON, allowNull: true },
@@ -242,9 +253,14 @@ Order.init(
     indexes: [
       { name: 'uq_orders_number', unique: true, fields: ['order_number'] },
       { name: 'uq_orders_idempotency', unique: true, fields: ['idempotency_key'] },
+      { name: 'uq_orders_invoice_number', unique: true, fields: ['invoice_series', 'invoice_number'] },
+      { name: 'orders_guest_access_token_hash', unique: true, fields: ['guest_access_token_hash'] },
       { name: 'idx_orders_user', fields: ['user_id'] },
       { name: 'idx_orders_branch_status', fields: ['branch_id', 'status'] },
       { name: 'idx_orders_dining_table_status', fields: ['dining_table_id', 'status'] },
+      { name: 'idx_orders_car_slot', fields: ['delivery_slot_id', 'delivery_vehicle_type', 'status'] },
+      { name: 'idx_orders_coverage_placed', fields: ['coverage_zone_id', 'placed_at'] },
+      ...foreignKeyIndexes,
       { name: 'idx_orders_scheduled', fields: ['scheduled_at'] },
       // El job de reservas vencidas filtra por status + placed_at cada minuto: sin este
       // indice recorre el historico completo de pedidos, para siempre.
@@ -254,5 +270,17 @@ Order.init(
     ],
   },
 );
+
+Order.afterSync(async (options) => {
+  // MySQL puede quitar los índices implícitos de las claves foráneas al añadir
+  // los índices compuestos. Las migraciones conservan ambos como explícitos.
+  const schema = sequelize.getQueryInterface();
+  const indexes = await schema.showIndex(Order.tableName, options) as Array<{ name: string }>;
+  for (const { name, fields } of foreignKeyIndexes) {
+    if (!indexes.some((index) => index.name === name)) {
+      await schema.addIndex(Order.tableName, fields, { ...options, name });
+    }
+  }
+});
 
 export default Order;

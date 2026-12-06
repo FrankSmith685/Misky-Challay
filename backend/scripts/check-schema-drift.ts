@@ -13,7 +13,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { Sequelize } from 'sequelize';
+import { QueryTypes, Sequelize } from 'sequelize';
 import { env } from '../src/config/env';
 
 const CANDIDATES = [
@@ -66,13 +66,34 @@ const dropDatabase = async (name: string): Promise<void> => {
   }
 };
 
+const verifyAuditTriggers = async (database: string): Promise<void> => {
+  const connection = rootConnection();
+  try {
+    const rows = await connection.query<{ name: string; eventType: string; actionTiming: string; definitionSql: string }>(
+      `SELECT TRIGGER_NAME AS name, EVENT_MANIPULATION AS eventType, ACTION_TIMING AS actionTiming,
+              ACTION_STATEMENT AS definitionSql
+       FROM information_schema.TRIGGERS
+       WHERE TRIGGER_SCHEMA = :database AND EVENT_OBJECT_TABLE = 'audit_logs'`,
+      { replacements: { database }, type: QueryTypes.SELECT },
+    );
+    for (const event of ['UPDATE', 'DELETE']) {
+      const name = `trg_audit_logs_no_${event.toLowerCase()}`;
+      if (!rows.some((row) => row.name === name && row.eventType === event && row.actionTiming === 'BEFORE'
+        && /\bSIGNAL\s+SQLSTATE\s+'45000'/i.test(row.definitionSql))) {
+        throw new Error(`Falta el disparador de protección ${name}`);
+      }
+    }
+  } finally {
+    await connection.close();
+  }
+};
+
 /**
  * Normaliza el volcado para que la comparacion mire ESTRUCTURA y no cosmetica.
  *
- * Sequelize nombra las claves foraneas de forma incremental (`_ibfk_1`, `_ibfk_157`),
- * y ese contador depende de cuantas veces se ha recreado la restriccion, no del
- * esquema. Ademas el orden de columnas y restricciones dentro de una tabla puede
- * variar. Se quitan los nombres generados y se ordenan las lineas de cada tabla.
+ * Sequelize y las migraciones pueden nombrar una clave foránea de modo distinto.
+ * Se comparan las columnas, referencias y acciones de cada clave, y se ordenan
+ * las definiciones para que su orden en el volcado no afecte el resultado.
  */
 /** La tabla del propio registro de migraciones no forma parte del esquema de negocio. */
 const isInfrastructureTable = (block: string): boolean => block.startsWith('`migrations`');
@@ -85,7 +106,7 @@ const normalize = (sql: string): string => {
     .map((block) => {
       const body = `CREATE TABLE ${block}`
         .replace(/ AUTO_INCREMENT=\d+/g, '')
-        .replace(/CONSTRAINT `[^`]*_ibfk_\d+`/g, 'CONSTRAINT <generado>')
+        .replace(/CONSTRAINT `[^`]+`(?= FOREIGN KEY)/g, 'CONSTRAINT <nombre>')
         // mysqldump escribe el CHARACTER SET explicito cuando la columna se creo con
         // esa clausula y lo omite cuando se hereda de la tabla. Es la misma columna
         // escrita de dos formas. Se colapsa la redundante; una collation distinta
@@ -116,6 +137,7 @@ const dumpSchema = (bin: string, database: string): string => {
     '--skip-comments',
     '--skip-add-drop-table',
     '--skip-set-charset',
+    '--skip-triggers',
     database,
   ];
 
@@ -167,6 +189,7 @@ const main = async (): Promise<void> => {
     };
 
     await buildIn(DB_FROM_MIGRATIONS, '--build-migrations');
+    await verifyAuditTriggers(DB_FROM_MIGRATIONS);
     await buildIn(DB_FROM_MODELS, '--build-models');
 
     const fromMigrations = normalize(dumpSchema(bin, DB_FROM_MIGRATIONS));

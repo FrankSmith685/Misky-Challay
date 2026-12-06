@@ -40,7 +40,7 @@ CakeFinanceEntry.init({
   occurredAt: { type: DataTypes.DATE, allowNull: false },
   actorId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false },
   notes: { type: DataTypes.STRING(500), allowNull: true },
-  createdAt: DataTypes.DATE, updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false }, updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'CakeFinanceEntry', tableName: 'cake_finance_entries', indexes: [
   { name: 'idx_cake_finance_branch_date', fields: ['branch_id', 'occurred_at'] },
   { name: 'idx_cake_finance_order', fields: ['order_id'] },

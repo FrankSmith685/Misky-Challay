@@ -1,12 +1,18 @@
+import { ListToolbar, ListToolbarSelect } from '@components/ui/ListToolbar';
 import { useLiveRefresh } from '@services/realtime';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { AlertCircle, CheckCircle2, FileCheck2, RefreshCw, Smartphone, WalletCards, WifiOff } from 'lucide-react';
-import { PageHeader } from '@components/common/PageHeader';
+import { AlertCircle, CalendarDays, CheckCircle2, Clock, FileCheck2, Inbox, Smartphone, Undo2, WalletCards, WifiOff, XCircle } from 'lucide-react';
+import { AdminHeaderRefreshButton, AdminHeaderSelect, AdminReportHeaderFields } from '@features/admin/components/AdminHeaderControls';
+import { AdminPageHeader } from '@features/admin/components/AdminPageHeader';
 import { LoadError } from '@components/common/LoadError';
 import { Button } from '@components/ui/Button';
+import { Card } from '@components/ui/Card';
+import { Badge } from '@components/ui/Badge';
+import { FormSection } from '@components/ui/FormSection';
 import { Input } from '@components/ui/Input';
 import { Modal } from '@components/ui/Modal';
+import { ResponsiveSectionNav } from '@components/ui/ResponsiveSectionNav';
 import { useConfirm } from '@components/ui/ConfirmDialog';
 import toast from '@components/mui/MuiToast';
 import { usePermissions } from '@/hooks/usePermissions';
@@ -21,12 +27,64 @@ import {
   PAYMENT_STAGE_LABELS,
   type DirectPaymentDetail,
   type DirectPaymentList,
+  type DirectPaymentState,
 } from '@features/checkout/directPayments';
 import { BranchSelector } from '../components/BranchSelector';
 import { useActiveBranch } from '../hooks/useActiveBranch';
 import { ORDER_STATUS } from '@features/orders/components/OrderStatusBadge';
 
-type PaymentPeriod = 'all' | '7' | '30' | 'custom';
+const PERIOD_LABELS = {
+  all: 'Todo el historial',
+  '7': 'Últimos 7 días',
+  '30': 'Últimos 30 días',
+  custom: 'Periodo personalizado',
+};
+const PERIOD_OPTIONS = ['all', '7', '30', 'custom'] as const;
+type PaymentPeriod = (typeof PERIOD_OPTIONS)[number];
+
+const PAYMENT_SECTIONS = [
+  { label: 'Bandeja', items: [
+    { value: 'all', label: 'Todos los pagos', icon: Inbox },
+    { value: 'REVIEW', icon: FileCheck2 },
+    { value: 'OBSERVED', icon: AlertCircle },
+    { value: 'REFUND_PENDING', icon: Undo2 },
+  ] },
+  { label: 'Seguimiento', items: [
+    { value: 'AWAITING_PAYMENT', icon: Clock },
+    { value: 'CONFIRMED', icon: CheckCircle2 },
+    { value: 'REJECTED', icon: XCircle },
+    { value: 'EXPIRED', icon: Clock },
+    { value: 'REFUNDED', icon: Undo2 },
+  ] },
+] as const;
+
+const AutomaticPaymentSummary = ({ payment }: { payment: DirectPaymentDetail }) => {
+  const method = payment.paymentMethod === 'yape' ? 'Yape' : 'Plin';
+  return (
+    <Card shadow="e1" role="region" aria-label={`Pago automático de ${method}`} className="grid gap-4 sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-label-xs font-extrabold uppercase tracking-[.14em] text-brand-700">Cobro automático</p>
+          <h2 className="mt-1 text-lg font-black text-ink">{method} · Culqi</h2>
+          <p className="mt-1 text-sm text-ink-muted">Importe cobrado automáticamente</p>
+          <p className="mt-0.5 text-3xl font-bold tabular-nums text-ink">{formatCurrency(payment.amount)}</p>
+        </div>
+        <Badge variant={payment.state === 'CONFIRMED' ? 'success' : payment.state === 'REFUND_PENDING' ? 'warning' : payment.state === 'REFUNDED' ? 'neutral' : 'danger'}>
+          {DIRECT_PAYMENT_LABELS[payment.state]}
+        </Badge>
+      </div>
+      <div className="rounded-field border border-brand-100 bg-brand-50 p-3 text-sm leading-6 text-brand-900">
+        Culqi confirmó este pago. No requiere código de operación, constancia ni aprobación manual.
+      </div>
+      <dl className="grid gap-2 border-t border-line pt-4 text-sm sm:grid-cols-2">
+        <div><dt className="text-ink-muted">Pedido</dt><dd className="font-semibold text-ink">{payment.orderNumber}</dd></div>
+        <div><dt className="text-ink-muted">Registrado</dt><dd className="font-semibold text-ink">{formatDate(payment.createdAt)}</dd></div>
+        <div><dt className="text-ink-muted">Origen</dt><dd className="font-semibold text-ink">Culqi · {method}</dd></div>
+        <div><dt className="text-ink-muted">Sucursal</dt><dd className="font-semibold text-ink">{payment.branchName ?? `Sucursal ${payment.branchId}`}</dd></div>
+      </dl>
+    </Card>
+  );
+};
 
 const limaToday = (): string =>
   new Intl.DateTimeFormat('en-CA', {
@@ -60,8 +118,9 @@ const DirectPaymentsPage = () => {
     branchesError,
     reloadBranches,
   } = useActiveBranch({ allowAll: isSuperAdmin });
-  const [state, setState] = useState(params.get('pedido') ? '' : 'REVIEW');
+  const [state, setState] = useState<DirectPaymentState | ''>('');
   const [provider, setProvider] = useState('');
+  const [origin, setOrigin] = useState('');
   const [search, setSearch] = useState(params.get('pedido') ?? '');
   const [period, setPeriod] = useState<PaymentPeriod>('all');
   const today = limaToday();
@@ -104,6 +163,7 @@ const DirectPaymentsPage = () => {
           {
             state: state || undefined,
             provider: provider || undefined,
+            origin: origin || undefined,
             search: search || undefined,
             page,
             from: dateRange.from,
@@ -123,7 +183,7 @@ const DirectPaymentsPage = () => {
         if (!signal?.aborted) { setLoading(false); setRefreshing(false); }
       }
     },
-    [branchId, branchesError, dateRange.from, dateRange.to, isLoadingBranches, page, provider, search, state],
+    [branchId, branchesError, dateRange.from, dateRange.to, isLoadingBranches, origin, page, provider, search, state],
   );
   useLiveRefresh(['payments', 'orders'], () => load(undefined, true), { intervalMs: 0 });
   useEffect(() => {
@@ -257,256 +317,240 @@ const DirectPaymentsPage = () => {
     setPaidAt('');
     setFormError('');
   };
+  const selectedSection = state ? DIRECT_PAYMENT_LABELS[state] : 'Todos los pagos';
+  const sections = PAYMENT_SECTIONS.map(({ label, items }) => ({
+    label,
+    items: items.map((item) => {
+      if (item.value === 'all') return item;
+      const count = data?.counts[item.value] ?? 0;
+      return {
+        ...item,
+        label: DIRECT_PAYMENT_LABELS[item.value],
+        status: count > 0 ? {
+          label: `${count} · ${formatCurrency(data?.amounts[item.value] ?? 0)}`,
+          variant: 'brand' as const,
+        } : undefined,
+      };
+    }),
+  }));
   const header = (
-    <PageHeader
+    <AdminPageHeader
+      className="mb-0"
       eyebrow="Cobros directos"
       title="Yape y Plin"
-      description="Verifica los ingresos en la cuenta del negocio y consulta cada reporte, corrección y devolución."
       icon={Smartphone}
       action={
-        <div className="flex flex-wrap items-center gap-2">
-          {isSuperAdmin && (
-            <Link to={`${ROUTES.adminBusiness}?tab=payments`} className="rounded-card border border-line px-3 py-2 text-sm font-semibold text-brand-800 hover:bg-surface-muted">
-              Configurar cuentas
-            </Link>
-          )}
-          <BranchSelector
-            value={branchId}
-            branches={branches}
-            onChange={setBranchId}
-            allowAll={isSuperAdmin}
-            onSelectAll={setGlobalScope}
-            hasError={Boolean(branchesError)}
+        <>
+          <AdminHeaderRefreshButton
+            isLoading={loading || refreshing}
+            disabled={isLoadingBranches || Boolean(branchesError)}
+            onClick={() => void load(undefined, true)}
           />
-        </div>
+          {isSuperAdmin && (
+            <Button component={Link} to={`${ROUTES.adminBusiness}?tab=payments`} variant="outline" size="sm" sx={{ minHeight: 48 }}>
+              Configurar cuentas
+            </Button>
+          )}
+        </>
+      }
+      toolbar={
+        <AdminReportHeaderFields
+          ariaLabel="Sucursal y periodo de cobros"
+          scope={
+            <BranchSelector
+              fullWidth
+              value={branchId}
+              branches={branches}
+              onChange={setBranchId}
+              allowAll={isSuperAdmin}
+              onSelectAll={setGlobalScope}
+              isLoading={isLoadingBranches}
+              hasError={Boolean(branchesError)}
+            />
+          }
+          period={
+            <AdminHeaderSelect
+              id="direct-payments-period"
+              label="Periodo"
+              ariaLabel="Periodo de pagos"
+              icon={CalendarDays}
+              value={period}
+              options={PERIOD_OPTIONS.map((value) => ({ value, label: PERIOD_LABELS[value] }))}
+              onChange={(next) => { setPeriod(next); setPage(1); }}
+            />
+          }
+        >
+          {period === 'custom' && (
+            <div className="grid max-w-md gap-3 @min-[350px]:grid-cols-2" data-ui-field-layout="stacked">
+              <Input label="Desde" type="date" value={customFrom} max={customTo} onChange={(event) => { setCustomFrom(event.target.value); setPage(1); }} />
+              <Input label="Hasta" type="date" value={customTo} min={customFrom} max={today} onChange={(event) => { setCustomTo(event.target.value); setPage(1); }} />
+            </div>
+          )}
+        </AdminReportHeaderFields>
       }
     />
   );
   if (branchesError)
     return (
-      <div>
+      <div className="grid gap-4">
         {header}
         <LoadError message={branchesError} onRetry={() => void reloadBranches()} />
       </div>
     );
   return (
-    <div>
+    <div className="grid min-w-0 gap-4">
       {header}
-      <div className="mt-5 flex flex-wrap gap-2" aria-label="Resumen de pagos directos">
-        {(['REVIEW', 'OBSERVED', 'REFUND_PENDING'] as const).map((value) => (
-          <Button
-            key={value}
-            size="sm"
-            variant={state === value ? 'primary' : 'outline'}
-            onClick={() => {
-              setState(value);
-              setPage(1);
-            }}
-          >
-            {DIRECT_PAYMENT_LABELS[value]} · {data?.counts[value] ?? '—'}
-            <span className="ml-1 text-xs text-ink-muted">{formatCurrency(data?.amounts[value] ?? 0)}</span>
-          </Button>
-        ))}
-      </div>
-      {data && (
-        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-card border border-line bg-white px-4 py-3 text-sm">
-          <span><strong className="text-ink">Vista:</strong> {data.total} pagos · {formatCurrency(data.summary.totalAmount)}</span>
-          {data.summary.overdueCount > 0 && <span className="font-bold text-amber-800">{data.summary.overdueCount} demorados · {formatCurrency(data.summary.overdueAmount)}</span>}
-          <span className="flex items-center gap-1 text-brand-800"><WalletCards className="size-4" /> Comisión {Math.round(data.summary.platformRate * 100)}% registrada: {formatCurrency(data.summary.platformAccrued)}</span>
-          <span className="text-xs text-ink-muted">Por liquidar: {formatCurrency(data.summary.platformOutstanding)} · Transferido: {formatCurrency(data.summary.platformSettled)}</span>
-          {lastUpdatedAt && <span className="ml-auto text-xs text-ink-muted">Actualizado {formatRelative(lastUpdatedAt)}</span>}
-        </div>
-      )}
-      <div className="mt-4 grid gap-3 rounded-card border border-line bg-white p-4 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_2fr_auto]">
-        <label className="grid gap-1 text-xs font-semibold text-ink-muted">
-          Estado
-          <select
-            aria-label="Estado del pago"
-            className="min-h-11 rounded-field border border-line bg-white px-3 text-sm text-ink"
-            value={state}
-            onChange={(event) => {
-              setState(event.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="">Todos los estados</option>
-            {Object.entries(DIRECT_PAYMENT_LABELS).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="grid gap-1 text-xs font-semibold text-ink-muted">
-          Método
-          <select
-            aria-label="Método de pago"
-            className="min-h-11 rounded-field border border-line bg-white px-3 text-sm text-ink"
-            value={provider}
-            onChange={(event) => {
-              setProvider(event.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="">Yape y Plin</option>
-            <option value="yape">Yape</option>
-            <option value="plin">Plin</option>
-          </select>
-        </label>
-        <label className="grid gap-1 text-xs font-semibold text-ink-muted">
-          Periodo
-          <select
-            aria-label="Periodo de pagos"
-            className="min-h-11 rounded-field border border-line bg-white px-3 text-sm text-ink"
-            value={period}
-            onChange={(event) => {
-              setPeriod(event.target.value as PaymentPeriod);
-              setPage(1);
-            }}
-          >
-            <option value="all">Todo el historial</option>
-            <option value="7">Últimos 7 días</option>
-            <option value="30">Últimos 30 días</option>
-            <option value="custom">Periodo personalizado</option>
-          </select>
-        </label>
-        {period === 'custom' && (
-          <div className="grid grid-cols-2 gap-2 self-end sm:col-span-2 xl:col-span-1">
-            <label className="grid gap-1 text-xs font-semibold text-ink-muted">Desde<input aria-label="Desde" type="date" value={customFrom} max={customTo} onChange={(event) => { setCustomFrom(event.target.value); setPage(1); }} className="min-h-11 rounded-field border border-line bg-white px-3 text-sm text-ink" /></label>
-            <label className="grid gap-1 text-xs font-semibold text-ink-muted">Hasta<input aria-label="Hasta" type="date" value={customTo} min={customFrom} max={today} onChange={(event) => { setCustomTo(event.target.value); setPage(1); }} className="min-h-11 rounded-field border border-line bg-white px-3 text-sm text-ink" /></label>
-          </div>
-        )}
-        <div className="self-end">
-          <Input
-            label="Buscar pedido o cliente"
-            value={search}
-            maxLength={80}
-            onChange={(event) => {
-              setSearch(event.target.value);
-              setPage(1);
-            }}
-          />
-        </div>
-        <Button
-          variant="outline"
-          className="self-end"
-          isLoading={loading || refreshing}
-          leftIcon={<RefreshCw className="size-4" />}
-          onClick={() => void load()}
-        >
-          Actualizar
-        </Button>
-      </div>
-      {error && (
-        <div className="mt-4">
-          {data ? (
-            <div role="status" className="flex flex-wrap items-center gap-3 rounded-card border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-              <WifiOff className="size-4 shrink-0" />
-              <span className="min-w-0 flex-1">No pudimos actualizar la cola. Mostramos la última consulta disponible.</span>
-              <Button size="sm" variant="outline" onClick={() => void load()}>Reintentar</Button>
-            </div>
-          ) : <LoadError message={error} onRetry={() => void load()} />}
-        </div>
-      )}
-      <div
-        className="mt-4 overflow-hidden rounded-card border border-line bg-white"
-        aria-busy={loading || refreshing || isLoadingBranches}
+      <ResponsiveSectionNav
+        variant="sidebar"
+        label="Estado del pago"
+        navigationLabel="Estados de pagos directos"
+        value={state || 'all'}
+        groups={sections}
+        showStatusInOptions
+        onChange={(value) => { setState(value === 'all' ? '' : value as DirectPaymentState); setPage(1); }}
       >
-        {!data ? (
-          <p className="p-6 text-sm text-ink-muted">
-            {loading || isLoadingBranches
-              ? 'Cargando pagos…'
-              : 'No hay pagos con estos filtros.'}
-          </p>
-        ) : data.items.length === 0 ? (
-          <div className="flex items-center gap-3 p-6 text-sm text-ink-muted">
-            <CheckCircle2 className="size-5 text-brand-700" />
-            No hay pagos con estos filtros.
-          </div>
-        ) : (
-          <div className="divide-y divide-line">
-            {data.items.map((row) => (
-              <article
-                key={row.paymentId}
-                className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center"
-              >
-                <div className="min-w-0">
-                  <p className="font-bold text-ink">
-                    {row.orderNumber}{' '}
-                    <span className="ml-2 text-xs uppercase text-brand-700">{row.provider}</span>
-                  </p>
-                  <p className="mt-1 text-sm text-ink-muted">
-                    {row.contactName} · {PAYMENT_STAGE_LABELS[row.stage]}
-                  </p>
-                  <p className="mt-1 text-xs font-semibold text-brand-800">{row.branchName ?? `Sucursal ${row.branchId}`} {row.hasEvidence && <span className="ml-2 inline-flex items-center gap-1 rounded-pill bg-brand-50 px-2 py-0.5 text-brand-800"><FileCheck2 className="size-3" /> Constancia</span>}</p>
-                  <p className="mt-1 text-xs text-ink-muted">
-                    {row.claim
-                      ? `Operación ${row.claim.operationCode} · ${formatDate(row.claim.submittedAt)}`
-                      : `Creado ${formatDate(row.createdAt)}`}
-                  </p>
-                  {row.overdue && (
-                    <p className="mt-1 flex items-center gap-1 text-xs font-bold text-amber-800">
-                      <AlertCircle className="size-3.5" />
-                      Revisión demorada
-                    </p>
+        <div className="@container grid min-w-0 gap-4">
+          <FormSection title={selectedSection} icon={Inbox} density="compact" headingLevel={2}>
+            <ListToolbar
+              className="rounded-none border-0 bg-transparent p-0 shadow-none sm:p-0"
+              ariaLabel="Buscar y filtrar pagos directos"
+              search={{ label: 'Buscar pedido o cliente', placeholder: 'Pedido, nombre o referencia', value: search, onChange: (value) => { setSearch(value.slice(0, 80)); setPage(1); }, wrapPlaceholder: true }}
+              results={data ? (
+                <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                  <span>{data.total} {data.total === 1 ? 'pago' : 'pagos'} · <span className="whitespace-nowrap tabular-nums">{formatCurrency(data.summary.totalAmount)}</span></span>
+                  {data.summary.overdueCount > 0 && (
+                    <span className="text-xs text-amber-800">{data.summary.overdueCount} {data.summary.overdueCount === 1 ? 'demorado' : 'demorados'} · <span className="whitespace-nowrap tabular-nums">{formatCurrency(data.summary.overdueAmount)}</span></span>
                   )}
-
-                  {row.claim && row.reviewAgeMinutes > 0 && !row.overdue && <p className="mt-1 text-xs text-ink-muted">Reportado {formatRelative(row.claim.submittedAt)}</p>}
+                  {(loading || refreshing) && <span className="text-xs text-ink-muted">Actualizando…</span>}
                 </div>
-                <div className="sm:text-right">
-                  <p className="font-black text-ink">{formatCurrency(row.amount)}</p>
-                  <p className="mt-1 text-xs font-bold text-brand-800">
-                    {DIRECT_PAYMENT_LABELS[row.state]}
-                  </p>
-                  {row.claim && row.claim.declaredAmount !== row.amount && (
-                    <p className="text-xs text-red-700">
-                      Reportado: {formatCurrency(row.claim.declaredAmount)}
-                    </p>
-                  )}
+              ) : loading || isLoadingBranches ? 'Cargando pagos…' : undefined}
+              onReset={search || state || provider || origin || period !== 'all'
+                ? () => { setSearch(''); setState(''); setProvider(''); setOrigin(''); setPeriod('all'); setPage(1); }
+                : undefined}
+            >
+              <ListToolbarSelect
+                className="flex-[1_1_7.75rem]"
+                label="Método"
+                ariaLabel="Método de pago"
+                value={provider}
+                onChange={(value) => { setProvider(value); setPage(1); }}
+                options={[{ value: '', label: 'Todos' }, { value: 'yape', label: 'Yape' }, { value: 'plin', label: 'Plin' }]}
+              />
+              <ListToolbarSelect
+                className="flex-[1_1_7.75rem] @max-[360px]:flex-[1_1_100%]"
+                label="Origen"
+                ariaLabel="Origen del pago"
+                value={origin}
+                onChange={(value) => { setOrigin(value); setPage(1); }}
+                options={[{ value: '', label: 'Todos' }, { value: 'MANUAL', label: 'Transferencia' }, { value: 'AUTOMATIC', label: 'Culqi' }]}
+              />
+            </ListToolbar>
+            {error && (
+              <div className="mt-4">
+                {data ? (
+                  <div role="status" className="flex flex-wrap items-center gap-3 rounded-card border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                    <WifiOff aria-hidden="true" className="size-4 shrink-0" />
+                    <span className="min-w-0 flex-1">No pudimos actualizar la cola. Mostramos la última consulta disponible.</span>
+                    <Button size="sm" variant="outline" onClick={() => void load()}>Reintentar</Button>
+                  </div>
+                ) : <LoadError message={error} onRetry={() => void load()} />}
+              </div>
+            )}
+            <div className="mt-4 overflow-hidden rounded-card border border-line bg-surface" aria-busy={loading || refreshing || isLoadingBranches}>
+              {!data ? (
+                <p className="p-4 text-sm text-ink-muted">
+                  {loading || isLoadingBranches ? 'Cargando pagos…' : 'No hay pagos con estos filtros.'}
+                </p>
+              ) : data.items.length === 0 ? (
+                <div className="flex items-center gap-3 p-4 text-sm text-ink-muted">
+                  <CheckCircle2 aria-hidden="true" className="size-5 shrink-0 text-brand-700" />
+                  No hay pagos con estos filtros.
                 </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => void open(row.paymentId)}
-                >
-                  Ver pago
-                </Button>
-              </article>
-            ))}
-          </div>
-        )}
-        {data && data.total > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line p-3">
-            <p className="text-xs text-ink-muted">
-              {data.total} pagos · página {page} de {Math.ceil(data.total / data.pageSize)}
-            </p>
-            <div className="flex gap-2">
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={page <= 1 || loading}
-                onClick={() => setPage((value) => value - 1)}
-              >
-                Anterior
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={page * data.pageSize >= data.total || loading}
-                onClick={() => setPage((value) => value + 1)}
-              >
-                Siguiente
-              </Button>
+              ) : (
+                <div className="divide-y divide-line">
+                  {data.items.map((row) => {
+                    const method = (row.paymentMethod ?? row.provider) === 'yape' ? 'Yape' : 'Plin';
+                    return (
+                      <article key={row.paymentId} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 p-3 @min-[520px]:grid-cols-[minmax(0,1fr)_auto_auto] @min-[520px]:gap-4 @min-[520px]:p-4">
+                        <div className="col-span-2 min-w-0 @min-[520px]:col-span-1">
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                            <p className="font-bold text-ink">{row.orderNumber}</p>
+                            <Badge variant={row.automatic ? 'success' : 'brand'}>{row.automatic ? `${method} · Culqi automático` : method}</Badge>
+                            {row.hasEvidence && <Badge variant="outline"><FileCheck2 aria-hidden="true" className="size-3" /> Constancia</Badge>}
+                          </div>
+                          <p className="mt-1 text-sm text-ink-muted">{row.contactName} · {PAYMENT_STAGE_LABELS[row.stage]}</p>
+                          <p className="mt-1 text-xs font-semibold text-ink">{row.branchName ?? `Sucursal ${row.branchId}`}</p>
+                          <p className="mt-1 text-xs text-ink-muted">
+                            {row.claim
+                              ? `Operación ${row.claim.operationCode} · ${formatDate(row.claim.submittedAt)}`
+                              : `Creado ${formatDate(row.createdAt)}`}
+                          </p>
+                          {row.overdue && (
+                            <p className="mt-1 flex items-center gap-1 text-xs font-bold text-amber-800">
+                              <AlertCircle aria-hidden="true" className="size-3.5 shrink-0" />
+                              Revisión demorada
+                            </p>
+                          )}
+                          {row.claim && row.reviewAgeMinutes > 0 && !row.overdue && (
+                            <p className="mt-1 text-xs text-ink-muted">Reportado {formatRelative(row.claim.submittedAt)}</p>
+                          )}
+                        </div>
+                        <div className="@min-[520px]:text-right">
+                          <p className="font-extrabold whitespace-nowrap text-ink tabular-nums">{formatCurrency(row.amount)}</p>
+                          <Badge variant={row.state === 'CONFIRMED' ? 'success' : row.overdue ? 'warning' : 'neutral'} className="mt-1">
+                            {DIRECT_PAYMENT_LABELS[row.state]}
+                          </Badge>
+                          {row.claim && row.claim.declaredAmount !== row.amount && (
+                            <p className="mt-1 text-xs text-red-700">Reportado: <span className="whitespace-nowrap">{formatCurrency(row.claim.declaredAmount)}</span></p>
+                          )}
+                        </div>
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => void open(row.paymentId)} sx={{ minHeight: 44 }}>
+                          Ver pago
+                        </Button>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+              {data && data.total > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line p-3">
+                  <p className="text-xs text-ink-muted">Página {page} de {Math.ceil(data.total / data.pageSize)}</p>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="ghost" disabled={page <= 1 || loading} onClick={() => setPage((value) => value - 1)}>
+                      Anterior
+                    </Button>
+                    <Button size="sm" variant="ghost" disabled={page * data.pageSize >= data.total || loading} onClick={() => setPage((value) => value + 1)}>
+                      Siguiente
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
-        )}
-      </div>
-      <p className="mt-3 text-xs leading-5 text-ink-muted">
-        Se actualiza cada 15 segundos. Una constancia acompaña el reporte; confirma siempre el
-        movimiento en la cuenta real del negocio.
-      </p>
-      {lastUpdatedAt && <p className="mt-1 text-xs text-ink-muted">Última consulta: {formatDate(lastUpdatedAt)}</p>}
+            <div className="mt-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-xs leading-5 text-ink-muted">
+              <p>Confirma cada transferencia en la cuenta del negocio antes de aprobarla.</p>
+              {lastUpdatedAt && <p>Última consulta: {formatDate(lastUpdatedAt)}</p>}
+            </div>
+          </FormSection>
+          {data && (
+            <FormSection title="Comisión del periodo" icon={WalletCards} density="compact" headingLevel={2}>
+              <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-3 text-sm">
+                <div>
+                  <dt className="text-ink-muted">Registrada ({Math.round(data.summary.platformRate * 100)}%)</dt>
+                  <dd className="mt-1 font-extrabold whitespace-nowrap tabular-nums">{formatCurrency(data.summary.platformAccrued)}</dd>
+                </div>
+                <div>
+                  <dt className="text-ink-muted">Por liquidar</dt>
+                  <dd className="mt-1 font-extrabold whitespace-nowrap tabular-nums">{formatCurrency(data.summary.platformOutstanding)}</dd>
+                </div>
+                <div>
+                  <dt className="text-ink-muted">Transferido</dt>
+                  <dd className="mt-1 font-extrabold whitespace-nowrap tabular-nums">{formatCurrency(data.summary.platformSettled)}</dd>
+                </div>
+              </dl>
+            </FormSection>
+          )}
+        </div>
+      </ResponsiveSectionNav>
       <Modal
         isOpen={Boolean(detail)}
         onClose={() => {
@@ -523,33 +567,47 @@ const DirectPaymentsPage = () => {
         disableBackdropClose
       >
         {detail && (
-          <div className="grid gap-4">
-            <DirectPaymentCard
-              key={`${detail.paymentId}-${version}`}
-              paymentId={detail.paymentId}
-              initial={detail}
-              readOnly
-              onUpdate={setDetail}
-            />
-            <div className="grid gap-3 rounded-card border border-brand-100 bg-brand-50 p-4 sm:grid-cols-3">
-              <div><p className="text-xs font-semibold uppercase tracking-wide text-brand-700">Importe recibido</p><p className="mt-1 text-lg font-black text-ink">{formatCurrency(detail.amount)}</p></div>
-              <div><p className="text-xs font-semibold uppercase tracking-wide text-brand-700">{detail.stage === 'FULL' ? 'Comisión plataforma' : 'Comisión acumulada del pedido'} ({Math.round(detail.platformCommission.rate * 100)}%)</p><p className="mt-1 text-lg font-black text-ink">{detail.platformCommission.amount == null ? 'Se registra al confirmar' : formatCurrency(detail.platformCommission.amount)}</p></div>
-              <div><p className="text-xs font-semibold uppercase tracking-wide text-brand-700">{detail.stage === 'FULL' ? 'Neto para la sucursal' : 'Saldo tras comisión'}</p><p className="mt-1 text-lg font-black text-ink">{detail.platformCommission.amount == null ? 'Pendiente' : formatCurrency(Math.max(0, detail.amount - detail.platformCommission.amount))}</p></div>
-              <p className="text-xs text-brand-800 sm:col-span-3">{detail.branchName ?? `Sucursal ${detail.branchId}`} · La comisión se calcula con la liquidación real del pedido después de confirmar el ingreso.</p>
-            </div>
-            {detail.claim && ['REVIEW', 'OBSERVED'].includes(detail.state) && (
-              <div className="rounded-card border border-line bg-white p-4">
-                <h3 className="flex items-center gap-2 text-sm font-bold text-ink"><FileCheck2 className="size-4 text-brand-700" /> Checklist de verificación</h3>
-                <ul className="mt-3 grid gap-2 text-sm text-ink-muted sm:grid-cols-2">
+          <div className="grid gap-4" data-ui-field-layout="stacked">
+            {detail.automatic ? (
+              <AutomaticPaymentSummary payment={detail} />
+            ) : (
+              <DirectPaymentCard
+                key={`${detail.paymentId}-${version}`}
+                paymentId={detail.paymentId}
+                initial={detail}
+                readOnly
+                onUpdate={setDetail}
+              />
+            )}
+            <FormSection title="Importe y comisión" icon={WalletCards} density="compact" headingLevel={2}>
+              <dl className="grid gap-3 text-sm sm:grid-cols-3">
+                <div>
+                  <dt className="text-ink-muted">Importe del pago</dt>
+                  <dd className="mt-1 font-extrabold tabular-nums">{formatCurrency(detail.amount)}</dd>
+                </div>
+                <div>
+                  <dt className="text-ink-muted">{detail.stage === 'FULL' ? 'Comisión de plataforma' : 'Comisión acumulada del pedido'} ({Math.round(detail.platformCommission.rate * 100)}%)</dt>
+                  <dd className="mt-1 font-extrabold tabular-nums">{detail.platformCommission.amount == null ? 'Se registra al confirmar' : formatCurrency(detail.platformCommission.amount)}</dd>
+                </div>
+                <div>
+                  <dt className="text-ink-muted">{detail.stage === 'FULL' ? 'Neto para la sucursal' : 'Saldo tras comisión'}</dt>
+                  <dd className="mt-1 font-extrabold tabular-nums">{detail.platformCommission.amount == null ? 'Pendiente' : formatCurrency(Math.max(0, detail.amount - detail.platformCommission.amount))}</dd>
+                </div>
+              </dl>
+              <p className="mt-3 text-xs text-ink-muted">{detail.branchName ?? `Sucursal ${detail.branchId}`} · La comisión se calcula con la liquidación real del pedido después de confirmar el ingreso.</p>
+            </FormSection>
+            {!detail.automatic && detail.claim && ['REVIEW', 'OBSERVED'].includes(detail.state) && (
+              <FormSection title="Checklist de verificación" icon={FileCheck2} density="compact" headingLevel={2}>
+                <ul className="grid gap-2 text-sm text-ink-muted sm:grid-cols-2">
                   <li><strong className="text-ink">Importe:</strong> {formatCurrency(detail.claim.declaredAmount)} declarado · {formatCurrency(detail.amount)} esperado</li>
                   <li><strong className="text-ink">Operación:</strong> {detail.claim.operationCode}</li>
                   <li><strong className="text-ink">Pagador:</strong> {detail.claim.payerName ?? detail.contactName ?? 'No indicado'}</li>
                   <li><strong className="text-ink">Constancia:</strong> {detail.hasEvidence ? 'Disponible para revisar' : 'No adjunta'}</li>
                   <li className="sm:col-span-2"><strong className="text-ink">Cuenta receptora:</strong> {detail.recipient.recipient} · {detail.recipient.phone}</li>
                 </ul>
-              </div>
+              </FormSection>
             )}
-            {can(PERM.PAYMENT_VERIFY) && ['REVIEW', 'OBSERVED'].includes(detail.state) && (
+            {!detail.automatic && can(PERM.PAYMENT_VERIFY) && ['REVIEW', 'OBSERVED'].includes(detail.state) && (
               <div className="grid gap-2 sm:grid-cols-3">
                 <Button disabled={busy} variant="outline" onClick={() => void review('OBSERVE')}>
                   Solicitar corrección
@@ -563,12 +621,12 @@ const DirectPaymentsPage = () => {
               </div>
             )}
             <div className="flex flex-wrap gap-2">
-              {can(PERM.PAYMENT_REFUND) && detail.refundableAmount > 0 && (
+              {!detail.automatic && can(PERM.PAYMENT_REFUND) && detail.refundableAmount > 0 && (
                 <Button variant="outline" disabled={busy} onClick={() => openRecord(true)}>
                   Registrar devolución
                 </Button>
               )}
-              {can(PERM.PAYMENT_VERIFY) && ['EXPIRED', 'REJECTED'].includes(detail.state) && (
+              {!detail.automatic && can(PERM.PAYMENT_VERIFY) && ['EXPIRED', 'REJECTED'].includes(detail.state) && (
                 <Button variant="outline" disabled={busy} onClick={() => openRecord(false)}>
                   Registrar pago tardío recibido
                 </Button>

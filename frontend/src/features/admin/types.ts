@@ -50,13 +50,7 @@ export interface TicketItem {
   description: string | null;
   specialInstructions: string | null;
   customizations: Array<{ group: string; option: string; quantity: number }>;
-  /**
-   * Alergenos congelados al comprar (`OrderItem.allergenSnapshotJson`). El backend
-   * los rellena de verdad en el checkout; la proyeccion del tablero no los mapeaba,
-   * asi que la cocina no veia el dato que el sistema ya tenia guardado.
-   * Opcional mientras el paquete D no amplia la proyeccion.
-   */
-  allergens?: string[];
+
 }
 
 export interface KitchenTicket {
@@ -71,6 +65,9 @@ export interface KitchenTicket {
     pausedFromStatus: TicketStatus | null;
     incidentReason: string | null;
     productionTasks?: Array<{ station: string; workDate: string; status: string; assigned: boolean; plannedMinutes: number }>;
+    /** The whole order is elaborated in the cake production workflow. */
+    productionOnly?: boolean;
+    productionReady?: boolean;
     targetAt: string;
   notes: string | null;
   isLate: boolean;
@@ -251,7 +248,7 @@ export interface StockRow {
   itemType: 'INGREDIENT' | 'FINISHED_PRODUCT';
   code: string;
   imageUrl: string | null;
-  allergens: string[] | null;
+
   usedInCake: boolean;
   name: string;
   unit: string;
@@ -281,7 +278,7 @@ export interface StockMovementRow {
   inventoryItemId: number;
   itemName: string;
   unit: string;
-  type: 'PURCHASE' | 'RESERVE' | 'RELEASE' | 'CONSUME' | 'WASTE' | 'ADJUSTMENT' | 'TRANSFER_OUT' | 'TRANSFER_IN';
+  type: 'PURCHASE' | 'RESERVE' | 'RELEASE' | 'CONSUME' | 'WASTE' | 'ADJUSTMENT' | 'TRANSFER_OUT' | 'TRANSFER_IN' | 'PRODUCTION_IN' | 'PRODUCTION_OUT';
   quantity: number;
   onHandAfter: number;
   reservedAfter: number;
@@ -370,10 +367,14 @@ export interface AdminOrderRow {
   addressSnapshotJson?: OrderAddressSnapshot | null;
   branch?: { id: number; name: string; prepMinutes?: number } | null;
   diningTable?: { id: number; code: string; area: string } | null;
-  kitchenTicket?: { id: number; status: TicketStatus } | null;
+  kitchenTicket?: { id: number; status: TicketStatus; notes?: string | null; readyAt?: string | null; prepMinutesActual?: number | null } | null;
   kitchenReleaseAt?: string | null;
   cakeTasks?: Array<{ id: number; station: string; workDate: string; status: 'PENDING' | 'IN_PROGRESS' | 'BLOCKED' | 'DONE'; assigned: boolean }>;
   items: Array<{ id: number; productNameSnapshot: string; quantity: number }>;
+  attention?: {
+    kind: 'CLOSED' | 'AUTOMATIC_READY' | 'PRODUCTION_LATE' | 'PRODUCTION_BLOCKED' | 'PRODUCTION_TODAY' | 'SCHEDULED' | 'ELAPSED';
+    late: boolean;
+  };
   paymentSummary?: {
     state: 'NO_PAYMENT' | 'PENDING_PAYMENT' | 'REVIEW' | 'OBSERVED' | 'PAID' | 'FAILED' | 'REFUND_PENDING' | string;
     amount: number;
@@ -396,7 +397,7 @@ export interface AdminOrderItemDetail {
   lineTotal: number;
   specialInstructions: string | null;
   customizations: Array<{ group: string; option: string; quantity: number; priceDelta: number }>;
-  allergens: string[];
+
 }
 
 export interface AdminOrderPayment {
@@ -443,6 +444,13 @@ export interface AdminOrderPayment {
 export interface AdminOrderDetail extends AdminOrderRow {
   customerEmail?: string | null;
   termsAcceptanceJson?: import('@features/orders/components/OrderTermsEvidence').TermsAcceptance | null;
+  /** Datos operativos del regalo. El token público nunca se entrega al staff. */
+  gift?: {
+    recipientName: string;
+    recipientPhone: string | null;
+    hidePrices: boolean;
+    message: string | null;
+  } | null;
   deliveryProof?: { id: number; status: string; recipientName: string | null; evidence: string[] } | null;
   deliveryVehicleType?: 'CAR' | null;
   deliveryHandlingInstructions?: string | null;

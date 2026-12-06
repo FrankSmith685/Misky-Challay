@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Check, ImagePlus, Library, Link2, Loader2, Search, Sparkles, Trash2, Upload } from 'lucide-react';
 import toast from '@components/mui/MuiToast';
 import { LoadError } from '@components/common/LoadError';
@@ -10,7 +10,7 @@ import { Pagination } from '@components/ui/Pagination';
 import { Select, SelectOption } from '@components/ui/Select';
 import { cn } from '@lib/cn';
 import { getApiErrorMessage } from '@services/api/client';
-import { mediaAdminApi, optimizeImage, type MediaAsset } from '../services/mediaAdmin.service';
+import { MEDIA_CATEGORY_LABELS, mediaAdminApi, optimizeImage, readOriginalImage, type MediaAsset } from '../services/mediaAdmin.service';
 import { AiImageGenerator, type ImagePurpose } from './AiImageGenerator';
 
 /** Lo que acepta el backend (media.service.ts) y lo que se puede optimizar en canvas. */
@@ -19,15 +19,7 @@ const ACCEPTED = ['image/jpeg', 'image/png', 'image/webp'];
 const MAX_SOURCE_MB = 12;
 /** Limite real del servidor sobre el archivo ya optimizado. */
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
-/** Espejo de las categorias de la biblioteca (MediaLibraryPage). */
-const CATEGORIES = ['ingredients', 'products', 'categories', 'builder-presets', 'marketing'];
-const CATEGORY_LABELS: Record<string, string> = {
-  ingredients: 'Ingredientes',
-  products: 'Productos',
-  categories: 'Categorías',
-  'builder-presets': 'Opciones del constructor',
-  marketing: 'Promociones',
-};
+const CATEGORIES = Object.keys(MEDIA_CATEGORY_LABELS);
 /** Doce miniaturas: tres filas completas en el ancho habitual del dialogo. */
 const PAGE_SIZE = 12;
 type MediaTab = 'library' | 'upload' | 'url' | 'ai';
@@ -48,6 +40,10 @@ interface MediaPickerProps {
   subjectDescription?: string;
   /** Apila controles cuando el selector vive en una columna lateral estrecha. */
   layout?: 'inline' | 'stacked';
+  /** Se integra en una sección que ya tiene título y borde, sin otra tarjeta dentro. */
+  variant?: 'card' | 'embedded';
+  /** Carga directa sin recorte ni compresión para gráficos que deben conservar sus píxeles. */
+  mode?: 'library' | 'original-file';
   /** Proporcion sugerida del recorte. El admin puede cambiarla al subir. */
   aspect?: number;
   /** Texto de ayuda bajo el control (p. ej. el criterio editorial de la foto). */
@@ -77,12 +73,17 @@ export const MediaPicker = ({
   subjectName = '',
   subjectDescription = '',
   layout = 'inline',
+  variant = 'card',
+  mode = 'library',
   aspect = 1,
   hint,
   error,
   disabled = false,
   onChange,
 }: MediaPickerProps) => {
+  const originalFile = mode === 'original-file';
+  const errorId = useId();
+  const [failedPreview, setFailedPreview] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [total, setTotal] = useState(0);
@@ -135,8 +136,8 @@ export const MediaPicker = ({
   }, [browseCategory, page, search]);
 
   useEffect(() => {
-    if (open) void load();
-  }, [open, load]);
+    if (open && !originalFile) void load();
+  }, [open, load, originalFile]);
 
   // Buscar consulta al SERVIDOR (la biblioteca ya no cabe entera en el cliente),
   // asi que se espera a que el admin deje de teclear.
@@ -159,7 +160,7 @@ export const MediaPicker = ({
     setPendingFile(file);
     setPreview(URL.createObjectURL(file));
     setUploadError('');
-    setPendingAlt('');
+    setPendingAlt(originalFile ? (altText.trim() || label) : '');
   };
 
   const closeModal = () => {
@@ -183,21 +184,25 @@ export const MediaPicker = ({
     setLoading(true);
     setUploadError('');
     try {
-      const optimized = await optimizeImage(pendingFile, pendingAspect);
+      const image = originalFile
+        ? await readOriginalImage(pendingFile)
+        : await optimizeImage(pendingFile, pendingAspect);
       // El dataUrl viaja en base64 (~4/3 del binario); se comprueba el tamaño real.
-      const bytes = Math.floor((optimized.dataUrl.length - optimized.dataUrl.indexOf(',') - 1) * 0.75);
+      const bytes = originalFile
+        ? pendingFile.size
+        : Math.floor((image.dataUrl.length - image.dataUrl.indexOf(',') - 1) * 0.75);
       if (bytes > MAX_UPLOAD_BYTES) {
         setUploadError('Incluso optimizada la imagen supera 5 MB. Prueba con uno de menor resolucion.');
         return;
       }
 
       const asset = await mediaAdminApi.upload({
-        ...optimized,
+        ...image,
         altText: pendingAlt.trim(),
         category: uploadCategory,
       });
       onChange({ url: asset.url, altText: asset.altText ?? pendingAlt.trim() });
-      toast.success('Imagen optimizada y guardada');
+      toast.success(originalFile ? 'Imagen elegida. Guarda los cambios para aplicarla.' : 'Imagen optimizada y guardada');
       closeModal();
     } catch (requestError) {
       setUploadError(getApiErrorMessage(requestError));
@@ -241,43 +246,53 @@ export const MediaPicker = ({
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const categoryOptions = CATEGORIES.includes(category) ? CATEGORIES : [...CATEGORIES, category];
+  const previewFailed = originalFile && Boolean(value) && failedPreview === value;
 
   return (
     <>
       <div className="min-w-0 w-full max-w-full">
-        <p className="mb-1.5 text-sm font-medium text-ink">{label}</p>
+        {label && <p className="mb-1.5 text-sm font-medium text-ink">{label}</p>}
         <div
           className={cn(
-            'min-w-0 w-full max-w-full overflow-hidden rounded-card border bg-white p-2.5',
-            layout === 'stacked' ? 'grid gap-3' : 'flex flex-wrap items-center gap-3',
+            'min-w-0 w-full max-w-full',
+            variant === 'embedded' ? 'grid gap-3' : cn('overflow-hidden rounded-card border bg-white p-2.5', layout === 'stacked' ? 'grid gap-3' : 'flex flex-wrap items-center gap-3'),
             error ? 'border-red-300' : 'border-line',
           )}
         >
-          <div className={cn('min-w-0', layout === 'stacked' ? 'grid w-full gap-2.5' : 'flex flex-1 items-center gap-3')}>
-            <span className={cn('grid shrink-0 place-items-center overflow-hidden rounded-card bg-surface-muted', layout === 'stacked' ? 'aspect-4/3 w-full' : 'size-16')}>
-              {value ? (
-                <img src={value} alt={altText} className="size-full object-cover" />
+          <div className={cn('min-w-0', variant === 'embedded' ? 'flex w-full items-center gap-3' : layout === 'stacked' ? 'grid w-full gap-2.5' : 'flex flex-1 items-center gap-3')}>
+            <span className={cn('grid shrink-0 place-items-center overflow-hidden rounded-card bg-surface-muted', layout === 'stacked' ? 'aspect-4/3 w-full' : originalFile && value ? 'size-16 sm:size-24' : 'size-16')}>
+              {value && !previewFailed ? (
+                <img
+                  src={value}
+                  alt={altText}
+                  className={cn('size-full', originalFile ? 'object-contain' : 'object-cover')}
+                  referrerPolicy={originalFile ? 'no-referrer' : undefined}
+                  onError={originalFile ? () => setFailedPreview(value) : undefined}
+                />
               ) : (
                 <ImagePlus className={cn('text-brand-500', layout === 'stacked' ? 'size-10' : 'size-6')} />
               )}
             </span>
 
             <div className="min-w-0 flex-1">
-              <p className={cn('text-sm font-semibold text-ink', layout === 'stacked' ? 'break-words' : 'truncate')}>
+              <p className={cn('text-sm font-semibold text-ink', variant === 'embedded' || layout === 'stacked' ? 'break-words' : 'truncate')}>
                 {value ? altText || 'Imagen seleccionada' : 'Sin imagen seleccionada'}
               </p>
-              <p className={cn('text-xs leading-5 text-ink-muted', layout === 'stacked' ? 'break-words' : 'truncate')}>
-                {hint ?? 'Se sube al servidor y se convierte a WebP · hasta 5 MB'}
+              <p className="text-xs leading-5 wrap-anywhere text-ink-muted">
+                {previewFailed ? 'Vista previa no disponible. Puedes cambiar la imagen.' : hint ?? (originalFile ? 'JPG, PNG o WebP · hasta 5 MB' : 'Se sube al servidor y se convierte a WebP · hasta 5 MB')}
               </p>
             </div>
           </div>
 
-          <div className={cn('flex w-full gap-2', layout === 'inline' && 'sm:w-auto sm:shrink-0')}>
+          <div className={cn('flex w-full gap-2', variant !== 'embedded' && layout === 'inline' && 'sm:w-auto sm:shrink-0')}>
             <Button
-              size="sm"
+              type="button"
+              size={variant === 'embedded' ? 'md' : 'sm'}
               variant="outline"
-              className={cn('min-w-0 flex-1', layout === 'inline' && 'sm:flex-none')}
+              className={cn('min-w-0 flex-1', variant !== 'embedded' && layout === 'inline' && 'sm:flex-none')}
               disabled={disabled}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? errorId : undefined}
               onClick={() => {
                 // Al reemplazar una foto no se hereda su descripción: una
                 // imagen distinta necesita un texto alternativo propio.
@@ -289,20 +304,23 @@ export const MediaPicker = ({
                 setQuery('');
                 setSearch('');
                 setPage(1);
-                setActiveTab('library');
+                setFailedPreview(null);
+                setActiveTab(originalFile ? 'upload' : 'library');
                 setDialogSession((current) => current + 1);
                 setOpen(true);
               }}
             >
-              {value ? 'Cambiar imagen' : 'Elegir imagen'}
+              {value ? 'Cambiar imagen' : originalFile ? 'Subir imagen' : 'Elegir imagen'}
             </Button>
             {value && (
               <Button
+                type="button"
                 size="sm"
                 variant="ghost"
                 className="shrink-0"
                 disabled={disabled}
                 aria-label="Quitar imagen"
+                sx={variant === 'embedded' ? { minWidth: 44, width: 44, minHeight: 44, px: 0 } : undefined}
                 onClick={() => onChange({ url: '', altText: '' })}
               >
                 <Trash2 className="size-4" />
@@ -311,7 +329,7 @@ export const MediaPicker = ({
           </div>
         </div>
         {error && (
-          <p role="alert" className="mt-1.5 text-xs font-semibold text-red-600">
+          <p id={errorId} role="alert" className="mt-1.5 text-xs font-semibold text-red-600">
             {error}
           </p>
         )}
@@ -320,13 +338,25 @@ export const MediaPicker = ({
       <Modal
         isOpen={open}
         onClose={() => { if (!loading) closeModal(); }}
-        title="Elegir imagen"
-        description="Elige una imagen guardada, sube una foto, importa una URL o genera una propuesta con IA."
-        icon={Library}
-        eyebrow="Contenido visual"
-        maxWidth="lg"
+        title={originalFile ? `Subir ${altText || label}` : 'Elegir imagen'}
+        description={originalFile ? 'Se conserva el archivo original y se asocia al guardar los cambios.' : 'Elige una imagen guardada, sube una foto, importa una URL o genera una propuesta con IA.'}
+        icon={originalFile ? Upload : Library}
+        eyebrow={originalFile ? undefined : 'Contenido visual'}
+        maxWidth={originalFile ? 'sm' : 'lg'}
+        fullScreenAt={originalFile ? 'sm' : 'md'}
+        density={originalFile ? 'compact' : undefined}
+        contentLayout={originalFile ? 'sections' : undefined}
         disableBackdropClose
+        actions={originalFile && (
+          <>
+            <Button type="button" variant="outline" disabled={loading} onClick={closeModal}>Cancelar</Button>
+            <Button type="button" disabled={!pendingFile} isLoading={loading} onClick={() => void upload()}>
+              Usar imagen
+            </Button>
+          </>
+        )}
       >
+        {!originalFile && <>
         <div className="mb-4 rounded-field border border-brand-100 bg-brand-50/50 px-3 py-2 text-xs leading-5 text-ink-muted">
           {subjectName.trim() && <span className="font-bold text-ink">Para {subjectName.trim()}. </span>}
           La imagen se asociará cuando guardes la ficha.
@@ -353,6 +383,7 @@ export const MediaPicker = ({
             </button>
           ))}
         </div>
+        </>}
 
         {activeTab === 'library' && (
           <section aria-label="Biblioteca de imágenes" className="grid gap-4">
@@ -375,7 +406,7 @@ export const MediaPicker = ({
               >
                 <SelectOption value="">Todas las categorías</SelectOption>
                 {categoryOptions.map((option) => (
-                  <SelectOption key={option} value={option}>{CATEGORY_LABELS[option] ?? option}</SelectOption>
+                  <SelectOption key={option} value={option}>{MEDIA_CATEGORY_LABELS[option] ?? option}</SelectOption>
                 ))}
               </Select>
             </div>
@@ -429,23 +460,25 @@ export const MediaPicker = ({
         )}
 
         {activeTab === 'upload' && (
-          <section aria-label="Subir foto" className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <section aria-label={originalFile ? 'Subir imagen' : 'Subir foto'} className={cn('grid gap-4', !originalFile && 'md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]')}>
             <div className="grid content-start gap-3">
               <Dropzone
                 accept={ACCEPTED}
-                maxSizeMb={MAX_SOURCE_MB}
+                maxSizeMb={originalFile ? MAX_UPLOAD_BYTES / (1024 * 1024) : MAX_SOURCE_MB}
                 disabled={loading}
                 onSelect={chooseFile}
-                hint={'JPG, PNG o WebP · hasta ' + MAX_SOURCE_MB + ' MB; se optimiza al subir'}
+                hint={originalFile ? 'JPG, PNG o WebP · hasta 5 MB' : `JPG, PNG o WebP · hasta ${MAX_SOURCE_MB} MB; se optimiza al subir`}
               />
               {pendingFile && <p className="text-xs font-semibold text-ink" role="status">Archivo elegido: {pendingFile.name}</p>}
               {preview && (
-                <div className="mx-auto w-full max-w-80 overflow-hidden rounded-card bg-white ring-1 ring-line" style={{ aspectRatio: pendingAspect }}>
-                  <img src={preview} alt="Vista previa del recorte central" className="size-full object-cover" />
+                <div className="mx-auto w-full max-w-80 overflow-hidden rounded-card bg-white ring-1 ring-line" style={originalFile ? undefined : { aspectRatio: pendingAspect }}>
+                  <img src={preview} alt={originalFile ? 'Vista previa de la imagen original' : 'Vista previa del recorte central'} className={originalFile ? 'max-h-72 w-full object-contain' : 'size-full object-cover'} />
                 </div>
               )}
             </div>
-            <div className="grid content-start gap-4">
+            {originalFile ? (
+              uploadError && <p role="alert" className="text-xs font-semibold leading-5 text-red-600">{uploadError}</p>
+            ) : <div className="grid content-start gap-4">
               <Select
                 id="media-picker-aspect"
                 label="Formato del recorte"
@@ -462,10 +495,10 @@ export const MediaPicker = ({
                 placeholder="Ej. Torta de chocolate con fresas"
                 hint="Describe lo que realmente se ve en la foto."
               />
-              <p className="text-xs leading-5 text-ink-muted">Se guardará en <strong className="text-ink">{CATEGORY_LABELS[uploadCategory] ?? uploadCategory}</strong>. El recorte se hace desde el centro.</p>
+              <p className="text-xs leading-5 text-ink-muted">Se guardará en <strong className="text-ink">{MEDIA_CATEGORY_LABELS[uploadCategory] ?? uploadCategory}</strong>. El recorte se hace desde el centro.</p>
               {uploadError && <p role="alert" className="text-xs font-semibold leading-5 text-red-600">{uploadError}</p>}
               <Button disabled={!pendingFile || !pendingAlt.trim()} isLoading={loading} onClick={() => void upload()}>Optimizar y elegir foto</Button>
-            </div>
+            </div>}
           </section>
         )}
 
@@ -486,13 +519,13 @@ export const MediaPicker = ({
               placeholder="Describe lo que muestra la imagen"
               hint="Ayuda a lectores de pantalla y búsquedas."
             />
-            <p className="text-xs text-ink-muted">Carpeta de destino: <strong className="text-ink">{CATEGORY_LABELS[uploadCategory] ?? uploadCategory}</strong>.</p>
+            <p className="text-xs text-ink-muted">Carpeta de destino: <strong className="text-ink">{MEDIA_CATEGORY_LABELS[uploadCategory] ?? uploadCategory}</strong>.</p>
             {uploadError && <p role="alert" className="text-xs font-semibold leading-5 text-red-600">{uploadError}</p>}
             <Button disabled={!pendingUrl.trim() || !pendingUrlAlt.trim()} isLoading={loading} leftIcon={<Link2 className="size-4" />} onClick={() => void importRemote()}>Importar y elegir imagen</Button>
           </section>
         )}
 
-        <div aria-label="Generar con IA" className={activeTab === 'ai' ? '' : 'hidden'}>
+        {!originalFile && <div aria-label="Generar con IA" className={activeTab === 'ai' ? '' : 'hidden'}>
           <AiImageGenerator
             key={dialogSession}
             category={uploadCategory}
@@ -506,7 +539,7 @@ export const MediaPicker = ({
               closeModal();
             }}
           />
-        </div>
+        </div>}
       </Modal>
     </>
   );

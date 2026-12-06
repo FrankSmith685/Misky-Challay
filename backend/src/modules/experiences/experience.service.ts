@@ -10,6 +10,7 @@ import {
 import { ApiError } from '@shared/errors/ApiError';
 import { assertBranchScope } from '@shared/utils/scope';
 import { settingsService } from '@modules/settings/settings.service';
+import { assertOrderAccess } from '@modules/orders/guestAccess';
 import { communicationQueue } from '@modules/communications/communications.queue';
 import { escapeMessageHtml } from '@modules/communications/communications.logic';
 import { whatsappRecipient } from '@shared/utils/whatsappPhone';
@@ -55,13 +56,15 @@ export const experienceService = {
     if (transaction) await project.reload({ transaction, lock: transaction.LOCK.UPDATE });
     return { project, order };
   },
-  async customer(orderNumber: string, userId: number, transaction?: Transaction) {
+  async customer(orderNumber: string, userId: number | null, transaction?: Transaction, guestToken?: string) {
+    if (!userId && !guestToken) throw ApiError.unauthorized();
     const order = await Order.findOne({
-      where: { orderNumber, userId },
+      where: guestToken ? { orderNumber } : { orderNumber, userId },
       transaction,
       ...(transaction ? { lock: transaction.LOCK.UPDATE } : {}),
     });
     if (!order) throw ApiError.notFound();
+    if (guestToken) assertOrderAccess(order, { userId, guestToken });
     const project = await ExperienceProject.findOne({
       where: { orderId: order.id },
       transaction,
@@ -328,11 +331,12 @@ export const experienceService = {
   },
   async review(
     orderNumber: string,
-    userId: number,
+    userId: number | null,
     input: { expectedVersion: number; approve: boolean; feedback: string },
+    guestToken?: string,
   ) {
     return sequelize.transaction(async (transaction) => {
-      const { project } = await this.customer(orderNumber, userId, transaction);
+      const { project } = await this.customer(orderNumber, userId, transaction, guestToken);
       if (
         !project ||
         project.status !== 'AWAITING_APPROVAL' ||

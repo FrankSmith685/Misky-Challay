@@ -15,6 +15,8 @@ interface StickyActionBarProps {
   maxWidth?: MaxWidth;
   /** La(s) acción(es): normalmente un <Button>. */
   children: ReactNode;
+  /** Muestra el estado y el importe en una fila superior, con las acciones debajo. */
+  stacked?: boolean;
   className?: string;
 }
 
@@ -60,6 +62,7 @@ export const StickyActionBar = ({
   hideFrom = 'lg',
   maxWidth = '5xl',
   children,
+  stacked = false,
   className,
 }: StickyActionBarProps) => {
   const hasInfo = label != null || value != null;
@@ -103,14 +106,26 @@ export const StickyActionBar = ({
       )}
       style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
     >
-      <div className={cn('mx-auto flex items-center gap-3', MAX_WIDTH[maxWidth])}>
+      <div className={cn(
+        'mx-auto flex',
+        stacked ? 'flex-col gap-2' : 'items-center gap-3',
+        MAX_WIDTH[maxWidth],
+      )}>
         {hasInfo && (
-          <div className="min-w-0 flex-1">
-            {label != null && <p className="text-[11px] leading-tight text-ink-muted">{label}</p>}
+          <div className={cn(
+            'min-w-0',
+            stacked
+              ? 'flex w-full items-center justify-between gap-3 rounded-field border border-brand-200 bg-brand-50/55 px-3 py-1.5'
+              : 'flex-1',
+          )}>
+            {label != null && <p className="text-label leading-tight text-ink-muted">{label}</p>}
             {value != null && <p className="truncate text-lg font-black text-brand-700">{value}</p>}
           </div>
         )}
-        <div className={cn('flex items-center gap-2', hasInfo ? 'shrink-0' : 'w-full')}>{children}</div>
+        <div className={cn(
+          'flex items-center gap-2',
+          stacked ? 'w-full [&>*]:min-w-0 [&>*]:flex-1' : hasInfo ? 'shrink-0' : 'w-full',
+        )}>{children}</div>
       </div>
     </div>
   );

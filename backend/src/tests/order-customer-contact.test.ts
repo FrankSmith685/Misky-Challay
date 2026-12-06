@@ -32,6 +32,16 @@ test('confirmar informa cómo coordinar el pedido y entregar es el momento del a
   assert.match(delivered.html, /Gracias por confiar en nosotros/);
 });
 
+test('los productos preparados no piden diseño ni referencias', () => {
+  const readyStock = TEMPLATES.ORDER_CONFIRMED({ ...data, readyStockOnly: true });
+  assert.match(readyStock.text, /productos listos para venta/);
+  assert.match(readyStock.text, /no requiere diseño/);
+  assert.match(readyStock.html, /no requiere diseño/);
+  assert.doesNotMatch(readyStock.text, /imágenes de referencia/);
+  assert.doesNotMatch(readyStock.html, /imágenes de referencia/);
+  assert.match(orderWhatsappText('CONTACT-1', 'CONFIRMED', 'https://example.test/order', { readyStockOnly: true }), /no requiere diseño/);
+});
+
 test('el texto de WhatsApp separa coordinación inicial de agradecimiento final', () => {
   for (const status of ['PENDING_PAYMENT', 'CONFIRMED', 'PREPARING', 'READY', 'OUT_FOR_DELIVERY']) assert.doesNotMatch(orderWhatsappText('CONTACT-1', status, 'https://example.test/order'), /Gracias por confiar/);
   assert.match(orderWhatsappText('CONTACT-1', 'CONFIRMED', 'https://example.test/order'), /coordinar el diseño/);

@@ -34,8 +34,8 @@ Team.init(
     minimumPerBranch: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false, defaultValue: 0 },
     isActive: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
     sortOrder: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
-    createdAt: DataTypes.DATE,
-    updatedAt: DataTypes.DATE,
+    createdAt: { type: DataTypes.DATE, allowNull: false },
+    updatedAt: { type: DataTypes.DATE, allowNull: false },
     deletedAt: DataTypes.DATE,
   },
   {
@@ -44,7 +44,7 @@ Team.init(
     tableName: 'teams',
     paranoid: true,
     indexes: [
-      { name: 'uq_teams_key', unique: true, fields: ['key'] },
+      { name: 'uq_teams_key', unique: true, fields: ['team_key'] },
       { name: 'idx_teams_active_order', fields: ['is_active', 'sort_order'] },
     ],
   },

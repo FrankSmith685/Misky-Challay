@@ -39,6 +39,7 @@ import {
 import { assertValidPolygon, polygonsOverlap } from '@modules/geo/geometry';
 import { splitTaxFromGross } from '@shared/utils/tax';
 import { settingsService } from '@modules/settings/settings.service';
+import { env } from '@config/env';
 
 /**
  * CONFIGURACION COMERCIAL Y DE COBERTURA (M03, M06, M07).
@@ -54,6 +55,23 @@ const slugify = (value: string): string =>
     .replace(/[̀-ͯ]/g, '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
+
+const configuredSlotWindows = (): Array<{ startHour: number; endHour: number }> => {
+  const windows = env.SLOT_WINDOWS
+    .split(',')
+    .map((value) => value.trim().split('-').map(Number))
+    .filter(([startHour, endHour]) => Number.isInteger(startHour) && Number.isInteger(endHour) && endHour > startHour)
+    .map(([startHour, endHour]) => ({ startHour, endHour }));
+  return windows.length > 0 ? windows : [{ startHour: 12, endHour: 14 }, { startHour: 19, endHour: 21 }];
+};
+
+const isAllDaySchedule = (schedule: Pick<BranchSchedule, 'opensAt' | 'closesAt' | 'isClosed'> | null | undefined) =>
+  Boolean(schedule && !schedule.isClosed && schedule.opensAt === '00:00' && schedule.closesAt === '23:59');
+
+const scheduleForDate = (schedules: BranchSchedule[], isoDate: string, weekday: number) =>
+  schedules.find((schedule) => String(schedule.exceptionDate ?? '').slice(0, 10) === isoDate)
+  ?? schedules.find((schedule) => schedule.exceptionDate === null && schedule.weekday === weekday)
+  ?? null;
 
 export const commercialAdminService = {
   async getDraft(key: string) {
@@ -906,6 +924,16 @@ export const commercialAdminService = {
     });
 
     await schedule.update(input);
+    // Mantiene el calendario de recojo alineado con el horario que acaba de
+    // guardar el administrador. En particular, un día 24/7 necesita una
+    // franja 00:00–24:00 real para poder reservarse desde el checkout.
+    await commercialAdminService.generateSlots({
+      branchId,
+      days: 30,
+      windows: configuredSlotWindows(),
+      capacity: env.SLOT_CAPACITY,
+      cutoffHours: env.SLOT_CUTOFF_HOURS,
+    });
     return schedule;
   },
 
@@ -922,6 +950,13 @@ export const commercialAdminService = {
       defaults: { branchId, weekday: null, exceptionDate: input.exceptionDate, opensAt: input.opensAt, closesAt: input.closesAt, isClosed: input.isClosed },
     });
     await schedule.update({ weekday: null, ...input });
+    await commercialAdminService.generateSlots({
+      branchId,
+      days: 30,
+      windows: configuredSlotWindows(),
+      capacity: env.SLOT_CAPACITY,
+      cutoffHours: env.SLOT_CUTOFF_HOURS,
+    });
     return schedule;
   },
 
@@ -1133,6 +1168,7 @@ export const commercialAdminService = {
     if (!branch) throw ApiError.notFound('Sucursal no encontrada');
 
     const timeZone = branch.city?.timezone ?? defaultTimeZone();
+    const schedules = (branch.get('schedules') as BranchSchedule[] | undefined) ?? [];
 
     let created = 0;
     const now = new Date();
@@ -1142,8 +1178,15 @@ export const commercialAdminService = {
     // mismo dia. Las que ya pasaron se saltan mas abajo.
     for (let day = 0; day < input.days; day += 1) {
       const isoDate = addDaysToIsoDate(today, day);
+      const weekday = zonedParts(zonedDateAt(isoDate, 12, 0, timeZone), timeZone).weekday;
+      const schedule = scheduleForDate(schedules, isoDate, weekday);
+      // El horario de apertura y las franjas son conceptos distintos, pero
+      // “Todo el día” debe reflejarse como una franja reservable de 24 horas.
+      const windowsForDay = isAllDaySchedule(schedule)
+        ? [{ startHour: 0, endHour: 24 }]
+        : input.windows;
 
-      for (const window of input.windows) {
+      for (const window of windowsForDay) {
         if (window.endHour <= window.startHour) {
           throw ApiError.badRequest('La hora de fin debe ser mayor que la de inicio');
         }

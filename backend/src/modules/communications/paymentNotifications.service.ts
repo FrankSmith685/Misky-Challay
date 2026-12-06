@@ -26,13 +26,15 @@ export const paymentNotifications = {
     order: Order,
     payment: Payment,
     event: CommunicationEvent,
-    transaction: Transaction,
-    options: { reason?: string; suffix?: string; amount?: number } = {},
+    transaction: Transaction | undefined,
+    options: { reason?: string; suffix?: string; amount?: number; guestAccessToken?: string } = {},
   ) {
     const settings = await settingsService.getCommunicationSettings();
     if (!settings.orderUpdatesEnabled) return;
     const user = order.userId ? await User.findByPk(order.userId, { transaction }) : null;
-    if (!user || user.status !== 'ACTIVE') return;
+    if (user && user.status !== 'ACTIVE') return;
+    const email = user?.email ?? order.contactEmail;
+    if (!user && !email) return;
     const amount = Number(options.amount ?? payment.amount);
     const stage =
       payment.stage === 'DEPOSIT'
@@ -66,7 +68,9 @@ export const paymentNotifications = {
             'El taller registró una devolución realizada por fuera de la web. Consulta la referencia y el importe en el detalle.',
         } as Partial<Record<CommunicationEvent, string>>
       )[event] ?? '';
-    const actionUrl = `/cuenta/pedidos/${encodeURIComponent(order.orderNumber)}`;
+    const actionUrl = user
+      ? `/cuenta/pedidos/${encodeURIComponent(order.orderNumber)}`
+      : `/checkout/confirmacion?pedido=${encodeURIComponent(order.orderNumber)}${options.guestAccessToken ? `&token=${encodeURIComponent(options.guestAccessToken)}` : ''}`;
     const url = new URL(actionUrl, env.FRONTEND_URL).toString();
     const reason = options.reason ? `\nMotivo: ${options.reason}` : '';
     const text = `${explanation}\nImporte: S/ ${amount.toFixed(2)} (${stage}).${reason}\n\n${url}`;
@@ -92,15 +96,15 @@ export const paymentNotifications = {
           sentAt: new Date(),
         },
       });
-    if (user?.email && settings.emailNotificationsEnabled)
+    if (email && settings.emailNotificationsEnabled)
       await communicationQueue.enqueue({
         channel: 'EMAIL',
-        recipient: user.email,
+        recipient: email,
         subject: title,
         event,
         key: `${key}:email`,
         orderId: order.id,
-        userId: user.id,
+        userId: user?.id,
         transaction,
         payload: {
           paymentId: payment.id,
@@ -115,7 +119,7 @@ export const paymentNotifications = {
           html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#382a2c"><h2>${escapeMessageHtml(title)}</h2><p>${escapeMessageHtml(text).replace(/\n/g, '<br>')}</p><p><a href="${escapeMessageHtml(url)}">Ver mi pedido</a></p></div>`,
         },
       });
-    const phone = whatsappRecipient(user?.phone);
+    const phone = whatsappRecipient(user?.phone ?? order.contactPhone);
     if (phone && order.whatsappOptInAt)
       await communicationQueue.enqueue({
         channel: 'WHATSAPP',

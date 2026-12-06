@@ -49,6 +49,8 @@ export interface OrderEmailData {
   supportEmail?: string;
   supportWhatsappUrl?: string;
   scheduledAt?: string | null;
+  /** Pedido compuesto solo por productos ya preparados para venta. */
+  readyStockOnly?: boolean;
 }
 
 export interface PlanEmailData {
@@ -84,7 +86,8 @@ const itemsList = (items: OrderEmailData['items']): string =>
 const orderUrl = (orderNumber: string): string =>
   `${env.FRONTEND_URL}/cuenta/pedidos/${encodeURIComponent(orderNumber)}`;
 
-const coordinationDetails = (data: OrderEmailData): string => `Coordinemos contigo el diseño, las imágenes de referencia y la entrega o el recojo.${data.scheduledAt ? ` Fecha programada: ${new Date(data.scheduledAt).toLocaleString('es-PE', { timeZone: 'America/Lima', dateStyle: 'medium', timeStyle: 'short' })}.` : ''}`;
+const coordinationDetailsBase = (data: OrderEmailData): string => `Coordinemos contigo el diseño, las imágenes de referencia y la entrega o el recojo.${data.scheduledAt ? ` Fecha programada: ${new Date(data.scheduledAt).toLocaleString('es-PE', { timeZone: 'America/Lima', dateStyle: 'medium', timeStyle: 'short' })}.` : ''}`;
+const coordinationDetails = (data: OrderEmailData): string => data.readyStockOnly ? `Este pedido corresponde a productos listos para venta y no requiere dise\u00f1o ni elaboraci\u00f3n personalizada. Te avisaremos cuando est\u00e9 disponible para entrega o recojo.` : coordinationDetailsBase(data);
 const coordinationText = (data: OrderEmailData): string => `${coordinationDetails(data)} ${data.supportWhatsappUrl ? `Escríbenos por WhatsApp: ${data.supportWhatsappUrl}.` : data.supportEmail ? `Escríbenos a ${data.supportEmail}.` : 'Puedes contactar al taller desde el detalle de tu pedido.'}`;
 const coordinationHtml = (data: OrderEmailData): string => `<p>${escapeHtml(coordinationDetails(data))}</p><p>${data.supportWhatsappUrl ? `<a href="${escapeHtml(data.supportWhatsappUrl)}">Coordinar por WhatsApp</a>` : ''}${data.supportWhatsappUrl && data.supportEmail ? ' · ' : ''}${data.supportEmail ? `<a href="mailto:${escapeHtml(data.supportEmail)}">Escribir al taller</a>` : ''}</p>`;
 

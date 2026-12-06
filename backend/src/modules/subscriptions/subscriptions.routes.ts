@@ -12,7 +12,7 @@ import { Branch, Subscription } from '@database/models';
 import { assertBranchScope } from '@shared/utils/scope';
 import { ApiError } from '@shared/errors/ApiError';
 import type { Request } from 'express';
-import { mpSubscriptions } from './mercadoPagoSubscriptions';
+import { culqiSubscriptions } from './culqiSubscriptions';
 import { subscriptionsService } from './subscriptions.service';
 
 const router = Router();
@@ -35,12 +35,12 @@ const planBody = z.object({
   effectiveFrom: z.string().datetime().nullable().optional(), expectedVersion: z.coerce.number().int().positive().optional(),
 });
 
-router.get('/config', asyncHandler(async (_req, res) => ok(res, { termsVersion: String((await checkoutTermsService.get(undefined, 2)).version), available: mpSubscriptions.enabled() })));
+router.get('/config', asyncHandler(async (_req, res) => ok(res, { termsVersion: String((await checkoutTermsService.get(undefined, 2)).version), available: culqiSubscriptions.enabled(), provider: 'culqi' })));
 router.get('/plans', asyncHandler(async (_req, res) => ok(res, await subscriptionsService.listPublic())));
 
 router.get('/mine', authenticate, asyncHandler(async (req, res) => ok(res, await subscriptionsService.mine(req.user!.sub))));
-router.post('/subscribe', authenticate, validate(z.object({ body: z.object({ planId: id, branchId: id, termsAccepted: z.literal(true), termsVersion: z.string(), client: z.enum(['WEB', 'MOBILE']).default('WEB') }) })),
-  asyncHandler(async (req, res) => created(res, await subscriptionsService.subscribe(req.user!.sub, req.body.planId, req.body.branchId, req.body.termsVersion, req.body.client), 'Continúa en Mercado Pago para autorizar el cobro mensual')));
+router.post('/subscribe', authenticate, validate(z.object({ body: z.object({ planId: id, branchId: id, termsAccepted: z.literal(true), termsVersion: z.string(), sourceId: z.string().trim().regex(/^tkn_(test|live)_[A-Za-z0-9_-]+$/, 'Token de Culqi inválido').max(100), client: z.enum(['WEB', 'MOBILE']).default('WEB') }) })),
+  asyncHandler(async (req, res) => created(res, await subscriptionsService.subscribe(req.user!.sub, req.body.planId, req.body.branchId, req.body.termsVersion, req.body.sourceId, req.body.client), 'Suscripción creada en Culqi')));
 router.post('/:id/sync', authenticate, validate(z.object({ params: z.object({ id }) })),
   asyncHandler(async (req, res) => ok(res, await subscriptionsService.sync(Number(req.params.id), req.user!.sub))));
 router.get('/:id/checkout', authenticate, validate(z.object({ params: z.object({ id }) })),

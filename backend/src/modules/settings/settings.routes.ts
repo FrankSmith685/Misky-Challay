@@ -9,14 +9,16 @@ import { requireSuperAdmin } from '@middlewares/rbac.middleware';
 import { validate } from '@middlewares/validate.middleware';
 import { env, isProduction } from '@config/env';
 import { getMailProvider } from '@integrations/mail';
+import { getCheckoutProviderName } from '@integrations/payments';
 import { ApiError } from '@shared/errors/ApiError';
 import { logger } from '@config/logger';
 import { messagingConfigService } from '@modules/communications/communications.config';
 import { settingsService, type MobilePlatform } from './settings.service';
-import type { ThemeTokens } from '@config/theme';
+import { DEFAULT_THEME_TOKENS, type ThemeTokens } from '@config/theme';
 import { storefrontService } from './storefront.service';
 import { storefrontUpdateSchema } from './storefront.schema';
 import { checkoutTermsService, checkoutTermsUpdateSchema } from './checkoutTerms.service';
+import { isHttpUrl, publicSocialLinks, SOCIAL_PLATFORMS } from './socialLinks';
 
 const router = Router();
 
@@ -40,7 +42,30 @@ const colorContrast = (foreground: string, background: string): number => {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 };
 
-const readableThemeText = (background: string): string => colorContrast('#ffffff', background) >= colorContrast('#17324d', background) ? '#ffffff' : '#17324d';
+const readableThemeText = (background: string): string => {
+  const lightContrast = colorContrast('#ffffff', background);
+  const darkContrast = colorContrast('#17324d', background);
+  if (Math.max(lightContrast, darkContrast) < 4.5) return '#000000';
+  return darkContrast >= lightContrast ? '#17324d' : '#ffffff';
+};
+
+const socialLinkBody = z.object({
+  platform: z.enum(SOCIAL_PLATFORMS),
+  url: z.string().trim().max(500),
+  enabled: z.boolean(),
+}).superRefine((value, context) => {
+  if (!value.enabled) return;
+  if (!value.url) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['url'], message: 'Ingresa una URL para activar esta red' });
+  } else if (!isHttpUrl(value.url)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['url'], message: 'Usa una URL válida que empiece por http:// o https://' });
+  }
+});
+
+const socialLinksBody = z.array(socialLinkBody).max(SOCIAL_PLATFORMS.length).superRefine((links, context) => {
+  const platforms = new Set(links.map((link) => link.platform));
+  if (platforms.size !== links.length) context.addIssue({ code: z.ZodIssueCode.custom, message: 'No repitas una red social' });
+});
 
 const themeTokensShape = z.object({
   primary: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, 'primary debe ser un color hexadecimal'),
@@ -71,11 +96,12 @@ const designPublish = requireSuperAdmin;
 const businessBody = z.object({
   legalName: z.string().trim().min(3).max(180),
   commercialName: z.string().trim().min(2).max(100),
-  ruc: z.string().trim().refine(isValidRuc, 'Ingresa un RUC peruano válido'),
+  ruc: z.string().trim().refine((value) => !value || isValidRuc(value), 'Ingresa un RUC peruano válido'),
   address: z.string().trim().min(8).max(255),
   phone: z.string().trim().min(6).max(30),
   email: z.string().trim().email().max(160),
   supportEmail: z.string().trim().email().max(160),
+  socialLinks: socialLinksBody.optional(),
   complaintResponseDays: z.coerce.number().int().min(1).max(15),
   timeZone: z.string().trim().min(1).max(64).refine(isValidTimeZone, 'Selecciona una zona horaria válida'),
   currency: z.literal('PEN'),
@@ -166,8 +192,13 @@ router.get(
       settingsService.getReceiptSettings(),
     ]);
     const { platformCommissionRate: _platformCommissionRate, ...publicBusiness } = business;
+    const checkoutProvider = getCheckoutProviderName();
     return ok(res, {
-      business: { ...publicBusiness, whatsappPhone: (await messagingConfigService.public()).supportPhone },
+      business: {
+        ...publicBusiness,
+        socialLinks: publicSocialLinks(publicBusiness.socialLinks),
+        whatsappPhone: (await messagingConfigService.public()).supportPhone,
+      },
       igvRate: business.taxRate,
       timeZone: business.timeZone,
       currency: business.currency,
@@ -184,8 +215,9 @@ router.get(
        * mismo ciclo y su webhook.
        */
       payments: {
-        onlineEnabled: Boolean(env.STRIPE_SECRET_KEY || env.MERCADOPAGO_ACCESS_TOKEN) || !isProduction,
-        onlineProvider: env.MERCADOPAGO_ACCESS_TOKEN ? 'mercadopago' : env.STRIPE_SECRET_KEY ? 'stripe' : 'mock',
+        onlineEnabled: Boolean(checkoutProvider),
+        onlineProvider: checkoutProvider ?? undefined,
+        ...(env.CULQI_PUBLIC_KEY ? { culqiPublicKey: env.CULQI_PUBLIC_KEY } : {}),
       },
       // La app compara su propia versión con esto al arrancar: es la unica forma de
       // forzar una actualización en instalaciones que ya están en la calle.
@@ -226,7 +258,7 @@ router.post('/theme/publish', authenticate, designPublish, validate(z.object({ b
 }));
 
 router.post('/theme/reset', authenticate, designManage, validate(z.object({ body: z.object({ expectedVersion: z.coerce.number().int().min(1).optional() }) })), asyncHandler(async (req, res) => {
-  const result = await settingsService.updateThemeDraft({ primary: '#006fb9', secondary: '#ffbd16', tertiary: '#f15b3a', radius: 5, fontFamily: 'inter', baseFontSize: 16, density: 'comfortable', shadowStrength: 100 }, req.user!.sub, req.body.expectedVersion);
+  const result = await settingsService.updateThemeDraft(DEFAULT_THEME_TOKENS, req.user!.sub, req.body.expectedVersion);
   await audit(req, { action: 'settings.theme.reset', entity: 'theme_settings', entityId: 1, after: { version: result.draftVersion } });
   return ok(res, result, 'Borrador restablecido');
 }));
@@ -307,6 +339,8 @@ router.put(
   validate(z.object({ body: businessBody })),
   asyncHandler(async (req, res) => {
     const { expectedVersion, ...input } = req.body;
+    // Conserva campos incorporados por versiones nuevas cuando un cliente
+    // antiguo todavía no envía la configuración de redes sociales.
     const result = await settingsService.updateBusinessInfo(input, req.user!.sub, expectedVersion);
     await audit(req, {
       action: 'settings.business.update',

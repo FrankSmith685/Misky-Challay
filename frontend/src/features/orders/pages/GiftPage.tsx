@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api, getApiErrorMessage } from '@services/api/client';
 import { Button } from '@components/ui/Button';
+import { DeferredPageLoader } from '@components/common/PageLoader';
 interface Gift {
   recipientName: string;
   message?: string;
@@ -18,8 +19,12 @@ export default function GiftPage() {
   const { token } = useParams();
   const [data, setData] = useState<Gift | null>(null);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
     let active = true;
+    setLoading(true);
+    setData(null);
+    setError('');
     void api
       .get(`/customer/gifts/${encodeURIComponent(token ?? '')}`)
       .then(({ data: response }) => {
@@ -27,11 +32,15 @@ export default function GiftPage() {
       })
       .catch((cause) => {
         if (active) setError(getApiErrorMessage(cause));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
     return () => {
       active = false;
     };
   }, [token]);
+  if (loading) return <DeferredPageLoader message="Cargando tu regalo…" label="Cargando regalo" />;
   return (
     <section className="mx-auto max-w-2xl space-y-5 px-5 py-12" aria-labelledby="gift-title">
       <h1 id="gift-title" className="text-3xl font-bold">

@@ -44,6 +44,7 @@ export interface AdminOrderFilters {
   search?: string;
   source?: 'WEB' | 'POS';
   deliveryType?: 'DELIVERY' | 'PICKUP' | 'DINE_IN';
+  requiresAttention?: boolean;
   from?: string;
   to?: string;
   page?: number;
@@ -292,7 +293,7 @@ export const adminApi = {
     return data.data;
   },
 
-  async updateInventoryItem(input: { branchId: number; inventoryItemId: number; name: string; itemType?: 'INGREDIENT' | 'FINISHED_PRODUCT'; unit: string; unitCost: number; minLevel: number; imageUrl: string | null; allergens: string[] | null }): Promise<void> {
+  async updateInventoryItem(input: { branchId: number; inventoryItemId: number; name: string; itemType?: 'INGREDIENT' | 'FINISHED_PRODUCT'; unit: string; unitCost: number; minLevel: number; imageUrl: string | null;  }): Promise<void> {
     await api.patch(`/operations/inventory/items/${input.inventoryItemId}`, input);
   },
 
@@ -314,7 +315,7 @@ export const adminApi = {
     name: string;
     unit: string;
     imageUrl: string | null;
-    allergens: string[] | null;
+
     unitCost: number;
     minLevel: number;
     initialStock: number;

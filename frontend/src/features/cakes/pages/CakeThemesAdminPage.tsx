@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowLeft, Building2, Copy, ExternalLink, Eye, Palette, Plus, Trash2 } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ArrowLeft, Building2, ChartNoAxesColumn, ChevronDown, Copy, ExternalLink, Eye, Palette, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import toast from '@components/mui/MuiToast';
-import { PageHeader } from '@components/common/PageHeader';
+import { EmptyState } from '@components/common/EmptyState';
+import { LoadError } from '@components/common/LoadError';
+import { AdminPageHeader } from '@features/admin/components/AdminPageHeader';
+import { Badge } from '@components/ui/Badge';
 import { Button } from '@components/ui/Button';
 import { Input } from '@components/ui/Input';
 import { Textarea } from '@components/ui/Textarea';
@@ -10,6 +13,10 @@ import { Select, SelectOption } from '@components/ui/Select';
 import { Checkbox } from '@components/ui/Checkbox';
 import { Modal } from '@components/ui/Modal';
 import { FormGrid, FormStack, FormSection } from '@components/ui/FormSection';
+import { ListToolbar, ListToolbarSelect } from '@components/ui/ListToolbar';
+import { ProductMedia } from '@components/ui/ProductMedia';
+import { ResponsiveSectionNav } from '@components/ui/ResponsiveSectionNav';
+import { Tooltip } from '@components/ui/Tooltip';
 import { useConfirm } from '@components/ui/ConfirmDialog';
 import { MediaPicker } from '@features/admin/components/MediaPicker';
 import { builderApi } from '@features/builder/services/builder.service';
@@ -17,13 +24,20 @@ import type { BuilderConfig } from '@features/builder/types';
 import { usePermissions } from '@hooks/usePermissions';
 import { PERM } from '@constants/permissions';
 import { ROUTES } from '@constants/routes';
+import { cn } from '@lib/cn';
 import { getApiErrorMessage } from '@services/api/client';
 import { formatCurrency } from '@lib/format';
 import { cakesApi, type CakeConfiguration, type RecipeInventoryItem } from '../cakes.service';
 import { cakeThemesApi, type AdminCakeTheme, type CakeThemeDraft, type CakeThemeRule, type ThemeHealth } from '../cakeThemes.service';
 
-const empty = (productId = 0, lead = 72): CakeThemeDraft => ({ productId, name: '', theme: '', description: '', imageUrlsJson: [''], saleMode: 'CONFIGURED', minLeadHours: lead, minServings: 1, maxServings: 500, variantRulesJson: [], isActive: false, sortOrder: 0 });
+const empty = (productId = 0, lead = 24): CakeThemeDraft => ({ productId, name: '', theme: '', description: '', imageUrlsJson: [''], saleMode: 'CONFIGURED', minLeadHours: lead, minServings: 1, maxServings: 500, variantRulesJson: [], isActive: false, sortOrder: 0 });
+const designLinks = [
+  { value: 'public', label: 'Ver página de empresas', icon: ExternalLink, to: ROUTES.business },
+  { value: 'catalog', label: 'Volver al catálogo', icon: ArrowLeft, to: ROUTES.adminCatalog },
+];
+
 const CakeThemesAdminPage = () => {
+  const navigate = useNavigate();
   const { can } = usePermissions();
   const canEdit = can(PERM.CATALOG_PRODUCT_WRITE) && can(PERM.CATALOG_CUSTOMIZATION_WRITE);
   const canPublish = can(PERM.CATALOG_PRODUCT_PUBLISH);
@@ -38,6 +52,8 @@ const CakeThemesAdminPage = () => {
   const [formError, setFormError] = useState('');
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('ALL');
+  const [section, setSection] = useState<'designs' | 'summary'>('designs');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<AdminCakeTheme | undefined>();
   const [draft, setDraft] = useState<CakeThemeDraft>(empty());
@@ -98,19 +114,224 @@ const CakeThemesAdminPage = () => {
     catch (cause) { setError(getApiErrorMessage(cause)); }
     finally { setBusy(false); }
   };
-  const visible = rows.filter((row) => (status === 'ALL' || row.isActive === (status === 'ACTIVE')) && `${row.name} ${row.theme}`.toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es')));
-  return <div>
-    <PageHeader eyebrow="Para empresas" icon={Building2} title="Diseños para empresas" description="Gestiona los modelos de la sección Para empresas. Los diseños publicados conservan sus precios, materiales, opciones y tiempos de producción." action={<><Button component={Link} to={ROUTES.business} variant="outline" leftIcon={<ExternalLink className="size-4" />}>Ver página de empresas</Button><Button component={Link} to={ROUTES.adminCatalog} variant="outline" leftIcon={<ArrowLeft className="size-4" />}>Volver al catálogo</Button>{canEdit && <Button onClick={() => edit()} disabled={!bases.length || loading} leftIcon={<Plus className="size-4" />}>Nuevo diseño</Button>}</>} />
-    {health && <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><div className="rounded-card border border-line bg-white p-4"><p className="text-xs text-ink-muted">Diseños publicados</p><p className="mt-1 text-2xl font-black">{health.themes.filter((theme) => theme.published).length}</p></div><div className="rounded-card border border-line bg-white p-4"><p className="text-xs text-ink-muted">Listos para publicar</p><p className="mt-1 text-2xl font-black">{health.themes.filter((theme) => theme.ready).length}</p></div><div className="rounded-card border border-line bg-white p-4"><p className="text-xs text-ink-muted">Solicitudes nuevas</p><p className="mt-1 text-2xl font-black">{health.quoteRequests.SUBMITTED ?? 0}</p></div><div className="rounded-card border border-line bg-white p-4"><p className="text-xs text-ink-muted">Cotizaciones pendientes</p><p className="mt-1 text-2xl font-black">{health.quoteRequests.QUOTED ?? 0}</p></div></div>}
-    {error && <div role="alert" className="mb-5 rounded-xl bg-red-50 p-4 text-sm text-red-800">{error}<Button onClick={() => void load()} className="ml-3" variant="outline" size="sm">Reintentar</Button></div>}
-    <div className="mb-6 grid gap-4 rounded-card border border-line bg-white p-4 sm:grid-cols-[minmax(0,1fr)_240px]"><Input label="Buscar diseño o temática" value={search} onChange={(event) => setSearch(event.target.value)} /><Select label="Estado del diseño" value={status} onChange={(event) => setStatus(event.target.value)}><SelectOption value="ALL">Todos</SelectOption><SelectOption value="ACTIVE">Publicados</SelectOption><SelectOption value="DRAFT">No publicados</SelectOption></Select></div>
-    {loading ? <p role="status">Cargando diseños…</p> : !visible.length ? <p className="rounded-card border border-line bg-white p-6 text-sm text-ink-muted">{rows.length ? 'No hay diseños con estos filtros.' : 'Crea un diseño, configura sus reglas y publícalo para mostrarlo en Para empresas.'}</p> : <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">{visible.map((row) => { const status = health?.themes.find((entry) => entry.themeId === row.id); return <article key={row.id} className="overflow-hidden rounded-card border border-line bg-white"><img src={row.imageUrlsJson[0] ?? '/images/cakes/custom.svg'} alt={row.name} className="aspect-[4/3] w-full bg-surface-muted object-cover" /><div className="p-5"><p className="text-xs font-semibold text-brand-700">{row.theme} · {row.isActive ? 'Publicado' : 'No publicado'}</p><h2 className="mt-2 text-lg font-bold">{row.name}</h2><p className="mt-1 text-sm text-ink-muted">{row.saleMode === 'CONFIGURED' ? 'Precio configurado por presentación' : 'Requiere cotización'} · {row.minLeadHours} h</p>{status && <p className={`mt-2 text-xs font-semibold ${status.ready ? 'text-emerald-700' : 'text-amber-700'}`}>{status.ready ? 'Listo para vender' : 'Revisión pendiente'} · {status.branchHealth.filter((branch) => branch.available).length}/{status.branchHealth.length || 0} sucursales con materiales</p>}<div className="mt-4 flex flex-wrap gap-2"><Button component={Link} to={`${ROUTES.business}?diseno=${encodeURIComponent(row.slug)}`} target="_blank" variant="ghost" size="sm" leftIcon={<Eye className="size-4" />}>Vista previa</Button><Button variant="outline" size="sm" onClick={() => edit(row)} disabled={!canEdit || (row.isActive && !canPublish)}>Editar diseño</Button>{canEdit && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void duplicate(row)} leftIcon={<Copy className="size-4" />}>Duplicar</Button>}{canEdit && canPublish && <Button size="sm" variant={row.isActive ? 'ghost' : 'primary'} disabled={busy} onClick={() => void toggle(row)}>{row.isActive ? 'Retirar' : 'Publicar'}</Button>}</div></div></article>; })}</div>}
+  const query = search.trim().toLocaleLowerCase('es');
+  const hasFilters = Boolean(query) || status !== 'ALL';
+  const visible = rows.filter((row) =>
+    (status === 'ALL' || row.isActive === (status === 'ACTIVE')) &&
+    `${row.name} ${row.theme}`.toLocaleLowerCase('es').includes(query),
+  );
+  const clearFilters = () => {
+    setSearch('');
+    setStatus('ALL');
+  };
+  const summary = health ? [
+    { label: 'Diseños publicados', value: health.themes.filter((theme) => theme.published).length },
+    { label: 'Listos para publicar', value: health.themes.filter((theme) => theme.ready).length },
+    { label: 'Solicitudes nuevas', value: health.quoteRequests.SUBMITTED ?? 0 },
+    { label: 'Cotizaciones pendientes', value: health.quoteRequests.QUOTED ?? 0 },
+  ] : [];
+
+  return <div className="grid min-w-0 gap-4">
+    <AdminPageHeader className="mb-0" eyebrow="Para empresas" title="Diseños para empresas" icon={Building2} />
+
+    <ResponsiveSectionNav
+      variant="sidebar"
+      label="Sección de diseños"
+      navigationLabel="Secciones de diseños para empresas"
+      value={section}
+      groups={[
+        { items: [
+          { value: 'designs', label: 'Diseños', icon: Palette },
+          { value: 'summary', label: 'Resumen', icon: ChartNoAxesColumn },
+        ] },
+        { label: 'Enlaces', items: designLinks },
+      ]}
+      onChange={(value) => {
+        if (value === 'designs' || value === 'summary') {
+          setSection(value);
+          return;
+        }
+        const destination = designLinks.find((link) => link.value === value);
+        if (destination) navigate(destination.to);
+      }}
+    >
+      <div className="@container grid min-w-0 gap-4">
+        {error && rows.length > 0 && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+            <p className="min-w-0 wrap-anywhere">{error}</p>
+            <Button size="sm" variant="outline" onClick={() => void load()}>Reintentar</Button>
+          </div>
+        )}
+
+        {section === 'designs' ? (
+          <FormSection
+            title="Diseños"
+            icon={Palette}
+            density="compact"
+            headingLevel={2}
+            className="min-w-0 p-3.5 [&>[data-ui-form-section-header]]:mb-3"
+          >
+            <div className="mb-3 flex min-w-0 items-center gap-2">
+              <button
+                type="button"
+                aria-expanded={filtersOpen}
+                aria-controls="business-design-filters"
+                className="flex min-h-11 min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-field border border-line bg-surface px-2.5 py-2 text-left hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-brand-600"
+                onClick={() => setFiltersOpen((current) => !current)}
+              >
+                <span className="flex items-center gap-1.5 text-sm font-semibold">
+                  <SlidersHorizontal aria-hidden="true" className="size-4 shrink-0 text-brand-700" />
+                  <span className="hidden min-[400px]:inline">Buscar y filtrar</span>
+                  <span className="min-[400px]:hidden">Filtros</span>
+                </span>
+                <span className="flex items-center gap-1">
+                  {!loading && (!error || rows.length > 0) && (
+                    <Badge variant={hasFilters ? 'brand' : 'neutral'}>{visible.length} {visible.length === 1 ? 'diseño' : 'diseños'}</Badge>
+                  )}
+                  <ChevronDown aria-hidden="true" className={cn('size-4 shrink-0 text-ink-muted', filtersOpen && 'rotate-180')} />
+                </span>
+              </button>
+              {canEdit && (
+                <Tooltip content="Nuevo diseño">
+                  <Button
+                    size="sm"
+                    aria-label="Nuevo diseño"
+                    disabled={!bases.length || loading || busy}
+                    onClick={() => edit()}
+                    sx={{ minWidth: 44, minHeight: 44, gap: 1 }}
+                  >
+                    <Plus aria-hidden="true" className="size-4" />
+                    <span className="hidden min-[460px]:inline">Nuevo diseño</span>
+                  </Button>
+                </Tooltip>
+              )}
+            </div>
+
+            <div id="business-design-filters" hidden={!filtersOpen} className="mb-3">
+              <ListToolbar
+                className="shadow-none"
+                ariaLabel="Buscar y filtrar diseños"
+                search={{ label: 'Buscar diseño o temática', placeholder: 'Nombre o temática', value: search, onChange: setSearch }}
+                results={`Mostrando ${visible.length} de ${rows.length} diseños`}
+                onReset={hasFilters ? clearFilters : undefined}
+              >
+                <ListToolbarSelect
+                  label="Estado del diseño"
+                  value={status}
+                  onChange={setStatus}
+                  options={[
+                    { value: 'ALL', label: 'Todos' },
+                    { value: 'ACTIVE', label: 'Publicados' },
+                    { value: 'DRAFT', label: 'No publicados' },
+                  ]}
+                />
+              </ListToolbar>
+            </div>
+
+            {loading ? (
+              <p role="status" className="px-1 py-2 text-sm text-ink-muted">Cargando diseños…</p>
+            ) : error && !rows.length ? (
+              <LoadError title="No pudimos cargar los diseños" message={error} onRetry={() => void load()} />
+            ) : !visible.length ? (
+              <EmptyState
+                variant="inset"
+                icon={hasFilters ? SlidersHorizontal : Palette}
+                title={rows.length ? 'No hay diseños con estos filtros' : 'Todavía no hay diseños'}
+                description={rows.length ? 'Cambia la búsqueda o el estado para volver a verlos.' : canEdit ? 'Crea un diseño y prepara sus reglas antes de publicarlo en Para empresas.' : undefined}
+                action={hasFilters ? <Button size="sm" variant="outline" onClick={clearFilters}>Quitar filtros</Button> : undefined}
+              />
+            ) : (
+              <section aria-label="Diseños registrados" className="grid gap-3 @min-[540px]:grid-cols-2 @min-[1050px]:grid-cols-3">
+                {visible.map((row) => {
+                  const readiness = health?.themes.find((entry) => entry.themeId === row.id);
+                  return (
+                    <article key={row.id} className="flex min-w-0 flex-col gap-2.5 rounded-card border border-line bg-white p-3 @min-[600px]:p-4">
+                      <div className="flex min-w-0 items-start gap-3">
+                        <ProductMedia
+                          src={row.imageUrlsJson[0] || '/images/cakes/custom.svg'}
+                          alt={row.name}
+                          ratio="square"
+                          sizes="72px"
+                          imageVariant="thumbnail"
+                          compact
+                          zoom={false}
+                          className="size-[4.5rem] shrink-0 rounded-field [&_[role=img]>div]:p-0 [&_[role=img]_span]:size-11 [&_[role=img]_svg]:size-6"
+                        />
+                        <div className="min-w-0">
+                          <h3 className="text-sm font-extrabold wrap-anywhere text-ink sm:text-base">{row.name}</h3>
+                          <p className="mt-0.5 text-xs wrap-anywhere text-ink-muted">{row.theme}</p>
+                          <p className="mt-1 text-xs font-semibold wrap-anywhere text-brand-800">
+                            {row.saleMode === 'CONFIGURED' ? 'Precio por presentación' : 'Requiere cotización'} · {row.minLeadHours} h
+                          </p>
+                          <Badge variant={row.isActive ? 'brand' : 'neutral'} className="mt-1">{row.isActive ? 'Publicado' : 'No publicado'}</Badge>
+                        </div>
+                      </div>
+
+                      {readiness && (
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-muted">
+                          <Badge variant={readiness.ready ? 'success' : 'warning'}>{readiness.ready ? 'Listo para vender' : 'Revisión pendiente'}</Badge>
+                          <span>{readiness.branchHealth.filter((branch) => branch.available).length}/{readiness.branchHealth.length} sucursales con materiales</span>
+                        </div>
+                      )}
+
+                      <div className="mt-auto flex flex-wrap items-center gap-1.5 border-t border-line pt-2 [&_.MuiButton-root]:min-h-11 [&_.MuiButton-root]:px-2.5 sm:[&_.MuiButton-root]:min-h-10">
+                        <Button variant="outline" size="sm" onClick={() => edit(row)} disabled={!canEdit || (row.isActive && !canPublish)}>
+                          Editar diseño
+                        </Button>
+                        <Button
+                          component={Link}
+                          to={`${ROUTES.business}?diseno=${encodeURIComponent(row.slug)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          variant="ghost"
+                          size="sm"
+                          leftIcon={<Eye className="size-4" />}
+                        >
+                          Vista previa
+                        </Button>
+                        {canEdit && (
+                          <Button variant="ghost" size="sm" disabled={busy} onClick={() => void duplicate(row)} leftIcon={<Copy className="size-4" />}>
+                            Duplicar
+                          </Button>
+                        )}
+                        {canEdit && canPublish && (
+                          <Button size="sm" variant={row.isActive ? 'ghost' : 'primary'} disabled={busy} onClick={() => void toggle(row)}>
+                            {row.isActive ? 'Retirar' : 'Publicar'}
+                          </Button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </section>
+            )}
+          </FormSection>
+        ) : (
+          <FormSection title="Resumen de diseños" icon={ChartNoAxesColumn} density="compact" headingLevel={2} className="min-w-0">
+            {loading ? (
+              <p role="status" className="text-sm text-ink-muted">Cargando resumen…</p>
+            ) : summary.length ? (
+              <dl className="grid grid-cols-2 gap-2 @min-[760px]:grid-cols-4">
+                {summary.map(({ label, value }) => (
+                  <div key={label} className="rounded-card border border-line bg-surface px-3 py-2.5">
+                    <dt className="text-xs font-semibold wrap-anywhere text-ink-muted">{label}</dt>
+                    <dd className="mt-1 text-xl font-extrabold wrap-anywhere tabular-nums text-ink">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <LoadError title="No pudimos cargar el resumen" message={error || 'El resumen no está disponible en este momento.'} onRetry={() => void load()} />
+            )}
+          </FormSection>
+        )}
+      </div>
+    </ResponsiveSectionNav>
 
     <Modal isOpen={open} onClose={() => void close()} title={editing ? 'Editar diseño especial' : 'Nuevo diseño especial'} description="Cada modelo reutiliza la receta base y agrega sus propias reglas de decoración." icon={Palette} eyebrow="Para empresas" maxWidth="lg" disableBackdropClose actions={<><Button variant="outline" disabled={busy} onClick={() => void close()}>Cancelar</Button><Button isLoading={busy} onClick={() => void save()}>Guardar diseño</Button></>}>
       <FormStack spacing={3}>
         <FormSection title="Identidad y forma de venta" description="El cliente verá este nombre y las fotografías en Para empresas.">
           <FormStack><FormGrid>
-            <Select label="Torta base" value={draft.productId || ''} onChange={(event) => { const next = bases.find((entry) => entry.product.id === Number(event.target.value)); setDraft((current) => ({ ...current, productId: Number(event.target.value), variantRulesJson: [], minLeadHours: next?.profile.minLeadHours ?? 72 })); }}>{bases.map((entry) => <SelectOption key={entry.product.id} value={entry.product.id}>{entry.product.name}</SelectOption>)}</Select>
+            <Select label="Torta base" value={draft.productId || ''} onChange={(event) => { const next = bases.find((entry) => entry.product.id === Number(event.target.value)); setDraft((current) => ({ ...current, productId: Number(event.target.value), variantRulesJson: [], minLeadHours: next?.profile.minLeadHours ?? 24 })); }}>{bases.map((entry) => <SelectOption key={entry.product.id} value={entry.product.id}>{entry.product.name}</SelectOption>)}</Select>
             <Select label="Forma de venta del diseño" value={draft.saleMode} onChange={(event) => setDraft((current) => ({ ...current, saleMode: event.target.value as CakeThemeDraft['saleMode'], variantRulesJson: event.target.value === 'QUOTE' ? [] : current.variantRulesJson }))}><SelectOption value="CONFIGURED">Precio configurado</SelectOption><SelectOption value="QUOTE">Solicitar cotización</SelectOption></Select>
             <Input label="Nombre del diseño" value={draft.name} maxLength={120} onChange={(event) => update('name', event.target.value)} placeholder="Ej. Hombre Araña" />
             <Input label="Temática" value={draft.theme} maxLength={80} onChange={(event) => update('theme', event.target.value)} placeholder="Ej. Superhéroes" />

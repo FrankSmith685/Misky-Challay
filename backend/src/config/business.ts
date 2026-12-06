@@ -20,6 +20,7 @@ export const businessInfo = {
   phone: env.BUSINESS_PHONE,
   email: env.BUSINESS_EMAIL,
   supportEmail: env.BUSINESS_SUPPORT_EMAIL,
+  socialLinks: [],
   complaintResponseDays: env.COMPLAINT_RESPONSE_DAYS,
   timeZone: env.TZ,
   currency: CURRENCY,

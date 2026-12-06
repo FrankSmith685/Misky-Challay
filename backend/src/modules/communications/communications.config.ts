@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { MessagingSetting } from '@database/models/messaging.model';
+import { sequelize } from '@database/connection';
+import { defaultWhatsappTemplate } from './communications.defaults';
 import { env } from '@config/env';
 import { decryptSetting, encryptSetting } from '@shared/security/settingsEncryption';
 import { ApiError } from '@shared/errors/ApiError';
@@ -37,13 +39,20 @@ export const eventRule = z.object({
     .regex(/^[a-z0-9_]*$/),
   emailText: z.string().trim().max(2000).default(''),
 });
+export const templateChecksSchema = z.object({
+  businessAccountId: z.string().regex(/^\d*$/),
+  language: z.string(),
+  checkedAt: z.string().datetime(),
+  templates: z.record(z.string(), z.object({ name: z.string(), status: z.string(), compatible: z.boolean() })),
+});
 export const messagingConfigSchema = z.object({
   enabled: z.boolean(),
   testMode: z.boolean(),
   supportPhone: z
     .string()
     .trim()
-    .regex(/^9\d{8}$/),
+    .regex(/^(9\d{8})?$/)
+    .default(''),
   botEnabled: z.boolean(),
   paymentReminders: z
     .object({
@@ -53,6 +62,8 @@ export const messagingConfigSchema = z.object({
     })
     .default({ enabled: false, delayMinutes: 5, activatedAt: null }),
   phoneNumberId: z.string().trim().max(60).regex(/^\d*$/),
+  businessAccountId: z.string().trim().max(60).regex(/^\d*$/).optional(),
+  templateChecks: templateChecksSchema.optional(),
   graphVersion: z
     .string()
     .trim()
@@ -74,7 +85,15 @@ export type MessagingConfig = z.infer<typeof messagingConfigSchema>;
 
 const missingWhatsappTemplates = (config: MessagingConfig): string[] =>
   Object.entries(config.events)
-    .filter(([, rule]) => rule.whatsapp && !rule.template.trim())
+    .filter(([event, rule]) => {
+      if (!rule.whatsapp) return false;
+      if (!rule.template.trim()) return true;
+      if (!config.templateChecks) return false;
+      const checked = config.templateChecks.templates[event];
+      return config.templateChecks.businessAccountId !== config.businessAccountId
+        || config.templateChecks.language !== config.language
+        || checked?.name !== rule.template || checked?.status !== 'APPROVED' || !checked.compatible;
+    })
     .map(([event]) => event);
 
 const readiness = (config: MessagingConfig, accessToken: string, appSecret: string) => {
@@ -100,7 +119,7 @@ export const messagingUpdateSchema = z.object({
 const defaults = (): MessagingConfig => ({
   enabled: true,
   testMode: true,
-  supportPhone: '926749330',
+  supportPhone: '',
   botEnabled: true,
   paymentReminders: { enabled: false, delayMinutes: 5, activatedAt: null },
   phoneNumberId: env.WHATSAPP_PHONE_NUMBER_ID ?? '',
@@ -136,6 +155,40 @@ const defaults = (): MessagingConfig => ({
   ),
 });
 export const messagingConfigService = {
+  async installDefaultTemplates(actorId?: number) {
+    const runtime = await messagingConfigService.runtime();
+    const existing = runtime.config.templateChecks;
+    const checks = {
+      businessAccountId: runtime.config.businessAccountId ?? '', language: runtime.config.language,
+      checkedAt: new Date().toISOString(),
+      templates: Object.fromEntries(COMMUNICATION_EVENTS.map((event) => {
+        const name = runtime.config.events[event]?.template.trim() || defaultWhatsappTemplate(event).name;
+        const previous = existing?.templates[event];
+        return [event, previous?.name === name && existing?.businessAccountId === runtime.config.businessAccountId && existing?.language === runtime.config.language
+          ? previous : { name, status: 'MISSING', compatible: false }];
+      })),
+    };
+    return messagingConfigService.applyTemplateSetup(runtime.config, checks, actorId);
+  },
+  async applyTemplateSetup(source: MessagingConfig, checks: z.infer<typeof templateChecksSchema>, actorId?: number) {
+    await sequelize.transaction(async (transaction) => {
+      const row = await MessagingSetting.findByPk(1, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!row) throw ApiError.unprocessable('Guarda primero la configuración de comunicaciones.');
+      const base = defaults();
+      const config = messagingConfigSchema.parse({ ...base, ...row.config, events: { ...base.events, ...((row.config.events as object) ?? {}) } });
+      if (!config.testMode) throw ApiError.conflict('Prepara las plantillas en modo de prueba antes de modificar sus conexiones.');
+      if (config.phoneNumberId !== source.phoneNumberId || config.language !== source.language || config.businessAccountId !== source.businessAccountId)
+        throw ApiError.conflict('La conexión cambió durante la preparación. Vuelve a consultar antes de guardar las asignaciones.');
+      for (const event of COMMUNICATION_EVENTS) {
+        const rule = config.events[event] ?? { email: true, whatsapp: true, template: '', emailText: '' };
+        if (rule.template !== (source.events[event]?.template ?? '')) continue;
+        if (!rule.template.trim() && checks.templates[event])
+          config.events[event] = { ...rule, template: checks.templates[event].name };
+      }
+      await row.update({ config: { ...config, businessAccountId: checks.businessAccountId || config.businessAccountId, templateChecks: checks }, ...(actorId ? { updatedBy: actorId } : {}) }, { transaction });
+    });
+    return messagingConfigService.admin();
+  },
   async public() {
     const row = await MessagingSetting.findByPk(1, { attributes: ['config'] });
     return {
@@ -222,6 +275,10 @@ export const messagingConfigService = {
         ].filter(Boolean);
         throw ApiError.unprocessable(`Completa antes de activar envíos reales: ${problems.join('; ')}.`);
       }
+      const { metaTemplateService } = await import('./communications.templates');
+      input.config.templateChecks = await metaTemplateService.verifyForActivation({
+        config: input.config, accessToken, appSecret, verifyToken: '', updatedAt: null,
+      });
     }
     // La fecha de activación pertenece al servidor: no se contactan pedidos antiguos.
     const previous = row.config.paymentReminders as MessagingConfig['paymentReminders'] | undefined;
@@ -234,7 +291,8 @@ export const messagingConfigService = {
         : null,
     };
     await row.update({
-      config: { ...input.config, paymentReminders },
+      // Verification belongs to the server; a browser cannot mark templates approved.
+      config: { ...input.config, paymentReminders, ...(!activatingReal ? { templateChecks: previousConfig?.templateChecks } : {}) },
       secrets,
       updatedBy: actorId,
     });

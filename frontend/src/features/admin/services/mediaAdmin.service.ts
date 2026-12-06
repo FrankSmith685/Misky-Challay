@@ -1,6 +1,15 @@
 import { api } from '@services/api/client';
 import type { ApiSuccess } from '@/types/api';
 
+export const MEDIA_CATEGORY_LABELS: Readonly<Record<string, string>> = {
+  ingredients: 'Ingredientes',
+  products: 'Productos',
+  categories: 'Categorías',
+  'builder-presets': 'Opciones del constructor',
+  marketing: 'Promociones',
+  'payment-qr': 'QR de pago',
+};
+
 export interface MediaAsset {
   id: number;
   originalName: string;
@@ -24,6 +33,7 @@ export interface MediaAsset {
     categories: Array<{ id: number; name: string }>;
     inventoryItems: Array<{ id: number; name: string }>;
     themes?: Array<{ id: number; name: string }>;
+    paymentQrs?: string[];
   };
 }
 
@@ -48,6 +58,26 @@ export interface GeneratedMediaImage {
   dataUrl: string;
   mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
 }
+
+/** Prepara el archivo original para el mismo endpoint de carga de la biblioteca. */
+export const readOriginalImage = (file: File): Promise<GeneratedMediaImage & { fileName: string }> => {
+  const mimeType = file.type;
+  if (mimeType !== 'image/jpeg' && mimeType !== 'image/png' && mimeType !== 'image/webp') {
+    return Promise.reject(new Error('Usa una imagen JPG, PNG o WebP.'));
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve({ dataUrl: reader.result, mimeType, fileName: file.name.slice(0, 180) });
+      } else {
+        reject(new Error('No se pudo leer la imagen.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+    reader.readAsDataURL(file);
+  });
+};
 
 export interface MediaHealth {
   totals: { all: number; active: number; drafts: number; archived: number };

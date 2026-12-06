@@ -15,8 +15,8 @@ ComplaintNote.init({
   complaintId: { field: 'complaint_id', type: DataTypes.BIGINT.UNSIGNED, allowNull: false },
   authorId: { field: 'author_id', type: DataTypes.BIGINT.UNSIGNED, allowNull: true },
   note: { type: DataTypes.TEXT, allowNull: false },
-  createdAt: { field: 'created_at', type: DataTypes.DATE },
-  updatedAt: { field: 'updated_at', type: DataTypes.DATE },
+  createdAt: { field: 'created_at', type: DataTypes.DATE, allowNull: false },
+  updatedAt: { field: 'updated_at', type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'ComplaintNote', tableName: 'complaint_notes', indexes: [{ name: 'idx_complaint_notes_complaint', fields: ['complaint_id', 'created_at'] }] });
 
 export default ComplaintNote;

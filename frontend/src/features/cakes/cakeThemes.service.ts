@@ -12,9 +12,9 @@ export interface CakeTheme {
   minLeadHours: number; minServings: number; maxServings: number; priceFrom: number | null;
   variantRules: Array<Pick<CakeThemeRule, 'variantId' | 'priceDelta' | 'excludedOptionIds' | 'hiddenGroupIds'>>;
   variants: Array<{ id: number; name: string; servingSize: number | null; basePrice: number }>;
-  allergens: string[]; allergenNames: string[]; isAvailable: boolean;
+    isAvailable: boolean;
 }
-export interface ThemeSnapshot { id: number; version: number; slug: string; name: string; imageUrl: string | null; priceDelta: number; allergens?: string[] }
+export interface ThemeSnapshot { id: number; version: number; slug: string; name: string; imageUrl: string | null; priceDelta: number;  }
 export interface CakeThemeDraft {
   productId: number; name: string; theme: string; description: string; imageUrlsJson: string[];
   saleMode: 'CONFIGURED' | 'QUOTE'; minLeadHours: number; minServings: number; maxServings: number;

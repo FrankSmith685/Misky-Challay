@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { ROUTES } from '@constants/routes';
 import { cn } from '@lib/cn';
+import { ResponsiveImage } from './ResponsiveImage';
 
 interface AppLogoProps {
   inverse?: boolean;
@@ -43,8 +44,9 @@ export const AppLogo = ({ compact = false, inverse = false, onClick, className }
         )}
         aria-hidden="true"
       >
-        <img
+        <ResponsiveImage
           src="/brand/misky-challay-wordmark.png"
+          sizes="(max-width: 639px) 140px, 176px"
           alt=""
           width={176}
           height={56}

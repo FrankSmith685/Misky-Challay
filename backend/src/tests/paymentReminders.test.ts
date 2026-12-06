@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import { afterEach, mock, test } from 'node:test';
 import type { Transaction } from 'sequelize';
 import {
@@ -43,13 +43,13 @@ test('los filtros SQL usan UTC sin depender de la zona horaria del proceso', () 
 const config = messagingConfigSchema.parse({
   enabled: true,
   testMode: true,
-  supportPhone: '926749330',
+  supportPhone: '973546079',
   botEnabled: true,
   phoneNumberId: '',
   graphVersion: '',
   language: 'es',
   welcome: 'Hola, somos Misky Challay',
-  deliveryInfo: 'Delivery según dirección.',
+  deliveryInfo: 'Delivery segÃºn direcciÃ³n.',
   humanReply: 'Te atenderemos.',
   closedReply: 'Volveremos pronto.',
   openingTime: '09:00',
@@ -147,12 +147,12 @@ function prepare(current = context()) {
   mock.method(Notification, 'findOrCreate', async () => []);
   mock.method(paymentRemindersService, 'candidates', async () => [{ id: current.order.id }]);
   const network = mock.method(globalThis, 'fetch', async () => {
-    throw new Error('Prueba sin envíos externos');
+    throw new Error('Prueba sin envÃ­os externos');
   });
   return { current, user, rows, tx, network };
 }
 
-test('el recordatorio espera el plazo configurado y no alcanza pedidos anteriores a la activación', () => {
+test('el recordatorio espera el plazo configurado y no alcanza pedidos anteriores a la activaciÃ³n', () => {
   const current = context();
   assert.equal(paymentFollowupSkipReason('PAYMENT_REMINDER', current, 61, config, now), null);
   assert.match(
@@ -215,7 +215,7 @@ test('excluye pagos ya acreditados, transferencias reportadas, saldos y reintent
   assert.match(paymentFollowupSkipReason('PAYMENT_REMINDER', current, 61, config, now)!, /ya no/);
 });
 
-test('respeta el vencimiento real y omite el último minuto para no enviar un enlace a punto de vencer', () => {
+test('respeta el vencimiento real y omite el Ãºltimo minuto para no enviar un enlace a punto de vencer', () => {
   const current = context();
   current.payments[0].safeResponseJson = {
     directPayment: { expiresAt: new Date(now + 30000).toISOString() },
@@ -231,7 +231,7 @@ test('respeta el vencimiento real y omite el último minuto para no enviar un en
   );
 });
 
-test('procesando, requiriendo acción o un resultado desconocido no prueban que el pago falló', () => {
+test('procesando, requiriendo acciÃ³n o un resultado desconocido no prueban que el pago fallÃ³', () => {
   for (const eventType of [
     'order.processing',
     'order.action_required',
@@ -243,10 +243,23 @@ test('procesando, requiriendo acción o un resultado desconocido no prueban que 
     verifiedUnpaidOutcome({ kind: 'IGNORED', eventId: 'test', eventType: 'order.created' }),
     true,
   );
+  assert.equal(
+    verifiedUnpaidOutcome({ kind: 'IGNORED', eventId: 'test', eventType: 'checkout.pending' }),
+    true,
+  );
   assert.equal(verifiedUnpaidOutcome(null), false);
 });
 
-test('la conciliación evita reclamar otro pago si un intento anterior ya fue acreditado', async () => {
+test('Culqi admite el seguimiento de un pedido que vence sin completar el pago', () => {
+  const current = context();
+  current.order.status = 'CANCELLED';
+  current.order.cancelReason = PAYMENT_EXPIRED_REASON;
+  current.payments[0].provider = 'culqi';
+  current.payments[0].providerReference = 'culqi_intent_41_test';
+  assert.equal(paymentFollowupSkipReason('PAYMENT_EXPIRED', current, 61, config, now), null);
+});
+
+test('la conciliaciÃ³n evita reclamar otro pago si un intento anterior ya fue acreditado', async () => {
   const fixture = prepare();
   const latest = fixture.current.payments[0];
   latest.provider = 'mercadopago';
@@ -288,7 +301,7 @@ test('el estado de procesando en la pasarela aplaza el seguimiento aunque la bas
   assert.equal(fixture.network.mock.callCount(), 0);
 });
 
-test('ejecuciones repetidas y cambio de intento conservan una sola notificación por canal y pedido', async () => {
+test('ejecuciones repetidas y cambio de intento conservan una sola notificaciÃ³n por canal y pedido', async () => {
   const fixture = prepare();
   await paymentRemindersService.run(new Date(now));
   await paymentRemindersService.run(new Date(now));
@@ -328,7 +341,7 @@ test('un pago aprobado mientras espera en la cola impide el recordatorio', async
   assert.equal(fixture.network.mock.callCount(), 0);
 });
 
-test('un reporte Yape/Plin registrado después de encolar cancela el aviso y no sale a la red', async () => {
+test('un reporte Yape/Plin registrado despuÃ©s de encolar cancela el aviso y no sale a la red', async () => {
   const fixture = prepare();
   await paymentRemindersService.run(new Date(now));
   fixture.current.hasReport = true;
@@ -337,7 +350,7 @@ test('un reporte Yape/Plin registrado después de encolar cancela el aviso y no 
   assert.equal(fixture.network.mock.callCount(), 0);
 });
 
-test('la cola vuelve a comprobar la pasarela y relee el pedido después de conciliar', async () => {
+test('la cola vuelve a comprobar la pasarela y relee el pedido despuÃ©s de conciliar', async () => {
   const fixture = prepare();
   await paymentRemindersService.run(new Date(now));
   const row = [...fixture.rows.values()][0];
@@ -366,7 +379,7 @@ test('si no se puede consultar la pasarela el aviso se aplaza sin afirmar un rec
   assert.equal(fixture.network.mock.callCount(), 0);
 });
 
-test('el vencimiento informa la cancelación sin invitar a pagar un enlace caducado', async () => {
+test('el vencimiento informa la cancelaciÃ³n sin invitar a pagar un enlace caducado', async () => {
   const fixture = prepare();
   fixture.current.order.status = 'CANCELLED';
   fixture.current.order.cancelReason = PAYMENT_EXPIRED_REASON;

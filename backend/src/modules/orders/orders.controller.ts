@@ -5,6 +5,7 @@ import { ApiError } from '@shared/errors/ApiError';
 import { paymentsService, type PaymentClient } from '@modules/payments/payments.service';
 import { ordersService } from './orders.service';
 import { directPaymentsService } from '@modules/payments/directPayments.service';
+import { guestTokenFromRequest } from './guestAccess';
 
 /**
  * Canal del que viene la peticion, por lista blanca. Decide a que pantalla devuelve
@@ -25,13 +26,13 @@ export const ordersController = {
     const result = await ordersService.getForUser(
       req.params.orderNumber,
       req.user?.sub ?? null,
+      guestTokenFromRequest(req),
     );
     return ok(res, result);
   }),
 
   stopWhatsapp: asyncHandler(async (req: Request, res: Response) => {
-    if (!req.user) throw ApiError.unauthorized();
-    await ordersService.stopWhatsapp(req.params.orderNumber, req.user.sub);
+    await ordersService.stopWhatsapp(req.params.orderNumber, req.user?.sub ?? null, guestTokenFromRequest(req));
     return ok(res, { whatsappOptInAt: null }, 'Ya no recibirás avisos de este pedido por WhatsApp');
   }),
 
@@ -41,11 +42,10 @@ export const ordersController = {
    * ninguna forma de pagar un pedido que ya le retiene stock y saldo.
    */
   retryPayment: asyncHandler(async (req: Request, res: Response) => {
-    if (!req.user) throw ApiError.unauthorized();
-
-    const result = await ordersService.retryPayment(req.params.orderNumber, req.user.sub, {
+    const result = await ordersService.retryPayment(req.params.orderNumber, req.user?.sub ?? null, {
       client: resolveClient(req.body),
-      customerEmail: req.user.email,
+      customerEmail: req.user?.email,
+      guestToken: guestTokenFromRequest(req),
     });
 
     return ok(
@@ -66,20 +66,21 @@ export const ordersController = {
   }),
 
   reconcilePayment: asyncHandler(async (req: Request, res: Response) => {
-    if (!req.user) throw ApiError.unauthorized();
-    await paymentsService.reconcileOrder(req.params.orderNumber, req.user.sub);
-    return ok(res, await ordersService.getForUser(req.params.orderNumber, req.user.sub));
+    const guestToken = guestTokenFromRequest(req);
+    await paymentsService.reconcileOrder(req.params.orderNumber, req.user?.sub ?? null, guestToken);
+    return ok(res, await ordersService.getForUser(req.params.orderNumber, req.user?.sub ?? null, guestToken));
   }),
 
   balancePayment: asyncHandler(async (req: Request, res: Response) => {
-    if (!req.user) throw ApiError.unauthorized();
+    const guestToken = guestTokenFromRequest(req);
     if (req.body?.method === 'YAPE' || req.body?.method === 'PLIN') {
-      const directPayment = await directPaymentsService.openBalance(req.params.orderNumber, req.user.sub, req.body.method === 'YAPE' ? 'yape' : 'plin');
+      const directPayment = await directPaymentsService.openBalance(req.params.orderNumber, req.user?.sub ?? null, req.body.method === 'YAPE' ? 'yape' : 'plin', guestToken);
       return ok(res, { orderNumber: req.params.orderNumber, checkoutUrl: null, paymentId: directPayment.paymentId, directPayment });
     }
-    const result = await paymentsService.openBalanceCheckout(req.params.orderNumber, req.user.sub, {
+    const result = await paymentsService.openBalanceCheckout(req.params.orderNumber, req.user?.sub ?? null, {
       client: resolveClient(req.body),
-      customerEmail: req.user.email,
+      customerEmail: req.user?.email,
+      guestAccessToken: guestToken,
     });
     return ok(res, {
       orderNumber: result.order.orderNumber,
@@ -92,11 +93,12 @@ export const ordersController = {
   }),
 
   cancel: asyncHandler(async (req: Request, res: Response) => {
-    if (!req.user) throw ApiError.unauthorized();
+    const guestToken = guestTokenFromRequest(req);
     const order = await ordersService.cancelByCustomer(
       req.params.orderNumber,
-      req.user.sub,
+      req.user?.sub ?? null,
       req.body.reason,
+      guestToken,
     );
 
     // Fuera de la transaccion de cancelacion: es una llamada de red al proveedor y
@@ -104,7 +106,7 @@ export const ordersController = {
     const refund = await paymentsService.refundOrderPayment(
       order,
       req.body.reason ?? 'Cancelado por el cliente',
-      req.user.sub,
+      req.user?.sub ?? null,
     );
     if (refund) await order.reload();
     const refundPending = (await paymentsService.refundablePaymentsForOrder(order)).length > 0;
@@ -117,6 +119,22 @@ export const ordersController = {
         : refund
           ? 'Pedido cancelado. La devolución online fue procesada.'
           : 'Pedido cancelado',
+    );
+  }),
+
+  remove: asyncHandler(async (req: Request, res: Response) => {
+    if (!req.user) throw ApiError.unauthorized();
+    const order = await ordersService.removeCancelledByCustomer(req.params.orderNumber, req.user.sub);
+    return ok(res, { orderNumber: order.orderNumber }, 'Pedido eliminado de tu historial');
+  }),
+
+  removeHistory: asyncHandler(async (req: Request, res: Response) => {
+    if (!req.user) throw ApiError.unauthorized();
+    const deletedCount = await ordersService.removeCancelledHistoryByCustomer(req.user.sub);
+    return ok(
+      res,
+      { deletedCount },
+      deletedCount === 1 ? 'Se eliminó 1 pedido cancelado del historial' : `Se eliminaron ${deletedCount} pedidos cancelados del historial`,
     );
   }),
 };

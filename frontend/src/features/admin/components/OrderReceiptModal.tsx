@@ -89,7 +89,7 @@ export const OrderReceiptModal = ({ order, isOpen, onClose, onPrinted }: OrderRe
           <div className="mx-auto mt-3 max-w-sm rounded-card border-2 border-brand-700 p-3">
             <p className="text-xs font-black uppercase tracking-[.18em] text-brand-700">Ticket interno</p>
             <p className="mt-1 text-xl font-black">Pedido {order.orderNumber}</p>
-            <p className="mt-1 text-[11px] font-bold uppercase text-red-700">No es un comprobante de pago</p>
+            <p className="mt-1 text-label font-bold uppercase text-red-700">No es un comprobante de pago</p>
           </div>
         </header>
 
@@ -110,7 +110,7 @@ export const OrderReceiptModal = ({ order, isOpen, onClose, onPrinted }: OrderRe
         </section>
 
         <section className="mt-4 overflow-hidden rounded-card border border-line">
-          <div className="grid grid-cols-[1fr_auto_auto] gap-3 bg-brand-700 px-3 py-2 text-[10px] font-bold uppercase tracking-wide text-white">
+          <div className="grid grid-cols-[1fr_auto_auto] gap-3 bg-brand-700 px-3 py-2 text-label-xs font-bold uppercase tracking-wide text-white">
             <span>Producto</span><span>Cant.</span><span>Importe</span>
           </div>
           <ul className="divide-y divide-line">

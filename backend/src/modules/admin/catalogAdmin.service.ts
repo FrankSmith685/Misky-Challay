@@ -1,11 +1,12 @@
 import { Op, type Transaction } from 'sequelize';
+import { customerDetailsFor, validateCustomerDetails, type CustomerDetails } from '../catalog/customerDetails';
 import {
-  Allergen,
+
   BranchProductAvailability,
   Category,
   DietaryTag,
   Product,
-  ProductAllergen,
+
   ProductDietaryTag,
   ProductVariant,
   CakeProductProfile,
@@ -26,7 +27,22 @@ import { PRODUCT_TYPE, type ProductType } from '@config/constants';
 import { ApiError } from '@shared/errors/ApiError';
 import { availabilityAlertsService } from '@modules/catalog/availabilityAlerts.service';
 import { logger } from '@config/logger';
-import { refreshCakeAllergens } from '@modules/catalog/cakeAllergens.service';
+
+import { SALE_FORMATS, type SaleFormat } from '@database/models/productVariant.model';
+import { PROFILE_FAMILIES, profileFor, presentationContent, validatePresentation, validateCategoryProfile, type ProductProfile, type Presentation } from '../catalog/productProfiles';
+import { assortmentFor } from '../catalog/productChoices';
+import { isGroupedSaleFormat } from '../catalog/saleFormats';
+import { resolveCakeCustomServings } from '../cakes/cakeCustomServings';
+import { cakePresentationsSchema, type CatalogCakeSize } from './catalogCakeSizes';
+
+const assertSaleContent = (format: SaleFormat | null | undefined, size: number | null | undefined, unit: string | null | undefined) => {
+  if (!format) return; // Los registros anteriores conservan su significado.
+  if (!SALE_FORMATS.includes(format)) throw ApiError.unprocessable('Elige un formato de venta válido.');
+  if (['cajas', 'paquetes', 'bandejas', 'bolsas'].includes(unit ?? '')) throw ApiError.unprocessable('El envase es el formato de venta. Indica su contenido en unidades, peso o volumen.');
+  if (isGroupedSaleFormat(format) && (!(Number(size) > 0) || !unit)) {
+    throw ApiError.unprocessable('Indica cuánto contiene cada caja, pack, bandeja o bolsa y su medida.');
+  }
+};
 
 /**
  * CATALOGO desde el panel (M04 / seccion 9.7).
@@ -42,17 +58,22 @@ const slugify = (value: string): string =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
 
-const assertFinishedRecipe = async (recipeId: number) => {
-  const lines = await RecipeItem.findAll({ where: { recipeId } });
+const assertFinishedRecipe = async (recipeId: number, yieldQuantity = 1, transaction?: Transaction) => {
+  const lines = await RecipeItem.findAll({ where: { recipeId }, transaction });
   const itemIds = [...new Set(lines.map((line) => line.inventoryItemId))];
-  const finished = await InventoryItem.count({ where: { id: { [Op.in]: itemIds }, itemType: 'FINISHED_PRODUCT', isActive: true } });
+  const finished = await InventoryItem.count({ where: { id: { [Op.in]: itemIds }, itemType: 'FINISHED_PRODUCT', isActive: true }, transaction });
   if (!itemIds.length || finished !== itemIds.length) throw ApiError.unprocessable('Para venta de productos preparados, conecta la receta con artículos de Inventario clasificados como Producto terminado');
+  if (!Number.isInteger(yieldQuantity) || yieldQuantity < 1 || lines.some(line => !Number.isFinite(Number(line.quantity)) || Number(line.quantity) <= 0
+    || !Number.isFinite(Number(line.wastePercent)) || Number(line.wastePercent) < 0 || Number(line.wastePercent) > 100
+    || Math.round(Number(line.quantity) * (1 + Number(line.wastePercent) / 100) / yieldQuantity * 100) <= 0)) {
+    throw ApiError.unprocessable('Revisa la equivalencia de Inventario: cada presentación debe descontar una cantidad válida de producto terminado.');
+  }
 };
 
 export const catalogAdminService = {
   async health() {
     const rows = await Product.findAll({
-      attributes: ['id', 'status', 'imageUrl', 'allergensReviewedAt'],
+      attributes: ['id', 'status', 'imageUrl'],
       include: [{ model: ProductVariant, as: 'variants', attributes: ['id', 'isActive'] }],
     });
     return {
@@ -62,7 +83,6 @@ export const catalogAdminService = {
       inactive: rows.filter((row) => row.status === PRODUCT_STATUS.INACTIVE).length,
       withoutImage: rows.filter((row) => !row.imageUrl).length,
       withoutActiveVariant: rows.filter((row) => !(row.variants ?? []).some((variant) => variant.isActive)).length,
-      pendingAllergenReview: rows.filter((row) => !row.allergensReviewedAt).length,
     };
   },
   /** Listado del panel: incluye borradores e inactivos (a diferencia del menu publico). */
@@ -87,7 +107,7 @@ export const catalogAdminService = {
         { model: Category, as: 'category', attributes: ['id', 'name'] },
         { model: CakeProductProfile, as: 'cakeProfile', attributes: ['isActive', 'saleMode', 'minLeadHours'], required: false },
         { model: DietaryTag, as: 'dietaryTags', through: { attributes: [] } },
-        { model: Allergen, as: 'allergens', through: { attributes: [] } },
+
       ],
       order: [
         ['sortOrder', 'ASC'],
@@ -101,11 +121,15 @@ export const catalogAdminService = {
       slug: product.slug,
       description: product.description,
       type: product.type,
+      catalogOptionsManaged: Boolean(product.catalogOptionsManaged),
+      customerDetailsJson: product.customerDetailsJson ?? null,
       family: product.family,
+      productProfile: profileFor(product),
+      linkedProductId: product.linkedProductId,
       preparationMode: product.preparationMode,
       status: product.status,
       archivedAt: product.deletedAt,
-      allergensReviewedAt: product.allergensReviewedAt,
+
       isFeatured: product.isFeatured,
       imageUrl: product.imageUrl,
       imageAlt: product.imageAlt,
@@ -120,8 +144,10 @@ export const catalogAdminService = {
         name: variant.name,
         sku: variant.sku,
         basePrice: Number(variant.basePrice),
-        servingSize: variant.servingSize === null ? null : Number(variant.servingSize),
+          servingSize: variant.servingSize === null ? (product.family === 'CAKE' ? null : 1) : Number(variant.servingSize),
         servingUnit: variant.servingUnit,
+        saleFormat: variant.saleFormat,
+        presentationJson: variant.presentationJson,
         isDefault: variant.isDefault,
         isActive: variant.isActive,
         version: variant.version,
@@ -131,34 +157,51 @@ export const catalogAdminService = {
         code: tag.code,
         name: tag.name,
       })),
-      allergens: ((product.get('allergens') as Allergen[] | undefined) ?? []).map((allergen) => ({
-        id: allergen.id,
-        code: allergen.code,
-        name: allergen.name,
-      })),
+
     }));
   },
 
   /** Crea el producto con su primera variante (un producto sin variante no se puede vender). */
   async createProduct(input: {
+    customerDetailsJson?: CustomerDetails | null;
     name: string;
     categoryId: number;
     type: ProductType;
     family?: ProductFamily;
+    productProfile?: ProductProfile;
+    linkedProductId?: number | null;
     preparationMode?: PreparationMode;
     minLeadHours?: number;
     servingSize?: number | null;
     servingUnit?: string;
+    saleFormat?: SaleFormat | null;
+    presentationJson?: Presentation | null;
     description?: string;
     imageUrl?: string | null;
     imageAlt?: string | null;
     variantName: string;
     basePrice: number;
+    cakePresentations?: CatalogCakeSize[];
+    cakeQuoteEnabled?: boolean;
   }) {
+    if (!input.presentationJson) assertSaleContent(input.saleFormat, input.servingSize, input.servingUnit);
     const slug = slugify(input.name);
     const category = await Category.findOne({ where: { id: input.categoryId, isActive: true } });
     if (!category) throw ApiError.unprocessable('Elige una categoría activa');
+    const productProfile = input.productProfile ?? profileFor(category);
+    validateCategoryProfile(category, productProfile);
+    const family = input.productProfile || category.productProfile ? PROFILE_FAMILIES[productProfile] : category.family;
+    if (input.family !== undefined && input.family !== family) throw ApiError.unprocessable('La familia debe coincidir con el tipo de producto seleccionado');
+    if ((input.cakePresentations || input.cakeQuoteEnabled !== undefined) && productProfile !== 'CAKE') throw ApiError.unprocessable('Los tamaños de torta corresponden a las categorías de tortas.');
+    if (input.cakeQuoteEnabled && input.preparationMode === 'READY_STOCK') throw ApiError.unprocessable('Las solicitudes a medida corresponden a tortas por encargo.');
+    const sizes = input.cakePresentations === undefined ? undefined : cakePresentationsSchema.safeParse(input.cakePresentations);
+    if (sizes && !sizes.success) throw ApiError.unprocessable(sizes.error.issues[0].message);
+    validatePresentation(productProfile, input.presentationJson, input.saleFormat);
+    if (input.presentationJson) Object.assign(input, presentationContent(productProfile, input.presentationJson, input.saleFormat));
+    assertSaleContent(input.saleFormat, input.servingSize, input.servingUnit);
+    if (input.linkedProductId && !await Product.findByPk(input.linkedProductId)) throw ApiError.unprocessable('El producto relacionado no existe');
     if (input.preparationMode === 'READY_STOCK' && input.type !== 'FIXED') throw ApiError.unprocessable('Los productos listos para venta se ofrecen sin personalización');
+    validateCustomerDetails({ family, preparationMode: input.preparationMode }, input.customerDetailsJson);
 
     const existing = await Product.findOne({ where: { slug }, paranoid: false });
     if (existing) throw ApiError.conflict(existing.deletedAt
@@ -172,7 +215,10 @@ export const catalogAdminService = {
           slug,
           categoryId: input.categoryId,
           type: input.type,
-          family: input.family ?? 'CAKE',
+          family,
+          productProfile,
+          linkedProductId: input.linkedProductId ?? null,
+          customerDetailsJson: input.customerDetailsJson ?? null,
           preparationMode: input.preparationMode ?? 'MADE_TO_ORDER',
           description: input.description ?? null,
           // Nace como BORRADOR: publicarlo es un permiso aparte (catalog.product.publish).
@@ -184,21 +230,31 @@ export const catalogAdminService = {
         { transaction },
       );
 
-      await ProductVariant.create(
+      const isCake = family === 'CAKE';
+
+      const initialVariants = sizes?.success ? [...sizes.data].sort((a, b) => a.servings - b.servings).map(size => ({
+        name: size.name, basePrice: size.basePrice, servingSize: size.servings, servingUnit: 'porciones', saleFormat: 'UNIT' as const,
+        presentationJson: { kind: 'WHOLE' as const, unitsPerSale: 1, servings: size.servings, flavor: '' },
+      })) : [{ name: input.variantName, basePrice: input.basePrice, servingSize: input.servingSize ?? (isCake ? null : 1),
+        servingUnit: input.servingUnit ?? (isCake ? 'porciones' : 'unidades'), saleFormat: input.saleFormat ?? null, presentationJson: input.presentationJson ?? null }];
+      const createdVariants: ProductVariant[] = [];
+      for (const [index, initial] of initialVariants.entries()) createdVariants.push(await ProductVariant.create(
         {
           productId: product.id,
-          name: input.variantName,
-          sku: `${slug.toUpperCase().slice(0, 20)}-${product.id}`,
-          basePrice: input.basePrice,
-          isDefault: true,
-          servingSize: input.servingSize ?? null,
-          servingUnit: input.servingUnit ?? (input.family && input.family !== 'CAKE' ? 'unidades' : 'porciones'),
+          ...initial,
+          sku: `${slug.toUpperCase().slice(0, 20)}-${product.id}${index ? `-${index + 1}` : ''}`,
+          isDefault: index === 0,
         },
         { transaction },
-      );
+      ));
+
+      const largest = createdVariants.at(-1)!;
+      const minServings = Math.min(500, Math.max(2, Number(largest.servingSize || 20) + 1));
 
       await CakeProductProfile.create({ productId: product.id, saleMode: input.type === 'CUSTOMIZABLE' ? 'SEMI_CUSTOM' : 'STANDARD',
-        minLeadHours: input.minLeadHours ?? 24, baseEffortJson: {}, stationOffsetsJson: {}, isActive: true }, { transaction });
+        ...(isCake && product.preparationMode === 'MADE_TO_ORDER' ? { customServingsJson: { enabled: false, quoteEnabled: input.cakeQuoteEnabled ?? true,
+          baseVariantId: largest.id, minServings, maxServings: Math.max(60, minServings), pricePerExtraServing: 0 } } : {}),
+        minLeadHours: product.preparationMode === 'READY_STOCK' ? 0 : (input.minLeadHours ?? 24), baseEffortJson: {}, stationOffsetsJson: {}, isActive: true }, { transaction });
       return product;
     });
   },
@@ -211,6 +267,9 @@ export const catalogAdminService = {
         transaction,
       });
       if (!source) throw ApiError.notFound('Producto no encontrado');
+      const category = await Category.findByPk(source.categoryId, { transaction });
+      if (!category || !category.isActive) throw ApiError.unprocessable('Elige una categoría activa antes de duplicar el producto');
+      validateCategoryProfile(category, profileFor(source));
       const baseSlug = `${source.slug}-copia`;
       let slug = baseSlug.slice(0, 120);
       let suffix = 2;
@@ -223,6 +282,9 @@ export const catalogAdminService = {
           categoryId: source.categoryId,
           type: source.type,
           family: source.family,
+          productProfile: source.productProfile,
+          customerDetailsJson: source.customerDetailsJson ?? null,
+          linkedProductId: source.linkedProductId,
           preparationMode: source.preparationMode,
           name: `${source.name} (copia)`.slice(0, 120),
           slug,
@@ -232,7 +294,7 @@ export const catalogAdminService = {
           status: PRODUCT_STATUS.DRAFT,
           isFeatured: false,
           sortOrder: source.sortOrder,
-          allergensReviewedAt: null,
+
         },
         { transaction },
       );
@@ -245,6 +307,8 @@ export const catalogAdminService = {
             basePrice: variant.basePrice,
             servingSize: variant.servingSize,
             servingUnit: variant.servingUnit,
+            saleFormat: variant.saleFormat,
+            presentationJson: variant.presentationJson,
             isDefault: index === 0,
             isActive: false,
             sortOrder: variant.sortOrder,
@@ -257,7 +321,7 @@ export const catalogAdminService = {
         await CakeProductProfile.create({
           productId: product.id,
           saleMode: sourceProfile.saleMode,
-          minLeadHours: sourceProfile.minLeadHours,
+          minLeadHours: source.preparationMode === 'READY_STOCK' ? 0 : sourceProfile.minLeadHours,
           baseEffortJson: sourceProfile.baseEffortJson,
           stationOffsetsJson: sourceProfile.stationOffsetsJson,
           customServingsJson: sourceProfile.customServingsJson,
@@ -282,46 +346,99 @@ export const catalogAdminService = {
       description?: string | null;
       categoryId?: number;
       family?: ProductFamily;
+      productProfile?: ProductProfile;
+      linkedProductId?: number | null;
       preparationMode?: PreparationMode;
       isFeatured?: boolean;
       imageUrl?: string | null;
       imageAlt?: string | null;
       expectedVersion?: number;
+      presentations?: Array<{ id: number; expectedVersion: number; name: string; basePrice: number; saleFormat?: SaleFormat | null; presentationJson: Presentation }>;
     },
   ) {
-    const product = await catalogAdminService.getProductOrFail(productId);
-    if (input.expectedVersion !== undefined && product.version !== input.expectedVersion)
-      throw ApiError.conflict('El producto cambió. Actualiza la ficha antes de guardar.');
-    if (((input.family !== undefined && input.family !== product.family) || (input.preparationMode !== undefined && input.preparationMode !== product.preparationMode)) && product.status === PRODUCT_STATUS.ACTIVE) {
-      throw ApiError.unprocessable('Retira primero el producto para cambiar su familia o forma de preparación; revisa su receta antes de publicarlo de nuevo');
-    }
-    if (input.categoryId !== undefined && !await Category.findOne({ where: { id: input.categoryId, isActive: true } })) throw ApiError.unprocessable('Elige una categoría activa');
-    if (input.preparationMode === 'READY_STOCK' && product.type !== 'FIXED') throw ApiError.unprocessable('Los productos listos para venta se ofrecen sin personalización');
-    if (input.family && input.family !== 'CAKE') {
-      const profile = await CakeProductProfile.findByPk(productId);
-      if (profile?.saleMode === 'ADVANCED' || profile?.customServingsJson?.enabled) throw ApiError.unprocessable('Desactiva las porciones libres o el diseño por cotización antes de cambiar la familia de esta torta');
-    }
-    const before = {
-      name: product.name,
-      description: product.description,
-      categoryId: product.categoryId,
-      family: product.family,
-      preparationMode: product.preparationMode,
-      isFeatured: product.isFeatured,
-    };
+    return sequelize.transaction(async (transaction) => {
+      const product = await Product.findByPk(productId, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!product) throw ApiError.notFound('Producto no encontrado');
+      if (input.expectedVersion !== undefined && product.version !== input.expectedVersion)
+        throw ApiError.conflict('El producto cambió. Actualiza la ficha antes de guardar.');
+      if (((input.family !== undefined && input.family !== product.family) || (input.productProfile !== undefined && input.productProfile !== profileFor(product)) || (input.preparationMode !== undefined && input.preparationMode !== product.preparationMode)) && product.status === PRODUCT_STATUS.ACTIVE) {
+        throw ApiError.unprocessable('Retira primero el producto para cambiar su familia o forma de preparación; revisa su receta antes de publicarlo de nuevo');
+      }
+      const category = input.categoryId !== undefined
+        ? await Category.findOne({ where: { id: input.categoryId, isActive: true }, transaction })
+        : await Category.findByPk(product.categoryId, { transaction });
+      if (!category) throw ApiError.unprocessable('Elige una categoría activa');
+      const categoryChanged = input.categoryId !== undefined && input.categoryId !== product.categoryId;
+      const categoryProfile = profileFor(category);
+      if (input.productProfile) validateCategoryProfile(category, input.productProfile);
+      const productProfile = categoryChanged ? categoryProfile : input.productProfile ?? profileFor(product);
+      validateCategoryProfile(category, productProfile);
+      const family = input.productProfile || product.productProfile || category.productProfile ? PROFILE_FAMILIES[productProfile] : category.family;
+      const profileChanged = productProfile !== profileFor(product);
+      if (profileChanged && product.status === PRODUCT_STATUS.ACTIVE) throw ApiError.unprocessable('Retira primero el producto para cambiar su categoría y tipo; revisa sus presentaciones antes de publicarlo de nuevo');
+      if (input.family !== undefined && input.family !== family) throw ApiError.unprocessable('La familia debe coincidir con el tipo de producto seleccionado');
+      if (input.linkedProductId && (input.linkedProductId === productId || !await Product.findByPk(input.linkedProductId, { transaction }))) throw ApiError.unprocessable('Elige otro producto existente como relacionado');
+      if (input.presentations && !profileChanged) throw ApiError.unprocessable('La revisión conjunta de presentaciones corresponde a un cambio de tipo de producto.');
+      const variants = profileChanged ? await ProductVariant.findAll({ where: { productId }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK.UPDATE }) : [];
+      if (profileChanged) {
+        const supplied = input.presentations ?? [];
+        if (supplied.length !== variants.length || new Set(supplied.map(row => row.id)).size !== supplied.length || supplied.some(row => !variants.some(variant => variant.id === row.id))) {
+          throw ApiError.unprocessable('Revisa y confirma todas las presentaciones al cambiar el tipo de producto.');
+        }
+        for (const variant of variants) {
+          const next = supplied.find(row => row.id === variant.id)!;
+          if (next.expectedVersion !== variant.version) throw ApiError.conflict('Una presentación cambió. Actualiza la ficha antes de guardar la categoría.');
+          if (!next.name?.trim() || next.name.trim().length < 2 || next.name.trim().length > 80 || !Number.isFinite(next.basePrice) || next.basePrice <= 0 || !next.presentationJson) throw ApiError.unprocessable('Completa el nombre, precio y contenido de cada presentación.');
+          validatePresentation(productProfile, next.presentationJson, next.saleFormat !== undefined ? next.saleFormat : variant.saleFormat);
+          const format = next.saleFormat !== undefined ? next.saleFormat : variant.saleFormat;
+          const content = presentationContent(productProfile, next.presentationJson, format);
+          assertSaleContent(format, content.servingSize, content.servingUnit);
+        }
+      }
+      if (input.preparationMode === 'READY_STOCK' && product.preparationMode !== 'READY_STOCK' && product.type !== 'FIXED') throw ApiError.unprocessable('Los productos listos para venta se ofrecen sin personalización');
+      if (family !== 'CAKE' || input.preparationMode === 'READY_STOCK' && product.preparationMode !== 'READY_STOCK') {
+        const profile = await CakeProductProfile.findByPk(productId, { transaction });
+        if (profile?.saleMode === 'ADVANCED' || profile?.customServingsJson?.enabled) throw ApiError.unprocessable('Desactiva las porciones libres o el diseño por cotización antes de cambiar la familia o vender esta torta como producto preparado');
+      }
+      const before = {
+        name: product.name,
+        description: product.description,
+        categoryId: product.categoryId,
+        family: product.family,
+        productProfile: product.productProfile,
+        preparationMode: product.preparationMode,
+        isFeatured: product.isFeatured,
+        ...(profileChanged ? { presentations: variants.map(variant => ({ id: variant.id, name: variant.name, basePrice: variant.basePrice, presentationJson: variant.presentationJson })) } : {}),
+      };
 
-    if (input.name !== undefined) product.name = input.name;
-    if (input.description !== undefined) product.description = input.description;
-    if (input.categoryId !== undefined) product.categoryId = input.categoryId;
-    if (input.family !== undefined) product.family = input.family;
-    if (input.preparationMode !== undefined) product.preparationMode = input.preparationMode;
-    if (input.isFeatured !== undefined) product.isFeatured = input.isFeatured;
-    if (input.imageUrl !== undefined) product.imageUrl = input.imageUrl;
-    if (input.imageAlt !== undefined) product.imageAlt = input.imageAlt;
-    product.version += 1;
+      if (profileChanged) {
+        for (const variant of variants) {
+          const next = input.presentations!.find(row => row.id === variant.id)!;
+          const format = next.saleFormat !== undefined ? next.saleFormat : variant.saleFormat;
+          await variant.update({ name: next.name.trim(), basePrice: next.basePrice, saleFormat: format,
+            presentationJson: next.presentationJson, ...presentationContent(productProfile, next.presentationJson, format), version: variant.version + 1 }, { transaction });
+        }
+        // Se conservan las líneas y tiempos para revisarlos; no se autoriza su uso anterior.
+        if (variants.length) await Recipe.update({ isActive: false }, { where: { variantId: { [Op.in]: variants.map(row => row.id) } }, transaction });
+        if ((input.preparationMode ?? product.preparationMode) !== 'READY_STOCK') await CakeProductProfile.update({ isActive: false }, { where: { productId }, transaction });
+      }
 
-    await product.save();
-    return { product, before };
+      if (input.name !== undefined) product.name = input.name;
+      if (input.description !== undefined) product.description = input.description;
+      if (input.categoryId !== undefined) product.categoryId = input.categoryId;
+      product.family = family;
+      product.productProfile = productProfile;
+      if (product.customerDetailsJson) product.customerDetailsJson = customerDetailsFor({ family, preparationMode: input.preparationMode ?? product.preparationMode, customerDetailsJson: product.customerDetailsJson });
+      if (input.linkedProductId !== undefined) product.linkedProductId = input.linkedProductId;
+      if (input.preparationMode !== undefined) product.preparationMode = input.preparationMode;
+      if (input.isFeatured !== undefined) product.isFeatured = input.isFeatured;
+      if (input.imageUrl !== undefined) product.imageUrl = input.imageUrl;
+      if (input.imageAlt !== undefined) product.imageAlt = input.imageAlt;
+      product.version += 1;
+
+      await product.save({ transaction });
+      return { product, before };
+    });
   },
 
   /** Publicar / despublicar. Permiso aparte: no todo el que edita puede publicar. */
@@ -336,46 +453,63 @@ export const catalogAdminService = {
       throw ApiError.unprocessable('Activa al menos una presentación con precio antes de publicar el producto');
     }
 
-    if (status === PRODUCT_STATUS.ACTIVE && await CakeProductProfile.findByPk(productId)) {
-      const profile = await CakeProductProfile.findByPk(productId);
+    if (status === PRODUCT_STATUS.ACTIVE) {
+      const category = await Category.findByPk(product.categoryId);
+      if (!category || !category.isActive) throw ApiError.unprocessable('Elige una categoría activa antes de publicar el producto');
+      validateCategoryProfile(category, profileFor(product));
+    }
+
+    const preparationProfile = status === PRODUCT_STATUS.ACTIVE ? await CakeProductProfile.findByPk(productId) : null;
+    if (status === PRODUCT_STATUS.ACTIVE && product.preparationMode === 'READY_STOCK' && !preparationProfile) {
+      throw ApiError.unprocessable('Completa el perfil de preparación y las conexiones de Inventario antes de publicar este producto preparado.');
+    }
+    if (status === PRODUCT_STATUS.ACTIVE && preparationProfile) {
+      const profile = preparationProfile;
       if (!profile?.isActive || (product.preparationMode !== 'READY_STOCK' && !Object.values(profile.baseEffortJson ?? {}).some((minutes) => Number(minutes) > 0))) {
         throw ApiError.unprocessable('Configura las reglas y tiempos de producción antes de publicar este producto');
       }
-      if (product.preparationMode === 'READY_STOCK' && profile.saleMode !== 'STANDARD') throw ApiError.unprocessable('Los productos listos para venta no admiten personalización');
+      if (product.preparationMode === 'READY_STOCK' && profile.saleMode !== 'STANDARD' && profile.saleMode !== 'SEMI_CUSTOM') throw ApiError.unprocessable('Los productos preparados admiten composiciones de surtido; no diseño por cotización');
+      if (product.preparationMode === 'READY_STOCK' && profile.saleMode === 'SEMI_CUSTOM' && !product.catalogOptionsManaged) throw ApiError.unprocessable('Configura los surtidos de productos preparados desde Opciones del cliente');
       const variants = await ProductVariant.findAll({ where: { productId, isActive: true } });
       if (!variants.length) throw ApiError.unprocessable('La torta necesita una presentacion activa');
       for (const variant of variants) {
+        validatePresentation(profileFor(product), variant.presentationJson, variant.saleFormat);
+        const assortment = product.preparationMode === 'READY_STOCK' && product.type === 'CUSTOMIZABLE' ? await assortmentFor(productId, variant.id) : null;
+        if (assortment) {
+          if (!assortment.ready) throw ApiError.unprocessable(`Completa las variedades del surtido ${variant.name}`);
+          continue;
+        }
         const recipe = await Recipe.findOne({ where: { variantId: variant.id, isActive: true } });
         if (!recipe || !await RecipeItem.count({ where: { recipeId: recipe.id } })) {
-          throw ApiError.unprocessable(`Completa la receta de ${variant.name} antes de publicar`);
+          throw ApiError.unprocessable(product.preparationMode === 'READY_STOCK'
+            ? `Conecta las existencias de la presentación «${variant.name}» con su producto terminado en esta ficha de Catálogo antes de publicar`
+            : `Completa la receta de ${variant.name} antes de publicar`);
         }
         if (product.preparationMode === 'READY_STOCK') {
-          await assertFinishedRecipe(recipe.id);
+          await assertFinishedRecipe(recipe.id, Number(recipe.yieldQuantity ?? 1));
         }
       }
+      if (profile.customServingsJson?.enabled) await resolveCakeCustomServings(productId, profile.customServingsJson.baseVariantId!, profile.customServingsJson.minServings);
       if (profile.saleMode === 'SEMI_CUSTOM') {
         const links = await ProductCustomizationGroup.findAll({ where: { productId, isActive: true }, attributes: ['groupId', 'minSelectionOverride'] });
         if (!links.length) throw ApiError.unprocessable('Conecta al menos un grupo de opciones antes de publicar esta torta personalizable');
         for (const link of links) {
           const group = await CustomizationGroup.findOne({ where: { id: link.groupId, isActive: true } });
-          const activeOptions = await CustomizationOption.count({ where: { groupId: link.groupId, status: 'ACTIVE' } });
-          if (!group || activeOptions < Math.max(1, link.minSelectionOverride ?? group.minSelection)) {
+          if (product.preparationMode === 'READY_STOCK' && !group?.code.startsWith('CAT-A-')) throw ApiError.unprocessable('Los productos preparados solo admiten grupos de surtido');
+          const activeOptions = await CustomizationOption.findAll({ where: { groupId: link.groupId, status: 'ACTIVE' }, attributes: ['maxPerItem'] });
+          if (!group || !activeOptions.length || activeOptions.reduce((total, option) => total + option.maxPerItem, 0) < Math.max(1, link.minSelectionOverride ?? group.minSelection)) {
             throw ApiError.unprocessable('Cada grupo de la torta necesita suficientes opciones activas antes de publicar');
           }
         }
       }
-      const foodInfo = await refreshCakeAllergens(productId);
-      if (!foodInfo.complete) {
-        throw ApiError.unprocessable(foodInfo.missingItems.length
-          ? `Clasifica los alérgenos de estos insumos en Inventario antes de publicar: ${foodInfo.missingItems.join(', ')}`
-          : 'Completa la información de alérgenos de los insumos y opciones antes de publicar');
-      }
-      await product.reload();
+      // La publicación depende de la receta, los tiempos y la disponibilidad.
+      // La clasificación opcional de ingredientes no bloquea la venta.
     }
 
+    const [updated] = await Product.update({ status, version: product.version + 1 }, { where: { id: productId, version: product.version } });
+    if (!updated) throw ApiError.conflict('El producto cambió durante la revisión. Actualiza la ficha antes de publicarlo.');
     product.status = status;
     product.version += 1;
-    await product.save();
 
     return { product, before };
   },
@@ -442,64 +576,101 @@ export const catalogAdminService = {
   /** PRECIO: cambio sensible, siempre auditado (RN-021). */
   async updateVariant(
     variantId: number,
-    input: { name?: string; basePrice?: number; servingSize?: number | null; servingUnit?: string; isActive?: boolean; expectedVersion?: number },
+    input: { name?: string; basePrice?: number; servingSize?: number | null; servingUnit?: string; saleFormat?: SaleFormat | null; presentationJson?: Presentation | null; isActive?: boolean; expectedVersion?: number },
   ) {
-    const variant = await ProductVariant.findByPk(variantId);
-    if (!variant) throw ApiError.notFound('Variante no encontrada');
-    if (input.expectedVersion !== undefined && variant.version !== input.expectedVersion)
-      throw ApiError.conflict('La presentación cambió. Actualiza la ficha antes de guardar.');
+    return sequelize.transaction(async transaction => {
+      const variant = await ProductVariant.findByPk(variantId, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!variant) throw ApiError.notFound('Variante no encontrada');
+      if (input.expectedVersion !== undefined && variant.version !== input.expectedVersion)
+        throw ApiError.conflict('La presentación cambió. Actualiza la ficha antes de guardar.');
 
-    if ((input.servingSize !== undefined && input.servingSize !== Number(variant.servingSize)) || (input.servingUnit !== undefined && input.servingUnit !== variant.servingUnit)) {
-      const product = await catalogAdminService.getProductOrFail(variant.productId);
-      const cakeProfile = await CakeProductProfile.findOne({ where: { productId: product.id, isActive: true } });
-      if (product.status === PRODUCT_STATUS.ACTIVE && cakeProfile && variant.isActive) {
-        throw ApiError.unprocessable('Desactiva primero esta presentación y actualiza su receta antes de cambiar las porciones');
+      const effectivePresentation = input.presentationJson !== undefined ? input.presentationJson : variant.presentationJson;
+      if (effectivePresentation && (input.presentationJson !== undefined || input.saleFormat !== undefined)) {
+        const owner = await Product.findByPk(variant.productId, { transaction });
+        if (!owner) throw ApiError.notFound('Producto no encontrado');
+        const effectiveFormat = input.saleFormat !== undefined ? input.saleFormat : variant.saleFormat;
+        validatePresentation(profileFor(owner), effectivePresentation, effectiveFormat);
+        Object.assign(input, presentationContent(profileFor(owner), effectivePresentation, effectiveFormat));
       }
-    }
 
-    if (input.isActive !== undefined && input.isActive !== variant.isActive) {
-      const product = await catalogAdminService.getProductOrFail(variant.productId);
-      if (product.status === PRODUCT_STATUS.ACTIVE
-        && input.isActive === false
-        && await ProductVariant.count({ where: { productId: variant.productId, isActive: true } }) <= 1) {
-        throw ApiError.unprocessable('Retira primero el producto o activa otra presentación antes de desactivar la última');
-      }
-      if (product.status === PRODUCT_STATUS.ACTIVE && input.isActive === true
-        && await CakeProductProfile.findOne({ where: { productId: product.id, isActive: true } })) {
-        const recipe = await Recipe.findOne({ where: { variantId, isActive: true } });
-        if (!recipe || !await RecipeItem.count({ where: { recipeId: recipe.id } })) {
-          throw ApiError.unprocessable('Completa la receta de esta presentación en Producción de tortas antes de activarla');
+      const format = input.saleFormat !== undefined ? input.saleFormat : variant.saleFormat;
+      assertSaleContent(format, input.servingSize !== undefined ? input.servingSize : variant.servingSize, input.servingUnit ?? variant.servingUnit);
+      if ((input.servingSize !== undefined && input.servingSize !== Number(variant.servingSize)) || (input.servingUnit !== undefined && input.servingUnit !== variant.servingUnit)
+        || (input.saleFormat !== undefined && input.saleFormat !== (variant.saleFormat ?? null))
+        || (input.presentationJson !== undefined && JSON.stringify(input.presentationJson) !== JSON.stringify(variant.presentationJson))) {
+        const product = await Product.findByPk(variant.productId, { transaction, lock: transaction.LOCK.UPDATE });
+        if (!product) throw ApiError.notFound('Producto no encontrado');
+        const cakeProfile = await CakeProductProfile.findOne({ where: { productId: product.id, isActive: true }, transaction });
+        if (product.preparationMode === 'READY_STOCK') {
+          // El contenido cambia la equivalencia; conservar las líneas permite revisarla
+          // sin autorizar descuentos de stock con una configuración anterior.
+          await Recipe.update({ isActive: false }, { where: { variantId }, transaction });
+          await product.update({
+            status: product.status === PRODUCT_STATUS.ACTIVE && (variant.isActive || input.isActive === true) ? PRODUCT_STATUS.INACTIVE : product.status,
+            version: product.version + 1,
+          }, { transaction });
+        } else if (product.family === 'CAKE' && product.status === PRODUCT_STATUS.ACTIVE && cakeProfile && variant.isActive) {
+          throw ApiError.unprocessable('Desactiva primero esta presentación y actualiza su receta antes de cambiar las porciones');
         }
-        if (product.preparationMode === 'READY_STOCK') await assertFinishedRecipe(recipe.id);
       }
-    }
 
-    const before = {
-      name: variant.name,
-      basePrice: Number(variant.basePrice),
-      servingSize: variant.servingSize === null ? null : Number(variant.servingSize),
-      isActive: variant.isActive,
-    };
+      if (input.isActive !== undefined && input.isActive !== variant.isActive) {
+        const product = await Product.findByPk(variant.productId, { transaction, lock: transaction.LOCK.UPDATE });
+        if (!product) throw ApiError.notFound('Producto no encontrado');
+        if (product.status === PRODUCT_STATUS.ACTIVE
+          && input.isActive === false
+          && await ProductVariant.count({ where: { productId: variant.productId, isActive: true }, transaction }) <= 1) {
+          throw ApiError.unprocessable('Retira primero el producto o activa otra presentación antes de desactivar la última');
+        }
+        if (product.status === PRODUCT_STATUS.ACTIVE && input.isActive === true
+          && await CakeProductProfile.findOne({ where: { productId: product.id, isActive: true }, transaction })) {
+          const assortment = product.preparationMode === 'READY_STOCK' && product.type === 'CUSTOMIZABLE' ? await assortmentFor(product.id, variantId, undefined, transaction) : null;
+          if (assortment) {
+            if (!assortment.ready) throw ApiError.unprocessable('Completa las variedades de este surtido antes de activar su presentación');
+          } else {
+            const recipe = await Recipe.findOne({ where: { variantId, isActive: true }, transaction });
+            if (!recipe || !await RecipeItem.count({ where: { recipeId: recipe.id }, transaction })) {
+              throw ApiError.unprocessable(product.preparationMode === 'READY_STOCK'
+                ? 'Conecta las existencias de esta presentación con su producto terminado en esta ficha de Catálogo antes de activarla'
+                : 'Completa la receta de esta presentación en Producción de tortas antes de activarla');
+            }
+            if (product.preparationMode === 'READY_STOCK') await assertFinishedRecipe(recipe.id, Number(recipe.yieldQuantity ?? 1), transaction);
+          }
+        }
+      }
 
-    if (input.name !== undefined) variant.name = input.name;
-    if (input.basePrice !== undefined) variant.basePrice = input.basePrice;
-    if (input.servingSize !== undefined) {
-      variant.servingSize = input.servingSize;
-    }
-    if (input.servingUnit !== undefined) variant.servingUnit = input.servingUnit;
-    if (input.isActive !== undefined) variant.isActive = input.isActive;
-    variant.version += 1;
+      const before = {
+        name: variant.name,
+        basePrice: Number(variant.basePrice),
+        servingSize: variant.servingSize === null ? null : Number(variant.servingSize),
+        servingUnit: variant.servingUnit,
+        saleFormat: variant.saleFormat,
+        isActive: variant.isActive,
+      };
 
-    await variant.save();
-    if (input.isActive !== undefined && input.isActive !== before.isActive
-      && await CakeProductProfile.findByPk(variant.productId)) {
-      await refreshCakeAllergens(variant.productId);
-    }
-    return { variant, before };
+      if (input.name !== undefined) variant.name = input.name;
+      if (input.basePrice !== undefined) variant.basePrice = input.basePrice;
+      if (input.servingSize !== undefined) {
+        variant.servingSize = input.servingSize;
+      }
+      if (input.servingUnit !== undefined) variant.servingUnit = input.servingUnit;
+      if (input.saleFormat !== undefined) variant.saleFormat = input.saleFormat;
+      if (input.presentationJson !== undefined) variant.presentationJson = input.presentationJson;
+      if (input.isActive !== undefined) variant.isActive = input.isActive;
+      variant.version += 1;
+
+      await variant.save({ transaction });
+      return { variant, before };
+    });
   },
 
-  async addVariant(productId: number, input: { name: string; basePrice: number; servingSize?: number | null; servingUnit?: string }) {
+  async addVariant(productId: number, input: { name: string; basePrice: number; servingSize?: number | null; servingUnit?: string; saleFormat?: SaleFormat | null; presentationJson?: Presentation | null }) {
+    if (!input.presentationJson) assertSaleContent(input.saleFormat, input.servingSize, input.servingUnit);
     const product = await catalogAdminService.getProductOrFail(productId);
+
+    validatePresentation(profileFor(product), input.presentationJson, input.saleFormat);
+    if (input.presentationJson) Object.assign(input, presentationContent(profileFor(product), input.presentationJson, input.saleFormat));
+    assertSaleContent(input.saleFormat, input.servingSize, input.servingUnit);
 
     const count = await ProductVariant.count({ where: { productId } });
     const needsRecipeFirst = product.status === PRODUCT_STATUS.ACTIVE
@@ -515,8 +686,10 @@ export const catalogAdminService = {
           basePrice: input.basePrice,
           isDefault: count === 0,
           isActive: !needsRecipeFirst,
-          servingSize: input.servingSize ?? null,
+          servingSize: input.servingSize ?? (isCake ? null : 1),
           servingUnit: input.servingUnit ?? (isCake ? 'porciones' : 'unidades'),
+          saleFormat: input.saleFormat ?? null,
+          presentationJson: input.presentationJson ?? null,
         },
         { transaction },
       );
@@ -525,92 +698,12 @@ export const catalogAdminService = {
     });
   },
 
-  /** Alergenos declarados del producto (RN-009: el sistema informa, no garantiza). */
-  async setAllergens(productId: number, allergenIds: number[]) {
-    const product = await catalogAdminService.getProductOrFail(productId);
-    if (await CakeProductProfile.findByPk(productId)) {
-      throw ApiError.unprocessable('Los alérgenos de las tortas se calculan desde Inventario y Constructor');
-    }
-    const available = await Allergen.findAll({ attributes: ['id', 'code'] });
-    if (!available.length) throw ApiError.unprocessable('No hay opciones de alérgenos configuradas para revisar');
-    const validIds = new Set(available.map((row) => row.id));
-    if (new Set(allergenIds).size !== allergenIds.length || allergenIds.some((id) => !validIds.has(id))) {
-      throw ApiError.unprocessable('La selección contiene alérgenos repetidos o inexistentes');
-    }
-
-    // En una torta personalizable, los alergenos declarados en las opciones
-    // activas forman parte del consolidado del producto. El equipo sigue
-    // confirmando la receta base y el contacto cruzado, pero no puede olvidar
-    // una opcion que ya fue revisada en Constructor.
-    let consolidatedIds = [...allergenIds];
-    if (product.type === PRODUCT_TYPE.CUSTOMIZABLE) {
-      const links = await ProductCustomizationGroup.findAll({
-        where: { productId, isActive: true },
-        attributes: ['groupId'],
-      });
-      const groupIds = [...new Set(links.map((link) => link.groupId))];
-      if (groupIds.length > 0) {
-        const options = await CustomizationOption.findAll({
-          where: { groupId: { [Op.in]: groupIds }, status: 'ACTIVE' },
-          attributes: ['allergens'],
-        });
-        const optionCodes = new Set(
-          options.flatMap((option) => (Array.isArray(option.allergens) ? option.allergens : [])),
-        );
-        const optionIds = available
-          .filter((allergen) => optionCodes.has(allergen.code))
-          .map((allergen) => allergen.id);
-        consolidatedIds = [...new Set([...consolidatedIds, ...optionIds])];
-      }
-    }
-
-    const before = (await ProductAllergen.findAll({ where: { productId } })).map(
-      (row) => row.allergenId,
-    );
-
-    await sequelize.transaction(async (transaction) => {
-      await ProductAllergen.destroy({ where: { productId }, transaction });
-      if (before.length !== consolidatedIds.length || before.some((id) => !consolidatedIds.includes(id))) {
-        await ProductDietaryTag.destroy({ where: { productId }, transaction });
-      }
-
-      for (const allergenId of consolidatedIds) {
-        await ProductAllergen.create(
-          { productId, allergenId, level: 'CONTAINS' },
-          { transaction },
-        );
-      }
-      product.allergensReviewedAt = new Date();
-      await product.save({ transaction });
-    });
-
-    return { before, after: consolidatedIds };
-  },
-
   /** Etiquetas dietarias: alimentan los filtros del menu. */
   async setDietaryTags(productId: number, tagIds: number[]) {
-    const product = await catalogAdminService.getProductOrFail(productId);
     const available = await DietaryTag.findAll({ attributes: ['id'] });
     const validIds = new Set(available.map((row) => row.id));
     if (new Set(tagIds).size !== tagIds.length || tagIds.some((id) => !validIds.has(id))) {
       throw ApiError.unprocessable('La selección contiene etiquetas repetidas o inexistentes');
-    }
-    if (tagIds.length && !product.allergensReviewedAt) {
-      throw ApiError.unprocessable('Revisa primero los alérgenos de la receta antes de declarar características dietarias');
-    }
-    if (tagIds.length) {
-      const [tags, links] = await Promise.all([
-        DietaryTag.findAll({ where: { id: { [Op.in]: tagIds } }, attributes: ['code'] }),
-        ProductAllergen.findAll({ where: { productId }, attributes: ['allergenId'] }),
-      ]);
-      const allergens = links.length ? await Allergen.findAll({ where: { id: { [Op.in]: links.map((link) => link.allergenId) } }, attributes: ['code'] }) : [];
-      const codes = new Set(allergens.map((row) => row.code));
-      const claims = new Set(tags.map((row) => row.code));
-      if ((claims.has('sin-gluten') && codes.has('gluten'))
-        || (claims.has('vegano') && ['lacteos', 'huevo', 'pescado', 'mariscos'].some((code) => codes.has(code)))
-        || (claims.has('vegetariano') && ['pescado', 'mariscos'].some((code) => codes.has(code)))) {
-        throw ApiError.unprocessable('Las etiquetas elegidas contradicen los alérgenos declarados');
-      }
     }
 
     const before = (await ProductDietaryTag.findAll({ where: { productId } })).map(
@@ -711,7 +804,8 @@ export const catalogAdminService = {
     }));
   },
 
-  async createCategory(input: { name: string; sortOrder?: number; imageUrl?: string | null; isActive?: boolean }) {
+  async createCategory(input: { name: string; family: ProductFamily; productProfile?: ProductProfile; sortOrder?: number; imageUrl?: string | null; isActive?: boolean }) {
+    if (input.productProfile && input.family !== PROFILE_FAMILIES[input.productProfile]) throw ApiError.unprocessable('La familia debe coincidir con el tipo de producto de la categoría');
     const name = input.name.trim();
     const slug = slugify(name);
     if (!slug) throw ApiError.badRequest('El nombre de la categoria no es valido');
@@ -722,6 +816,8 @@ export const catalogAdminService = {
     return Category.create({
       name,
       slug,
+      family: input.productProfile ? PROFILE_FAMILIES[input.productProfile] : input.family,
+      productProfile: input.productProfile ?? profileFor({ family: input.family }),
       sortOrder: input.sortOrder ?? 0,
       parentId: null,
       description: null,
@@ -730,11 +826,18 @@ export const catalogAdminService = {
     });
   },
 
-  async updateCategory(categoryId: number, input: { name?: string; isActive?: boolean; sortOrder?: number; imageUrl?: string | null; expectedVersion?: number }) {
+  async updateCategory(categoryId: number, input: { name?: string; family?: ProductFamily; productProfile?: ProductProfile; isActive?: boolean; sortOrder?: number; imageUrl?: string | null; expectedVersion?: number }) {
     const category = await Category.findByPk(categoryId);
     if (!category) throw ApiError.notFound('Categoria no encontrada');
     if (input.expectedVersion !== undefined && category.version !== input.expectedVersion)
       throw ApiError.conflict('La categoría cambió. Actualiza la pantalla antes de guardar.');
+
+    const nextProfile = input.productProfile ?? (input.family !== undefined && input.family !== category.family ? profileFor({ family: input.family }) : profileFor(category));
+    if (input.family !== undefined && input.family !== PROFILE_FAMILIES[nextProfile]) throw ApiError.unprocessable('La familia debe coincidir con el tipo de producto de la categoría');
+    if (nextProfile !== profileFor(category)) {
+      const products = await Product.findAll({ where: { categoryId }, attributes: ['productProfile', 'family'], paranoid: false });
+      if (products.some(product => profileFor(product) !== nextProfile)) throw ApiError.unprocessable('Esta categoría contiene productos de otro tipo. Muévelos a una categoría compatible antes de cambiar su tipo.');
+    }
 
     if (input.name !== undefined) {
       const name = input.name.trim();
@@ -746,6 +849,10 @@ export const catalogAdminService = {
       if (existing) throw ApiError.conflict('Ya existe una categoria con ese nombre');
       category.name = name;
       category.slug = slug;
+    }
+    if (input.family !== undefined || input.productProfile !== undefined) {
+      category.productProfile = nextProfile;
+      category.family = PROFILE_FAMILIES[nextProfile];
     }
     if (input.isActive !== undefined) category.isActive = input.isActive;
     if (input.sortOrder !== undefined) category.sortOrder = input.sortOrder;

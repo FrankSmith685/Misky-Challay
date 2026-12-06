@@ -32,11 +32,9 @@ export const printKitchenTicket = (ticket: KitchenTicket): void => {
     const customizations = item.customizations.map((row) =>
       `<li>${escapeHtml(row.group)}: ${escapeHtml(row.option)}${row.quantity > 1 ? ` ×${row.quantity}` : ''}</li>`,
     ).join('');
-    const allergens = item.allergens?.length
-      ? `<p class="alert">ALÉRGENOS: ${escapeHtml(item.allergens.join(', '))}</p>` : '';
     const instruction = item.specialInstructions
       ? `<p class="note">NOTA: ${escapeHtml(item.specialInstructions)}</p>` : '';
-    return `<section><h2>${item.quantity} × ${escapeHtml(item.name)}</h2>${customizations ? `<ul>${customizations}</ul>` : ''}${allergens}${instruction}</section>`;
+    return `<section><h2>${item.quantity} × ${escapeHtml(item.name)}</h2>${customizations ? `<ul>${customizations}</ul>` : ''}${instruction}</section>`;
   }).join('');
 
   document_.open();

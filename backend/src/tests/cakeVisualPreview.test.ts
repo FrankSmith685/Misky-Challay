@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ApiError } from '@shared/errors/ApiError';
 import { cakeVisualPreviewPrompt, cakeVisualPreviewSchema, createCakeVisualPreviewService } from '../modules/cakes/cakeVisualPreview';
+import { cakeVisualPreviewQuota } from '../modules/cakes/cakeVisualPreviewQuota';
 
 const recipe = { flavor: 'Chocolate', filling: 'Manjar', addons: '2 alfajores', description: 'Flores pequeñas', diameterCm: 18, servings: 14 };
 const image = { dataUrl: 'data:image/png;base64,dGVzdA==', mimeType: 'image/png' as const };
@@ -38,6 +39,28 @@ test('una receta simultánea comparte llamada y reutiliza su imagen terminada', 
   assert.deepEqual(await second, image);
   assert.deepEqual(await service.generate(recipe), image);
   assert.equal(calls, 1);
+});
+
+test('generar otra imagen con el mismo texto sí pide una propuesta nueva', async () => {
+  let calls = 0;
+  const service = createCakeVisualPreviewService(async (_prompt, reference) => {
+    assert.equal(reference, undefined);
+    return { ...image, dataUrl: image.dataUrl + ++calls };
+  });
+  const first = await service.generate(recipe);
+  const next = await service.generate(recipe, true);
+  assert.notEqual(next.dataUrl, first.dataUrl);
+  assert.deepEqual(await service.generate(recipe), next);
+  assert.equal(calls, 2);
+});
+
+test('el cupo diario muestra tres intentos y la próxima medianoche de Lima', () => {
+  assert.deepEqual(cakeVisualPreviewQuota(3, new Date('2026-12-04T04:59:59Z')), {
+    dailyLimit: 3, remaining: 0, resetsAt: '2026-12-04T05:00:00.000Z',
+  });
+  assert.deepEqual(cakeVisualPreviewQuota(0, new Date('2026-12-04T05:00:00Z')), {
+    dailyLimit: 3, remaining: 3, resetsAt: '2026-12-05T05:00:00.000Z',
+  });
 });
 
 test('personaliza el cumpleaños con nombre y edad incluso si la foto no tiene letras', () => {

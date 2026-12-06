@@ -1,9 +1,11 @@
+import { Table, Tbody, Td, Th, Thead, Tr } from '@components/ui/Table';
 import { useLiveRefresh } from '@services/realtime';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Calculator, CreditCard, ReceiptText, RefreshCw, Search, ShoppingBag, Wallet } from 'lucide-react';
+import { Calculator, ReceiptText, RefreshCw, ShoppingBag, Wallet } from 'lucide-react';
 import toast from '@components/mui/MuiToast';
 import { Button } from '@components/ui/Button';
 import { Card } from '@components/ui/Card';
+import { ListToolbar, ListToolbarCheckbox, ListToolbarSelect } from '@components/ui/ListToolbar';
 import { Pagination } from '@components/ui/Pagination';
 import { formatCurrency } from '@lib/format';
 import { getApiErrorMessage } from '@services/api/client';
@@ -12,7 +14,6 @@ import { cakesApi, type CakeFinanceReport } from '../cakes.service';
 type Mode = 'expense' | 'supplier' | 'fee' | 'platform';
 type EntryKind = 'all' | 'BUSINESS_EXPENSE' | 'SUPPLIER_PAYMENT' | 'PAYMENT_FEE';
 
-const PAGE_SIZE = 8;
 const CATEGORY_LABELS: Record<string, string> = {
   LABOR: 'Mano de obra', PACKAGING: 'Empaque', UTILITIES: 'Servicios',
   RENT: 'Alquiler', DELIVERY: 'Reparto', MARKETING: 'Marketing',
@@ -70,6 +71,8 @@ export const CakeFinanceBoard = ({ branchId }: { branchId: number | null }) => {
   const [entryKind, setEntryKind] = useState<EntryKind>('all');
   const [entryQuery, setEntryQuery] = useState('');
   const [ordersPage, setOrdersPage] = useState(1);
+  const [ordersPageSize, setOrdersPageSize] = useState(10);
+  const [entriesPageSize, setEntriesPageSize] = useState(10);
   const [entriesPage, setEntriesPage] = useState(1);
   const requestId = useRef(0);
   const formRef = useRef<HTMLDivElement>(null);
@@ -106,13 +109,13 @@ export const CakeFinanceBoard = ({ branchId }: { branchId: number | null }) => {
   const filteredEntries = useMemo(() => (report?.entries ?? []).filter((entry) =>
     (entryKind === 'all' || entry.kind === entryKind) &&
     entry.reference.toLowerCase().includes(entryQuery.trim().toLowerCase())), [report, entryKind, entryQuery]);
-  const ordersTotalPages = Math.max(1, Math.ceil(filteredOrders.length / PAGE_SIZE));
-  const entriesTotalPages = Math.max(1, Math.ceil(filteredEntries.length / PAGE_SIZE));
-  const visibleOrders = filteredOrders.slice((ordersPage - 1) * PAGE_SIZE, ordersPage * PAGE_SIZE);
-  const visibleEntries = filteredEntries.slice((entriesPage - 1) * PAGE_SIZE, entriesPage * PAGE_SIZE);
+  const ordersTotalPages = Math.max(1, Math.ceil(filteredOrders.length / ordersPageSize));
+  const entriesTotalPages = Math.max(1, Math.ceil(filteredEntries.length / entriesPageSize));
+  const visibleOrders = filteredOrders.slice((ordersPage - 1) * ordersPageSize, ordersPage * ordersPageSize);
+  const visibleEntries = filteredEntries.slice((entriesPage - 1) * entriesPageSize, entriesPage * entriesPageSize);
 
-  useEffect(() => { setOrdersPage(1); }, [orderQuery, onlyIncomplete, report]);
-  useEffect(() => { setEntriesPage(1); }, [entryKind, entryQuery, report]);
+  useEffect(() => { setOrdersPage(1); }, [orderQuery, onlyIncomplete, ordersPageSize, report]);
+  useEffect(() => { setEntriesPage(1); }, [entryKind, entryQuery, entriesPageSize, report]);
 
   const applyPeriod = () => {
     if (draftFrom && draftTo && draftFrom > draftTo) {
@@ -183,7 +186,7 @@ export const CakeFinanceBoard = ({ branchId }: { branchId: number | null }) => {
         <div className="flex items-start gap-3">
           <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white text-brand-700 shadow-sm"><Calculator className="size-5" /></span>
           <div className="min-w-0">
-            <p className="text-[11px] font-black uppercase tracking-[.14em] text-brand-700">Costos y pagos</p>
+            <p className="text-label font-black uppercase tracking-[.14em] text-brand-700">Costos y pagos</p>
             <h2 className="mt-1 text-lg font-black text-ink">¿Cuánto deja cada torta y qué pagos faltan?</h2>
             <p className="mt-1 max-w-3xl text-sm leading-6 text-ink-muted">Aquí comparas las ventas cobradas con insumos, gastos, tarifas y comisión. También registras pagos a proveedores y consultas su saldo. Las cifras se recalculan con los movimientos guardados.</p>
           </div>
@@ -242,7 +245,7 @@ export const CakeFinanceBoard = ({ branchId }: { branchId: number | null }) => {
         </Card>
       </div>
 
-      {report.platform && <Card className="border-brand-200 bg-brand-50/60 p-5"><div className="flex items-center gap-2"><Wallet className="size-5 text-brand-700" /><h3 className="font-black text-ink">Misky Challay · vista global del superadmin</h3></div><p className="mt-1 text-xs text-ink-muted">Estas cifras reúnen todas las sucursales y se muestran separadas del resultado de la sucursal seleccionada.</p><div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{([['Comisión devengada', report.platform.earned], ['Transferencias registradas', report.platform.received], ['Gastos de plataforma', report.platform.operatingExpenses], ['Resultado estimado', report.platform.contribution]] as const).map(([label, value]) => <div key={label} className="rounded-xl border border-brand-100 bg-white p-3"><p className="text-xs text-ink-muted">{label}</p><p className="mt-1 text-lg font-black tabular-nums text-ink">{formatCurrency(value)}</p></div>)}</div></Card>}
+      {report.platform && <Card className="border-brand-200 bg-brand-50/60 p-5"><div className="flex items-center gap-2"><Wallet className="size-5 text-brand-700" /><h3 className="font-black text-ink">Plataforma · vista global del superadmin</h3></div><p className="mt-1 text-xs text-ink-muted">Estas cifras reúnen todas las sucursales. Los créditos aplicados cancelan deuda sin contarse como nuevos ingresos de dinero.</p><div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{([['Comisión devengada', report.platform.earned], ['Pagos de comisión recibidos', report.platform.received], ['Gastos de plataforma', report.platform.operatingExpenses], ['Resultado estimado', report.platform.contribution]] as const).map(([label, value]) => <div key={label} className="rounded-xl border border-brand-100 bg-white p-3"><p className="text-xs text-ink-muted">{label}</p><p className="mt-1 text-lg font-black tabular-nums text-ink">{formatCurrency(value)}</p></div>)}</div></Card>}
 
       {canRecord && <div ref={formRef} className="scroll-mt-5"><Card className="p-5">
         <div className="flex items-start gap-3"><span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-700"><ReceiptText className="size-5" /></span><div><h3 className="font-black text-ink">Registrar un movimiento</h3><p className="mt-1 text-sm text-ink-muted">Elige qué ocurrió y guarda el importe junto con la fecha y la referencia del comprobante.</p></div></div>
@@ -268,13 +271,27 @@ export const CakeFinanceBoard = ({ branchId }: { branchId: number | null }) => {
       </Card></div>}
 
       <Card className="overflow-hidden p-0">
-        <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"><div><h3 className="font-black text-ink">Resultado por pedido</h3><p className="mt-1 text-xs text-ink-muted">Revisa qué pedidos aún necesitan costos o tarifas para completar su resultado.</p></div><div className="flex flex-wrap items-center gap-3"><label className="relative"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-muted" /><span className="sr-only">Buscar pedido</span><input className={`${fieldClass} mt-0 w-full pl-9 sm:w-44`} value={orderQuery} onChange={(event) => setOrderQuery(event.target.value)} placeholder="Buscar pedido" /></label><label className="flex items-center gap-2 text-sm font-semibold text-ink"><input type="checkbox" checked={onlyIncomplete} onChange={(event) => setOnlyIncomplete(event.target.checked)} /> Por revisar{summary.incompleteOrders > 0 ? ` (${summary.incompleteOrders})` : ''}</label></div></div>
-        {filteredOrders.length > 0 ? <div className="overflow-x-auto"><table className="w-full min-w-[870px] text-left text-sm"><thead className="border-y border-line bg-surface-muted text-xs uppercase text-ink-muted"><tr><th scope="col" className="p-3">Pedido</th><th scope="col" className="p-3">Venta</th><th scope="col" className="p-3">Insumos</th><th scope="col" className="p-3">Gastos y tarifa</th><th scope="col" className="p-3">Comisión</th><th scope="col" className="p-3">Margen</th><th scope="col" className="p-3">Revisión</th></tr></thead><tbody>{visibleOrders.map((row) => { const missing = [row.missingMaterialCost ? 'Costo de insumos' : '', row.missingPaymentFee ? 'Tarifa de pago' : '', row.missingLabor ? 'Mano de obra' : '', row.missingPackaging ? 'Empaque' : '', row.mixedProducts ? 'Pedido mixto' : ''].filter(Boolean); const pendingFee = row.payments.find((payment) => payment.provider === 'mercadopago' && !payment.reconciled); return <tr key={row.orderId} className="border-b border-line align-top last:border-b-0"><td className="p-3 font-bold text-ink">{row.orderNumber}</td><td className="p-3 tabular-nums">{formatCurrency(row.revenue)}</td><td className="p-3 tabular-nums">{formatCurrency(row.materialCost)}<span className="block text-xs text-ink-muted">{row.materialCostType === 'ESTIMATED' ? 'Estimado' : 'Consumo real'}</span></td><td className="p-3 tabular-nums">{formatCurrency(row.directExpenses + row.paymentFees)}</td><td className="p-3 tabular-nums">{formatCurrency(row.platformCommission)}</td><td className="p-3 font-black tabular-nums text-ink">{formatCurrency(row.contribution)}</td><td className="p-3 text-xs"><span className={row.costsComplete ? 'font-bold text-green-700' : 'font-bold text-amber-800'}>{row.costsComplete ? 'Costos completos' : `Falta: ${missing.join(', ')}`}</span>{report.canManageFinance && !row.costsComplete && <div className="mt-2 flex flex-wrap gap-1">{row.missingLabor && <button type="button" className="font-bold text-brand-700 hover:underline" onClick={() => startRecord('expense', String(row.orderId), 'LABOR')}>Agregar mano de obra</button>}{row.missingPackaging && <button type="button" className="font-bold text-brand-700 hover:underline" onClick={() => startRecord('expense', String(row.orderId), 'PACKAGING')}>Agregar empaque</button>}{row.missingPaymentFee && pendingFee && <button type="button" className="font-bold text-brand-700 hover:underline" onClick={() => startRecord('fee', '', undefined, String(pendingFee.id))}>Conciliar tarifa</button>}</div>}</td></tr>; })}</tbody></table></div> : <div className="border-t border-line p-6 text-center text-sm text-ink-muted">{report.rows.length ? 'No hay pedidos que coincidan con estos filtros.' : 'Aún no hay pedidos de tortas cobrados para este período.'}</div>}
+        <div className="p-4 sm:p-5"><h3 className="font-black text-ink">Resultado por pedido</h3><p className="mt-1 text-xs text-ink-muted">Revisa los costos y las tarifas que faltan para completar cada resultado.</p></div>
+        <ListToolbar className="mx-4 mb-4 sm:mx-5 sm:mb-5" ariaLabel="Buscar y filtrar resultados por pedido"
+          search={{ label: 'Buscar pedido', placeholder: 'Número de pedido', value: orderQuery, onChange: (value) => { setOrderQuery(value); setOrdersPage(1); } }}
+          results={filteredOrders.length ? `Mostrando ${(ordersPage - 1) * ordersPageSize + 1}–${Math.min(ordersPage * ordersPageSize, filteredOrders.length)} de ${filteredOrders.length} pedidos` : 'No hay pedidos con estos filtros'}
+          onReset={orderQuery || onlyIncomplete ? () => { setOrderQuery(''); setOnlyIncomplete(false); setOrdersPage(1); } : undefined}
+          filters={<ListToolbarCheckbox label="Solo pedidos por revisar" checked={onlyIncomplete} onChange={(value) => { setOnlyIncomplete(value); setOrdersPage(1); }} />}>
+          <ListToolbarSelect<number> label="Por página" ariaLabel="Resultados por página" value={ordersPageSize} onChange={(value) => setOrdersPageSize(Number(value))} options={[10, 25, 50].map((value) => ({ value, label: `${value} pedidos` }))} className="sm:max-w-40" />
+        </ListToolbar>
+        {filteredOrders.length > 0 ? <div className="overflow-x-auto"><Table framed={false} className="w-full min-w-[870px] text-left text-sm"><Thead className="border-y border-line bg-surface-muted text-xs uppercase text-ink-muted"><Tr><Th scope="col" className="p-3">Pedido</Th><Th scope="col" className="p-3">Venta</Th><Th scope="col" className="p-3">Insumos</Th><Th scope="col" className="p-3">Gastos y tarifa</Th><Th scope="col" className="p-3">Comisión</Th><Th scope="col" className="p-3">Margen</Th><Th scope="col" className="p-3">Revisión</Th></Tr></Thead><Tbody>{visibleOrders.map((row) => { const missing = [row.missingMaterialCost ? 'Costo de insumos' : '', row.missingPaymentFee ? 'Tarifa de pago' : '', row.missingLabor ? 'Mano de obra' : '', row.missingPackaging ? 'Empaque' : '', row.mixedProducts ? 'Pedido mixto' : ''].filter(Boolean); const pendingFee = row.payments.find((payment) => payment.provider === 'mercadopago' && !payment.reconciled); return <Tr key={row.orderId} className="border-b border-line align-top last:border-b-0"><Td className="p-3 font-bold text-ink">{row.orderNumber}</Td><Td className="p-3 tabular-nums">{formatCurrency(row.revenue)}</Td><Td className="p-3 tabular-nums">{formatCurrency(row.materialCost)}<span className="block text-xs text-ink-muted">{row.materialCostType === 'ESTIMATED' ? 'Estimado' : 'Consumo real'}</span></Td><Td className="p-3 tabular-nums">{formatCurrency(row.directExpenses + row.paymentFees)}</Td><Td className="p-3 tabular-nums">{formatCurrency(row.platformCommission)}</Td><Td className="p-3 font-black tabular-nums text-ink">{formatCurrency(row.contribution)}</Td><Td className="p-3 text-xs"><span className={row.costsComplete ? 'font-bold text-green-700' : 'font-bold text-amber-800'}>{row.costsComplete ? 'Costos completos' : `Falta: ${missing.join(', ')}`}</span>{report.canManageFinance && !row.costsComplete && <div className="mt-2 flex flex-wrap gap-1">{row.missingLabor && <button type="button" className="font-bold text-brand-700 hover:underline" onClick={() => startRecord('expense', String(row.orderId), 'LABOR')}>Agregar mano de obra</button>}{row.missingPackaging && <button type="button" className="font-bold text-brand-700 hover:underline" onClick={() => startRecord('expense', String(row.orderId), 'PACKAGING')}>Agregar empaque</button>}{row.missingPaymentFee && pendingFee && <button type="button" className="font-bold text-brand-700 hover:underline" onClick={() => startRecord('fee', '', undefined, String(pendingFee.id))}>Conciliar tarifa</button>}</div>}</Td></Tr>; })}</Tbody></Table></div> : <div className="border-t border-line p-6 text-center text-sm text-ink-muted">{report.rows.length ? 'No hay pedidos que coincidan con estos filtros.' : 'Aún no hay pedidos de tortas cobrados para este período.'}</div>}
         {filteredOrders.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3"><p className="text-xs text-ink-muted">{filteredOrders.length} {filteredOrders.length === 1 ? 'pedido' : 'pedidos'} · página {ordersPage} de {ordersTotalPages}</p><Pagination page={ordersPage} totalPages={ordersTotalPages} onChange={setOrdersPage} /></div>}
       </Card>
 
       <Card className="overflow-hidden p-0">
-        <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"><div className="flex items-center gap-2"><CreditCard className="size-5 text-brand-700" /><div><h3 className="font-black text-ink">Movimientos registrados</h3><p className="mt-1 text-xs text-ink-muted">Comprobantes de gastos, pagos y tarifas de esta sucursal.</p></div></div><div className="flex flex-col gap-2 sm:flex-row"><label><span className="sr-only">Filtrar tipo de movimiento</span><select className={`${fieldClass} mt-0`} value={entryKind} onChange={(event) => setEntryKind(event.target.value as EntryKind)}><option value="all">Todos los movimientos</option><option value="BUSINESS_EXPENSE">Gastos</option><option value="SUPPLIER_PAYMENT">Pagos a proveedores</option><option value="PAYMENT_FEE">Tarifas de pago</option></select></label><label><span className="sr-only">Buscar referencia</span><input className={`${fieldClass} mt-0`} value={entryQuery} onChange={(event) => setEntryQuery(event.target.value)} placeholder="Buscar referencia" /></label></div></div>
+        <div className="p-4 sm:p-5"><h3 className="font-black text-ink">Movimientos registrados</h3><p className="mt-1 text-xs text-ink-muted">Comprobantes de gastos, pagos y tarifas de esta sucursal.</p></div>
+        <ListToolbar className="mx-4 mb-4 sm:mx-5 sm:mb-5" ariaLabel="Buscar y filtrar movimientos financieros"
+          search={{ label: 'Buscar referencia', placeholder: 'Referencia del comprobante', value: entryQuery, onChange: (value) => { setEntryQuery(value); setEntriesPage(1); } }}
+          results={filteredEntries.length ? `Mostrando ${(entriesPage - 1) * entriesPageSize + 1}–${Math.min(entriesPage * entriesPageSize, filteredEntries.length)} de ${filteredEntries.length} movimientos` : 'No hay movimientos con estos filtros'}
+          onReset={entryQuery || entryKind !== 'all' ? () => { setEntryQuery(''); setEntryKind('all'); setEntriesPage(1); } : undefined}>
+          <ListToolbarSelect<EntryKind> label="Tipo de movimiento" value={entryKind} onChange={(value) => { setEntryKind(value as EntryKind); setEntriesPage(1); }} options={[{ value: 'all', label: 'Todos los movimientos' }, { value: 'BUSINESS_EXPENSE', label: 'Gastos' }, { value: 'SUPPLIER_PAYMENT', label: 'Pagos a proveedores' }, { value: 'PAYMENT_FEE', label: 'Tarifas de pago' }]} />
+          <ListToolbarSelect<number> label="Por página" ariaLabel="Movimientos por página" value={entriesPageSize} onChange={(value) => setEntriesPageSize(Number(value))} options={[10, 25, 50].map((value) => ({ value, label: `${value} movimientos` }))} className="sm:max-w-40" />
+        </ListToolbar>
         {filteredEntries.length > 0 ? <div className="divide-y divide-line border-t border-line">{visibleEntries.map((entry) => <div key={entry.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm"><div className="min-w-0"><p className="font-bold text-ink">{KIND_LABELS[entry.kind] ?? entry.kind}{entry.kind === 'BUSINESS_EXPENSE' && ` · ${CATEGORY_LABELS[entry.category] ?? entry.category}`}</p><p className="mt-0.5 break-all text-xs text-ink-muted">{new Date(entry.occurredAt).toLocaleDateString('es-PE', { timeZone: 'America/Lima' })} · Ref. {entry.reference}</p></div><strong className="tabular-nums text-ink">{formatCurrency(entry.amount)}</strong></div>)}</div> : <div className="border-t border-line p-6 text-center text-sm text-ink-muted">{report.entries.length ? 'No hay movimientos que coincidan con estos filtros.' : 'Aún no hay movimientos registrados en este período.'}</div>}
         {filteredEntries.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3"><p className="text-xs text-ink-muted">{filteredEntries.length} {filteredEntries.length === 1 ? 'movimiento' : 'movimientos'} · página {entriesPage} de {entriesTotalPages}</p><Pagination page={entriesPage} totalPages={entriesTotalPages} onChange={setEntriesPage} /></div>}
       </Card>

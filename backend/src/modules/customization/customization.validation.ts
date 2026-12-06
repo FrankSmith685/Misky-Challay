@@ -33,7 +33,7 @@ export const quoteSchema = z.object({
       .array(
         z.object({
           optionId: z.coerce.number().int().positive(),
-          quantity: z.coerce.number().int().min(1).max(10).default(1),
+          quantity: z.coerce.number().int().min(1).max(1000).default(1),
         }),
       )
       .max(30)

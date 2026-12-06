@@ -1,16 +1,19 @@
+import { Table, Tbody, Td, Th, Thead, Tr } from '@components/ui/Table';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, ChefHat, CircleCheck, ClipboardList, Clock3, Eye, MapPin, ReceiptText, RefreshCw, Search, ShoppingBag, Store, Truck, WifiOff, XCircle } from 'lucide-react';
+import { AlertTriangle, BarChart3, ChefHat, ChevronDown, CircleCheck, ClipboardList, Clock3, Eye, MapPin, ReceiptText, ShoppingBag, SlidersHorizontal, Store, Truck, WifiOff, XCircle } from 'lucide-react';
 import toast from '@components/mui/MuiToast';
 import { Card } from '@components/ui/Card';
+import { Badge } from '@components/ui/Badge';
 import { Button } from '@components/ui/Button';
 import { Spinner } from '@components/ui/Spinner';
 import { Pagination } from '@components/ui/Pagination';
-import { FilterPills } from '@components/ui/FilterPills';
+import { ListToolbar, ListToolbarCheckbox, ListToolbarFilterGroup, ListToolbarSelect } from '@components/ui/ListToolbar';
+import { Input } from '@components/ui/Input';
 import { StickyActionBar } from '@components/ui/StickyActionBar';
 import { useConfirm } from '@components/ui/ConfirmDialog';
-import { PageLoader } from '@components/common/PageLoader';
-import { PageHeader } from '@components/common/PageHeader';
+import { ModuleLoader } from '@components/common/PageLoader';
+import { AdminPageHeader } from '@features/admin/components/AdminPageHeader';
 import { EmptyState } from '@components/common/EmptyState';
 import { LoadError } from '@components/common/LoadError';
 import { OrderStatusBadge } from '@features/orders/components/OrderStatusBadge';
@@ -18,6 +21,7 @@ import { ROUTES } from '@constants/routes';
 import { getApiErrorMessage } from '@services/api/client';
 import { useReceiptSettings } from '@services/businessInfo';
 import { formatCurrency, formatDate, formatRelative } from '@lib/format';
+import { cn } from '@lib/cn';
 import { useDebounce } from '@hooks/useDebounce';
 import { usePermissions } from '@hooks/usePermissions';
 import { PERM } from '@constants/permissions';
@@ -51,6 +55,8 @@ const PAYMENT_SUMMARY_LABELS: Record<string, string> = {
   FAILED: 'Cobro fallido',
   REFUND_PENDING: 'Devolución pendiente',
 };
+const PAYMENT_REVIEW_STATES = new Set(['REVIEW', 'OBSERVED', 'REFUND_PENDING']);
+const CLOSED_ORDER_STATES = new Set(['DELIVERED', 'CANCELLED', 'REFUNDED']);
 
 type OrderPeriod = 'all' | '7' | '30' | 'custom';
 const limaToday = (): string => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
@@ -73,7 +79,9 @@ const STATUS_HELP = [
  *
  * CONFIRMED no aparece a proposito: un pedido solo pasa a confirmado por un webhook
  * de pago con firma valida (RN-015). Y REFUNDED lo produce el reembolso, no un
- * cambio manual de estado.
+ * cambio manual de estado. READY y OUT_FOR_DELIVERY tampoco son cancelables desde
+ * este tablero: ya estan en entrega o recojo. Una incidencia excepcional se
+ * gestiona desde Cocina/Reparto con su motivo operativo.
  *
  * Antes esta tabla no existia: teniendo `order.update_status` no se ofrecia NINGUNA
  * transicion hacia adelante, y "Cancelar" solo se pintaba en CONFIRMED o
@@ -83,11 +91,10 @@ const CANCELLABLE_STATUSES = new Set<AdminOrderStatus>([
   'PENDING_PAYMENT',
   'CONFIRMED',
   'PREPARING',
-  'READY',
-  'OUT_FOR_DELIVERY',
 ]);
 
 const nextStepCopy = (order: AdminOrderRow, internalOnly = false): string => {
+  if (order.paymentSummary?.state === 'REFUND_PENDING') return 'Revisar la devolución del pago';
   if (order.status === 'PENDING_PAYMENT') return 'Revisar el cobro en Detalles; todavía no enviarlo a Cocina';
   if (order.status === 'CONFIRMED' && !order.kitchenTicket && order.cakeTasks?.length) {
     const pending = order.cakeTasks.filter((task) => task.status !== 'DONE');
@@ -111,23 +118,34 @@ const nextStepCopy = (order: AdminOrderRow, internalOnly = false): string => {
   return order.status === 'CANCELLED' ? 'Pedido cerrado por cancelación' : 'Pedido cerrado';
 };
 
+const isAutomaticReadyOrder = (order: AdminOrderRow): boolean =>
+  order.status === 'READY' && Boolean(order.kitchenTicket?.notes?.toLowerCase().includes('producto preparado'));
+
+const ATTENTION_LABELS = {
+  CLOSED: 'Cerrado',
+  AUTOMATIC_READY: 'Listo para entregar',
+  PRODUCTION_LATE: 'Producción atrasada',
+  PRODUCTION_BLOCKED: 'Producción bloqueada',
+  PRODUCTION_TODAY: 'Producción para hoy',
+};
+
 const attentionFor = (order: AdminOrderRow): { late: boolean; label: string } => {
-  if (['DELIVERED', 'CANCELLED', 'REFUNDED'].includes(order.status)) return { late: false, label: 'Cerrado' };
-  if (order.cakeTasks?.length) {
-    const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
-    const part = (type: string) => parts.find((entry) => entry.type === type)?.value ?? '';
-    const today = `${part('year')}-${part('month')}-${part('day')}`;
-    const pending = order.cakeTasks.filter((task) => task.status !== 'DONE');
-    if (pending.some((task) => task.workDate < today)) return { late: true, label: 'Producción atrasada' };
-    if (pending.some((task) => task.status === 'BLOCKED')) return { late: true, label: 'Producción bloqueada' };
-    if (pending.some((task) => task.workDate === today)) return { late: false, label: 'Producción para hoy' };
+  const kind = order.attention?.kind;
+  const late = order.attention?.late ?? false;
+  if (kind && kind !== 'SCHEDULED' && kind !== 'ELAPSED') {
+    return { late, label: ATTENTION_LABELS[kind] };
   }
-  if (order.serviceMode === 'SCHEDULED' && order.scheduledAt && new Date(order.scheduledAt).getTime() > Date.now()) {
-    return { late: false, label: `Programado ${formatDate(order.scheduledAt)}` };
+  if (kind === 'SCHEDULED' && order.scheduledAt) {
+    return { late, label: `Programado ${formatDate(order.scheduledAt)}` };
   }
   const minutes = Math.max(0, Math.floor((Date.now() - new Date(order.placedAt).getTime()) / 60_000));
-  const limit = order.status === 'CONFIRMED' ? 10 : order.status === 'PREPARING' ? 25 : order.status === 'READY' ? 15 : order.status === 'OUT_FOR_DELIVERY' ? 40 : 15;
-  return { late: minutes > limit, label: minutes < 60 ? `Hace ${minutes} min` : formatRelative(order.placedAt) };
+  return { late, label: minutes < 60 ? `Hace ${minutes} min` : formatRelative(order.placedAt) };
+};
+
+const displayPriority = (order: AdminOrderRow, late: boolean): number => {
+  if (late) return 0;
+  if (order.paymentSummary && PAYMENT_REVIEW_STATES.has(order.paymentSummary.state)) return 1;
+  return CLOSED_ORDER_STATES.has(order.status) ? 3 : 2;
 };
 
 /** Tablero de pedidos en tiempo real (seccion 9.7). */
@@ -145,7 +163,11 @@ const AdminOrdersPage = () => {
    * ficha y volver, y el enlace se le puede pasar a un companero ("mira estos").
    */
   const [params, setParams] = useSearchParams();
+  // Conserva también cambios consecutivos antes de que termine la navegación.
+  const latestParams = useRef(params);
+  useEffect(() => { latestParams.current = params; }, [params]);
   const status = params.get('estado') ?? '';
+  const requiresAttention = params.get('atencion') === '1';
   const page = Math.max(1, Number(params.get('pagina')) || 1);
   const urlSearch = params.get('q') ?? '';
   const sourceParam = params.get('origen');
@@ -175,18 +197,14 @@ const AdminOrdersPage = () => {
 
   const updateParams = useCallback(
     (changes: Record<string, string>, resetPage = true) => {
-      setParams(
-        (current) => {
-          const next = new URLSearchParams(current);
-          for (const [key, value] of Object.entries(changes)) {
-            if (value) next.set(key, value);
-            else next.delete(key);
-          }
-          if (resetPage) next.delete('pagina');
-          return next;
-        },
-        { replace: true },
-      );
+      const next = new URLSearchParams(latestParams.current);
+      for (const [key, value] of Object.entries(changes)) {
+        if (value) next.set(key, value);
+        else next.delete(key);
+      }
+      if (resetPage) next.delete('pagina');
+      latestParams.current = next;
+      setParams(next, { replace: true });
     },
     [setParams],
   );
@@ -220,13 +238,14 @@ const AdminOrdersPage = () => {
           search: urlSearch || undefined,
           source: source || undefined,
           deliveryType: deliveryType || undefined,
+          requiresAttention: requiresAttention || undefined,
           from: dateRange.from,
           to: dateRange.to,
           page,
         },
         signal,
       ),
-    [branchId, dateRange.from, dateRange.to, deliveryType, page, source, status, urlSearch],
+    [branchId, dateRange.from, dateRange.to, deliveryType, page, requiresAttention, source, status, urlSearch],
   );
 
   const { data, error, isLoading, lastSuccessAt, isStale, refresh } = usePolling<{
@@ -248,12 +267,17 @@ const AdminOrdersPage = () => {
   const activeBranchName = branches.find((branch) => branch.id === branchId)?.name ?? null;
   /** Filtro o pagina nuevos: hay peticion en vuelo y todavia no hay respuesta. */
   const isRefetching = data === null && hasLoadedOnce && error === null;
-  const delayedOrders = orders.filter((order) => attentionFor(order).late)
+  const orderRows = orders.map((order) => ({ order, attention: attentionFor(order) }));
+  const delayedOrders = orderRows.filter(({ attention }) => attention.late).map(({ order }) => order)
     .sort((a, b) => new Date(a.placedAt).getTime() - new Date(b.placedAt).getTime());
+  const mobileRows = [...orderRows].sort((first, second) =>
+    displayPriority(first.order, first.attention.late) - displayPriority(second.order, second.attention.late));
+  const toAttend = summary?.counts.CONFIRMED ?? orders.filter((order) => order.status === 'CONFIRMED').length;
+  const ready = summary?.counts.READY ?? orders.filter((order) => order.status === 'READY').length;
   const metrics = [
-    { label: 'Por atender', value: summary?.counts.CONFIRMED ?? orders.filter((order) => order.status === 'CONFIRMED').length, icon: Clock3, tone: 'accent' as const },
+    { label: 'Por atender', value: toAttend, icon: Clock3, tone: 'accent' as const },
     { label: 'En cocina', value: summary?.counts.PREPARING ?? orders.filter((order) => order.status === 'PREPARING').length, icon: ChefHat, tone: 'brand' as const },
-    { label: 'Listos', value: summary?.counts.READY ?? orders.filter((order) => order.status === 'READY').length, icon: CircleCheck, tone: 'brand' as const },
+    { label: 'Listos', value: ready, icon: CircleCheck, tone: 'brand' as const },
     { label: 'En reparto', value: summary?.counts.OUT_FOR_DELIVERY ?? orders.filter((order) => order.status === 'OUT_FOR_DELIVERY').length, icon: Truck, tone: 'neutral' as const },
     { label: 'Alertas visibles', value: delayedOrders.length, icon: AlertTriangle, tone: delayedOrders.length ? 'danger' as const : 'neutral' as const },
     { label: 'Pagos pendientes', value: (summary?.paymentCounts.REVIEW ?? 0) + (summary?.paymentCounts.OBSERVED ?? 0), icon: ReceiptText, tone: 'accent' as const },
@@ -272,7 +296,7 @@ const AdminOrdersPage = () => {
   // pedidos que el usuario ya no tiene delante.
   useEffect(() => {
     setSelected([]);
-  }, [status, urlSearch, page, branchId]);
+  }, [branchId, dateRange.from, dateRange.to, deliveryType, page, requiresAttention, source, status, urlSearch]);
   useEffect(() => {
     const allowed = new Set(selectable.map((order) => order.orderNumber));
     setSelected((current) => current.every((number) => allowed.has(number))
@@ -294,16 +318,17 @@ const AdminOrdersPage = () => {
   const [busyOrder, setBusyOrder] = useState<string | null>(null);
   const [isBulkRunning, setIsBulkRunning] = useState(false);
   const detailOrder = params.get('pedido');
-  const setDetailOrder = (orderNumber: string | null) => setParams((current) => {
-    const next = new URLSearchParams(current);
-    if (orderNumber) next.set('pedido', orderNumber); else next.delete('pedido');
-    return next;
-  }, { replace: true });
+  const setDetailOrder = (orderNumber: string | null) => updateParams({ pedido: orderNumber ?? '' }, false);
+  useEffect(() => {
+    if (detailOrder) window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [detailOrder]);
   const [refundAttention, setRefundAttention] = useState<string[]>([]);
-  const filtersActive = Boolean(status || urlSearch || source || deliveryType || period !== 'all');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filterCount = [status, source, deliveryType, period !== 'all', requiresAttention].filter(Boolean).length;
+  const filtersActive = Boolean(urlSearch || filterCount);
   const clearFilters = () => {
     setSearch('');
-    updateParams({ estado: '', q: '', origen: '', modalidad: '', periodo: '', desde: '', hasta: '' });
+    updateParams({ estado: '', q: '', origen: '', modalidad: '', periodo: '', desde: '', hasta: '', atencion: '' });
   };
 
   const cancelCopy = (count: number, selectedOrders: AdminOrderRow[] = []) => {
@@ -387,55 +412,57 @@ const AdminOrdersPage = () => {
     else toast.success(`${done} pedidos cancelados`);
   };
 
-  const header = (
-    <PageHeader
-      eyebrow="Operaciones"
-      icon={ClipboardList}
-      title="Gestión de pedidos"
-      description="Consulta qué pidió el cliente, verifica pagos y sigue la preparación y la entrega desde una sola lista."
-      action={
-        <>
-          <BranchSelector
-            value={branchId}
-            branches={branches}
-            onChange={setBranchId}
-            allowAll={isSuperAdmin}
-            onSelectAll={setGlobalScope}
-            hasError={Boolean(branchesError)}
-          />
-          <Button
-            variant="outline"
-            size="sm"
-            isLoading={isLoading && hasLoadedOnce}
-            leftIcon={<RefreshCw className="size-4" />}
-            onClick={() => refresh()}
-          >
-            Actualizar
-          </Button>
-        </>
-      }
+  const header = { className: 'mb-0', eyebrow: 'Operaciones', icon: ClipboardList, title: 'Gestión de pedidos' };
+
+  const branchToolbar = (
+    <BranchSelector
+      fullWidth
+      compact
+      value={branchId}
+      branches={branches}
+      onChange={setBranchId}
+      allowAll={isSuperAdmin}
+      onSelectAll={setGlobalScope}
+      isLoading={isLoadingBranches}
+      hasError={Boolean(branchesError)}
+      hint="Pedidos, pagos y entregas de esta sede."
     />
   );
 
   if (branchesError) {
     return (
-      <div>
-        {header}
+      <div className="grid min-w-0 gap-4">
+        <AdminPageHeader {...header} scope={branchToolbar} />
         <LoadError message={branchesError} onRetry={() => void reloadBranches()} />
       </div>
     );
   }
 
-  if ((isLoading && !hasLoadedOnce) || isLoadingBranches) return <PageLoader />;
+  if ((isLoading && !hasLoadedOnce) || isLoadingBranches) return <ModuleLoader />;
+
+  if (detailOrder) {
+    return (
+      <div className="grid min-w-0 gap-4">
+        <div className="min-w-0 max-w-sm">{branchToolbar}</div>
+        <OrderDetailPanel
+          orderNumber={detailOrder}
+          presentation="page"
+          onClose={() => setDetailOrder(null)}
+          onChanged={() => refresh()}
+        />
+      </div>
+    );
+  }
 
   /** Celda de acciones: ficha + transiciones permitidas por el estado actual. */
   const rowActions = (order: AdminOrderRow) => {
     const cancellable = canCancel && CANCELLABLE_STATUSES.has(order.status as AdminOrderStatus);
     const kitchenActive = order.kitchenTicket
+      && !isAutomaticReadyOrder(order)
       && !['DISPATCHED', 'CANCELLED'].includes(order.kitchenTicket.status);
 
     return (
-      <div className="flex flex-wrap items-center justify-start gap-2 md:justify-end">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[880px]:justify-end">
         <Button size="sm" variant={!internalOnly && canManageInvoices && order.status === 'DELIVERED' && order.invoiceStatus !== 'ISSUED' ? 'primary' : 'outline'} leftIcon={!internalOnly && canManageInvoices && order.status === 'DELIVERED' && order.invoiceStatus !== 'ISSUED' ? <ReceiptText className="size-4" /> : <Eye className="size-4" />} onClick={() => setDetailOrder(order.orderNumber)}>
           {!internalOnly && canManageInvoices && order.status === 'DELIVERED' && order.invoiceStatus !== 'ISSUED' ? 'Detalle y comprobante' : internalOnly && order.status === 'DELIVERED' ? 'Pedido y ticket' : 'Ver detalles'}
         </Button>
@@ -451,7 +478,7 @@ const AdminOrdersPage = () => {
           </Button>
         )}
 
-        {order.paymentSummary && ['REVIEW', 'OBSERVED', 'REFUND_PENDING'].includes(order.paymentSummary.state) && (
+        {order.paymentSummary && PAYMENT_REVIEW_STATES.has(order.paymentSummary.state) && (
           <Button size="sm" variant="outline" onClick={() => navigate(`${ROUTES.adminDirectPayments}?pedido=${encodeURIComponent(order.orderNumber)}`)}>
             Revisar pago
           </Button>
@@ -465,45 +492,133 @@ const AdminOrdersPage = () => {
   const bulkLabel =
     selected.length === 1 ? '1 pedido seleccionado' : `${selected.length} pedidos seleccionados`;
 
+  const toolbar = (
+    <ListToolbar
+      compact
+      className="border-0 bg-transparent p-0 shadow-none"
+      ariaLabel="Buscar y filtrar pedidos"
+      beforeSearch={
+        <div className="min-w-0 basis-full @min-[600px]:shrink-0 @min-[600px]:basis-[clamp(15rem,30%,22rem)]">
+          {branchToolbar}
+        </div>
+      }
+      search={{ label: 'Buscar pedidos', placeholder: 'Buscar pedidos', value: search, onChange: setSearch, className: 'basis-28 @min-[600px]:basis-36' }}
+      hint={filtersOpen ? 'Busca por número, nombre o teléfono.' : undefined}
+      onReset={filtersOpen && filtersActive ? clearFilters : undefined}
+      filters={filtersOpen ? (
+        <div id="orders-filters" className="grid w-full min-w-0 gap-4" data-ui-field-layout="stacked">
+          <ListToolbarCheckbox
+            label="Requieren atención"
+            checked={requiresAttention}
+            onChange={(checked) => updateParams({ atencion: checked ? '1' : '' })}
+          />
+          <ListToolbarFilterGroup
+            label="Estado del pedido"
+            options={STATUS_FILTERS}
+            value={status}
+            onChange={(value) => updateParams({ estado: value })}
+            ariaLabel="Filtrar pedidos por estado"
+          />
+          <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,224px),1fr))] gap-3">
+            <ListToolbarSelect
+              label="Origen"
+              ariaLabel="Filtrar pedidos por origen"
+              value={source ?? ''}
+              onChange={(value) => updateParams({ origen: value })}
+              options={[{ value: '', label: 'Todos los orígenes' }, { value: 'WEB', label: 'Web' }, { value: 'POS', label: 'POS / Salón' }]}
+            />
+            <ListToolbarSelect
+              label="Modalidad"
+              ariaLabel="Filtrar pedidos por modalidad"
+              value={deliveryType ?? ''}
+              onChange={(value) => updateParams({ modalidad: value })}
+              options={[{ value: '', label: 'Todas las modalidades' }, { value: 'DELIVERY', label: 'Delivery' }, { value: 'PICKUP', label: 'Recojo' }, { value: 'DINE_IN', label: 'Salón' }]}
+            />
+            <ListToolbarSelect<OrderPeriod>
+              label="Periodo"
+              ariaLabel="Filtrar pedidos por periodo"
+              value={period}
+              onChange={(value) => updateParams({ periodo: value === 'all' ? '' : value, desde: value === 'custom' ? customFrom : '', hasta: value === 'custom' ? customTo : '' })}
+              options={[{ value: 'all', label: 'Todo el historial' }, { value: '7', label: 'Últimos 7 días' }, { value: '30', label: 'Últimos 30 días' }, { value: 'custom', label: 'Periodo personalizado' }]}
+            />
+          </div>
+          {period === 'custom' && (
+            <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+              <Input label="Desde pedidos" type="date" value={customFrom} max={customTo} onChange={(event) => updateParams({ desde: event.target.value })} />
+              <Input label="Hasta pedidos" type="date" value={customTo} min={customFrom} max={today} onChange={(event) => updateParams({ hasta: event.target.value })} />
+            </div>
+          )}
+        </div>
+      ) : undefined}
+    >
+      <Button
+        size="sm"
+        variant="outline"
+        leftIcon={<SlidersHorizontal aria-hidden="true" className="size-4" />}
+        aria-expanded={filtersOpen}
+        aria-controls={filtersOpen ? 'orders-filters' : undefined}
+        onClick={() => setFiltersOpen((current) => !current)}
+        sx={{ minHeight: 44 }}
+      >
+        Filtros{filterCount > 0 && <Badge variant="brand" className="ml-1" aria-label={`${filterCount} activos`}>{filterCount}</Badge>}
+      </Button>
+    </ListToolbar>
+  );
+
   return (
-    <div className={selected.length > 0 ? 'pb-24 xl:pb-0' : undefined}>
-      {header}
-
-      <OperationFlowGuide stage="orders" branchName={activeBranchName} />
-
-      <Card className="mb-4 border-brand-200 bg-brand-50/40 p-4 sm:p-5" shadow="e1">
-        <h2 className="text-base font-black text-ink">Qué hacer en esta pantalla</h2>
-        <p className="mt-1 text-sm text-ink-muted">Este es el seguimiento de pedidos de clientes. Las órdenes para comprar insumos se gestionan en Compras.</p>
-        <div className="mt-4 grid gap-3 md:grid-cols-3">
-          <div className="rounded-lg border border-brand-100 bg-white p-3">
-            <strong className="text-sm text-ink">1. Encuentra el pedido</strong>
-            <p className="mt-1 text-xs leading-5 text-ink-muted">Filtra por estado o busca su número, el nombre o el teléfono del cliente. Selecciona la cocina para acotar la lista.</p>
-          </div>
-          <div className="rounded-lg border border-brand-100 bg-white p-3">
-            <strong className="text-sm text-ink">2. Abre Detalles</strong>
-            <p className="mt-1 text-xs leading-5 text-ink-muted">Comprueba productos, indicaciones, contacto, pago, entrega e historial antes de responder o actuar.</p>
-          </div>
-          <div className="rounded-lg border border-brand-100 bg-white p-3">
-            <strong className="text-sm text-ink">3. Sigue la siguiente etapa</strong>
-            <p className="mt-1 text-xs leading-5 text-ink-muted">Cocina prepara; Reparto entrega a domicilio; Salón atiende mesas. Aquí puedes revisar incidencias, registrar datos del pedido y cancelar con un motivo si tu rol lo permite.</p>
-          </div>
+    <div className={cn('@container grid min-w-0 gap-3 sm:gap-4', selected.length > 0 && 'pb-24 xl:pb-0')}>
+      <AdminPageHeader {...header} toolbar={toolbar} />
+      <details className="group min-w-0 rounded-card border border-line bg-surface shadow-e1">
+        <summary className="grid min-h-[44px] cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-card px-3 py-1 focus-visible:outline-2 focus-visible:outline-brand-600 [&::-webkit-details-marker]:hidden">
+          <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
+            <span className="inline-flex items-center gap-2 text-sm font-bold text-ink">
+              <BarChart3 aria-hidden="true" className="size-4 shrink-0 text-brand-700" />
+              Resumen operativo
+            </span>
+            {meta && (
+              <span className="text-xs tabular-nums text-ink-muted">
+                <strong className="text-ink">{toAttend}</strong> por atender · <strong className="text-ink">{ready}</strong> {ready === 1 ? 'listo' : 'listos'}
+              </span>
+            )}
+          </span>
+          <span className="flex items-center gap-1.5">
+            {delayedOrders.length > 0 && (
+              <Badge variant="danger">{delayedOrders.length} {delayedOrders.length === 1 ? 'alerta' : 'alertas'}</Badge>
+            )}
+            <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-ink-muted group-open:rotate-180" />
+          </span>
+        </summary>
+        <div className="grid min-w-0 gap-3 border-t border-line p-3">
+          {meta && (
+            <p className="text-xs font-semibold wrap-anywhere text-ink-muted">
+              {meta.total} {meta.total === 1 ? 'pedido' : 'pedidos'} en el filtro{summary ? ` · ${formatCurrency(summary.totalAmount)}` : ''}
+            </p>
+          )}
+          <OperationsMetricStrip
+            layout="grid"
+            className="grid-cols-2 @min-[480px]:grid-cols-3 @min-[850px]:grid-cols-5 @min-[1250px]:grid-cols-9"
+            metrics={metrics.map((metric) => metric.value ? metric : { ...metric, tone: 'neutral' })}
+            ariaLabel="Estado operativo de pedidos"
+          />
+          {summary && (
+            <p className="text-xs wrap-anywhere text-ink-muted">
+              Pagos por atender {formatCurrency(summary.pendingPaymentAmount)} · Devoluciones pendientes {formatCurrency(summary.pendingRefundAmount)}
+            </p>
+          )}
+          {delayedOrders.length > 0 && (
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-field border border-red-200 bg-red-50 p-2.5 text-xs text-red-800">
+              <div className="min-w-0 flex-1 basis-36">
+                <p className="font-semibold">{delayedOrders.length === 1 ? '1 pedido necesita seguimiento' : `${delayedOrders.length} pedidos necesitan seguimiento`}</p>
+                <p className="mt-1 wrap-anywhere">{delayedOrders.slice(0, 4).map((order) => order.orderNumber).join(', ')}{delayedOrders.length > 4 ? '…' : ''}</p>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => setDetailOrder(delayedOrders[0].orderNumber)}>Revisar el más antiguo</Button>
+            </div>
+          )}
         </div>
-        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs font-bold text-brand-700">
-          {(can(PERM.KITCHEN_READ) || can(PERM.KITCHEN_OPERATE)) && <Link className="hover:underline" to={ROUTES.adminKitchen}>Ir a Cocina →</Link>}
-          {(can(PERM.DELIVERY_READ) || can(PERM.DELIVERY_ASSIGN) || can(PERM.DELIVERY_OPERATE)) && <Link className="hover:underline" to={ROUTES.adminDelivery}>Ir a Reparto →</Link>}
-          {(can(PERM.DINING_READ) || can(PERM.DINING_OPERATE)) && <Link className="hover:underline" to={ROUTES.adminDining}>Ir a Salón →</Link>}
-          {(can(PERM.REPORT_SALES_READ) || can(PERM.PAYMENT_VERIFY)) && <Link className="hover:underline" to={ROUTES.adminCash}>Ir a Caja →</Link>}
-        </div>
-        <details className="mt-4 rounded-lg border border-line bg-white px-3 py-2 text-sm">
-          <summary className="cursor-pointer font-bold text-ink">Qué significa cada filtro de estado</summary>
-          <dl className="mt-3 grid gap-2 sm:grid-cols-2">
-            {STATUS_HELP.map(([label, meaning]) => <div key={label}><dt className="font-bold text-ink">{label}</dt><dd className="text-xs leading-5 text-ink-muted">{meaning}</dd></div>)}
-          </dl>
-        </details>
-      </Card>
+      </details>
 
       {refundAttention.length > 0 && (
-        <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-card border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-card border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
           <AlertTriangle className="size-5 shrink-0" />
           <div className="min-w-0 flex-1"><strong>Revisar devolución pendiente</strong><p className="mt-1 text-xs">La cancelación se registró, pero el reembolso requiere seguimiento en {refundAttention.join(', ')}. Abre Detalles y revisa el cobro.</p></div>
           <Button size="sm" variant="outline" onClick={() => setDetailOrder(refundAttention[0])}>Abrir pedido</Button>
@@ -511,32 +626,15 @@ const AdminOrdersPage = () => {
         </div>
       )}
 
-      <Card className="mb-4 p-4" shadow="e1">
-        <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
-          <div><p className="font-extrabold text-ink">Pulso de la operación</p><p className="text-xs text-ink-muted">Conteos del filtro actual · actualización automática cada 8 segundos</p></div>
-          {meta && <p className="text-xs font-semibold text-ink-muted">{meta.total} pedidos en el filtro{summary ? ` · ${formatCurrency(summary.totalAmount)}` : ''}</p>}
-        </div>
-        <OperationsMetricStrip metrics={metrics} ariaLabel="Estado operativo de pedidos" />
-        {summary && <p className="mt-3 text-xs text-ink-muted">Pagos por atender: {formatCurrency(summary.pendingPaymentAmount)} · Devoluciones pendientes: {formatCurrency(summary.pendingRefundAmount)}</p>}
-      </Card>
-
-      {delayedOrders.length > 0 && (
-        <div className="mb-4 flex flex-col gap-3 rounded-card border border-red-200 bg-red-50 p-4 sm:flex-row sm:items-center">
-          <span className="grid size-10 shrink-0 place-items-center rounded-card bg-red-100 text-red-700"><AlertTriangle className="size-5" /></span>
-          <div className="min-w-0 flex-1"><p className="font-bold text-red-800">{delayedOrders.length === 1 ? '1 pedido necesita seguimiento' : `${delayedOrders.length} pedidos necesitan seguimiento`}</p><p className="mt-0.5 text-xs leading-relaxed text-red-700">Revisa primero: {delayedOrders.slice(0, 4).map((order) => order.orderNumber).join(', ')}{delayedOrders.length > 4 ? '…' : ''}. Esta señal orientativa compara el estado con el tiempo desde que se hizo el pedido; verifica la situación real en Detalles.</p></div>
-          <Button size="sm" variant="outline" onClick={() => setDetailOrder(delayedOrders[0].orderNumber)}>Revisar el más antiguo</Button>
-        </div>
-      )}
-
       {/* Datos viejos: sin esta banda una red caida se pintaba como "No hay pedidos". */}
       {isStale && (
         <div
           role="status"
-          className="mb-4 flex flex-wrap items-center gap-3 rounded-card border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+          className="flex flex-wrap items-center gap-3 rounded-card border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
         >
           <WifiOff className="size-4 shrink-0" />
           <span className="min-w-0 flex-1">
-            Sin conexion con el servidor. La lista es de{' '}
+            Sin conexión con el servidor. La lista es de{' '}
             {lastSuccessAt ? formatRelative(new Date(lastSuccessAt)) : 'antes'}.
           </span>
           <Button size="sm" variant="outline" onClick={() => refresh()}>
@@ -545,62 +643,26 @@ const AdminOrdersPage = () => {
         </div>
       )}
 
-      <div className="mt-5 flex flex-col gap-3 rounded-card border border-line bg-surface p-3 shadow-e1 sm:flex-row sm:flex-wrap sm:items-center">
-        <FilterPills
-          options={STATUS_FILTERS}
-          value={status}
-          onChange={(value) => updateParams({ estado: value })}
-          ariaLabel="Filtrar pedidos por estado"
-        />
-
-        <select aria-label="Filtrar pedidos por origen" className="min-h-10 rounded-field border border-line bg-surface-muted px-2 text-xs" value={source ?? ''} onChange={(event) => updateParams({ origen: event.target.value })}>
-          <option value="">Todos los orígenes</option><option value="WEB">Web</option><option value="POS">POS / Salón</option>
-        </select>
-        <select aria-label="Filtrar pedidos por modalidad" className="min-h-10 rounded-field border border-line bg-surface-muted px-2 text-xs" value={deliveryType ?? ''} onChange={(event) => updateParams({ modalidad: event.target.value })}>
-          <option value="">Todas las modalidades</option><option value="DELIVERY">Delivery</option><option value="PICKUP">Recojo</option><option value="DINE_IN">Salón</option>
-        </select>
-        <select aria-label="Filtrar pedidos por periodo" className="min-h-10 rounded-field border border-line bg-surface-muted px-2 text-xs" value={period} onChange={(event) => { const value = event.target.value as OrderPeriod; updateParams({ periodo: value === 'all' ? '' : value, desde: value === 'custom' ? customFrom : '', hasta: value === 'custom' ? customTo : '' }); }}>
-          <option value="all">Todo el historial</option><option value="7">Últimos 7 días</option><option value="30">Últimos 30 días</option><option value="custom">Periodo personalizado</option>
-        </select>
-        {period === 'custom' && <div className="flex flex-wrap gap-2"><input aria-label="Desde pedidos" type="date" value={customFrom} max={customTo} onChange={(event) => updateParams({ desde: event.target.value })} className="min-h-10 rounded-field border border-line bg-surface-muted px-2 text-xs" /><input aria-label="Hasta pedidos" type="date" value={customTo} min={customFrom} max={today} onChange={(event) => updateParams({ hasta: event.target.value })} className="min-h-10 rounded-field border border-line bg-surface-muted px-2 text-xs" /></div>}
-
-        <div className="relative sm:ml-auto">
-          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-muted" />
-          {/* Sin `toUpperCase()`: forzaba mayusculas porque solo se buscaba por
-              numero de pedido, y con el cliente al telefono hay que buscarlo por su
-              nombre. El servidor busca en numero, nombre y telefono. */}
-          <input
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="N.o de pedido, nombre o telefono"
-            aria-label="Buscar pedidos"
-            className="h-11 w-full rounded-field border border-line bg-surface-muted pl-9 pr-3 text-sm outline-none transition-colors focus:border-brand-500 focus:bg-surface sm:w-72"
-          />
-        </div>
-        {filtersActive && <Button size="sm" variant="ghost" onClick={clearFilters}>Limpiar filtros</Button>}
-      </div>
-      <p className="mt-2 text-xs text-ink-muted">La lista se actualiza cada 8 segundos. Los filtros y la búsqueda no cambian el estado de ningún pedido.</p>
-
       {/* El fallo de carga se pintaba como "No hay pedidos": se ramifica ANTES de
           mirar la longitud de la lista. Y mientras se recarga por un filtro nuevo
           tampoco se afirma que no hay nada: todavia no se ha preguntado. */}
       {error && orders.length === 0 ? (
-        <LoadError className="mt-4" message={error} onRetry={() => refresh()} />
+        <LoadError message={error} onRetry={() => refresh()} />
       ) : isRefetching ? (
-        <div className="mt-4 grid place-items-center rounded-card border border-line bg-surface py-16 shadow-e1">
+        <div className="grid place-items-center rounded-card border border-line bg-surface py-16 shadow-e1">
           <Spinner />
         </div>
       ) : (
         <>
-          <div className="mt-4 hidden overflow-x-auto rounded-card border border-line bg-surface shadow-e1 md:block">
-            <table className="w-full min-w-[860px] text-sm">
+          <div className="hidden overflow-x-auto rounded-card border border-line bg-surface shadow-e1 @min-[880px]:block">
+            <Table framed={false} className="w-full min-w-[860px] text-sm">
               <caption className="sr-only">
                 Pedidos filtrados, con su estado, cocina, importe y acciones
               </caption>
-              <thead className="border-b border-line bg-surface-muted text-left text-xs uppercase tracking-wide text-ink-muted">
-                <tr>
+              <Thead className="border-b border-line bg-surface-muted text-left text-xs uppercase tracking-wide text-ink-muted">
+                <Tr>
                   {canCancel && (
-                    <th scope="col" className="w-10 p-3">
+                    <Th scope="col" className="w-10 p-3">
                       <input
                         type="checkbox"
                         aria-label="Seleccionar todos los pedidos cancelables"
@@ -609,23 +671,23 @@ const AdminOrdersPage = () => {
                         disabled={selectable.length === 0 || isBulkRunning}
                         onChange={toggleAll}
                       />
-                    </th>
+                    </Th>
                   )}
-                  <th scope="col" className="p-3">Pedido</th>
-                  <th scope="col" className="p-3">Estado</th>
-                  <th scope="col" className="p-3">Cocina</th>
-                  <th scope="col" className="p-3">Contenido</th>
-                  <th scope="col" className="p-3">Total</th>
-                  <th scope="col" className="p-3">Antigüedad</th>
-                  <th scope="col" className="p-3 text-right">Acciones</th>
-                </tr>
-              </thead>
+                  <Th scope="col" className="p-3">Pedido</Th>
+                  <Th scope="col" className="p-3">Estado</Th>
+                  <Th scope="col" className="p-3">Cocina</Th>
+                  <Th scope="col" className="p-3">Contenido</Th>
+                  <Th scope="col" className="p-3">Total</Th>
+                  <Th scope="col" className="p-3">Antigüedad</Th>
+                  <Th scope="col" className="p-3 text-right">Acciones</Th>
+                </Tr>
+              </Thead>
 
-              <tbody>
-                {orders.map((order) => (
-                  <tr key={order.id} className={attentionFor(order).late ? 'border-b border-l-4 border-b-line border-l-red-500 bg-red-50/35 last:border-b-0' : 'border-b border-l-4 border-b-line border-l-transparent last:border-b-0'}>
+              <Tbody>
+                {orderRows.map(({ order, attention }) => (
+                  <Tr key={order.id} className={cn('border-b border-l-4 border-b-line last:border-b-0', attention.late ? 'border-l-red-500 bg-red-50/35' : 'border-l-transparent')}>
                     {canCancel && (
-                      <td className="p-3">
+                      <Td className="p-3">
                         <input
                           type="checkbox"
                           aria-label={`Seleccionar ${order.orderNumber}`}
@@ -634,10 +696,10 @@ const AdminOrdersPage = () => {
                           disabled={isBulkRunning || !CANCELLABLE_STATUSES.has(order.status as AdminOrderStatus)}
                           onChange={() => toggle(order.orderNumber)}
                         />
-                      </td>
+                      </Td>
                     )}
-                    <td className="p-3">
-                      <p className="flex flex-wrap items-center gap-1.5 font-mono font-extrabold text-ink">{order.orderNumber}{attentionFor(order).late && <span className="rounded-pill bg-red-100 px-1.5 py-0.5 font-sans text-[9px] font-extrabold uppercase tracking-wide text-red-700">Prioridad</span>}</p>
+                    <Td className="p-3">
+                      <p className="flex flex-wrap items-center gap-1.5 font-mono font-extrabold text-ink">{order.orderNumber}{attention.late && <Badge variant="danger" className="font-sans">Prioridad</Badge>}</p>
                       <p className="text-xs text-ink-muted">
                         {order.deliveryType === 'DELIVERY' ? 'Delivery' : order.deliveryType === 'DINE_IN' ? 'Salón' : 'Recojo'}
                         {order.contactName ? ` · ${order.contactName}` : ''}
@@ -651,86 +713,97 @@ const AdminOrdersPage = () => {
                             ? `${order.diningTable?.code ?? 'Mesa'} · ${order.branch?.name ?? activeBranchName ?? 'Sucursal'}`
                             : order.branch?.name ?? activeBranchName ?? 'Sucursal de recojo'}
                       </p>
-                    </td>
-                    <td className="p-3">
+                    </Td>
+                    <Td className="p-3">
                       <OrderStatusBadge status={order.status} />
-                      <p className="mt-1.5 max-w-44 text-[11px] font-medium leading-relaxed text-ink-muted">Siguiente: {nextStepCopy(order, internalOnly)}</p>
-                    </td>
-                    <td className="p-3">
-                      {order.kitchenTicket ? (
+                      <p className="mt-1.5 max-w-44 text-label font-medium leading-relaxed text-ink-muted">Siguiente: {nextStepCopy(order, internalOnly)}</p>
+                    </Td>
+                    <Td className="p-3">
+                      {isAutomaticReadyOrder(order) ? (
+                        <span className="inline-flex items-center rounded-pill bg-emerald-100 px-2 py-1 text-label-xs font-bold text-emerald-800">Automático</span>
+                      ) : order.kitchenTicket ? (
                         <KitchenStatusBadge status={order.kitchenTicket.status} />
                       ) : (
                         <span className="text-xs text-ink-muted">—</span>
                       )}
                       {Boolean(order.cakeTasks?.length) && <p className="mt-1.5 text-xs font-semibold text-brand-700">Torta: {order.cakeTasks?.filter((task) => task.status === 'DONE').length}/{order.cakeTasks?.length} etapas</p>}
-                    </td>
-                    <td className="p-3 text-xs text-ink-muted">
+                    </Td>
+                    <Td className="p-3 text-xs text-ink-muted">
                       <p className="font-bold text-ink">{order.items.reduce((total, item) => total + item.quantity, 0)} platos</p>
                       <p className="mt-1 line-clamp-2 max-w-56">{order.items.map((item) => `${item.quantity}× ${item.productNameSnapshot}`).join(', ')}</p>
-                    </td>
-                    <td className="p-3 font-medium"><p>{formatCurrency(order.grandTotal)}</p>{order.paymentSummary && <span className={`mt-1 inline-block rounded-pill px-1.5 py-0.5 text-[10px] font-bold ${['REVIEW', 'OBSERVED', 'REFUND_PENDING'].includes(order.paymentSummary.state) ? 'bg-amber-100 text-amber-800' : 'bg-surface-muted text-ink-muted'}`}>{PAYMENT_SUMMARY_LABELS[order.paymentSummary.state] ?? order.paymentSummary.state}</span>}</td>
-                    <td className="p-3 text-xs"><p className={attentionFor(order).late ? 'font-bold text-red-700' : 'font-semibold text-ink'}>{attentionFor(order).label}</p><p className="mt-1 text-[10px] text-ink-muted">{formatDate(order.placedAt)}</p></td>
-                    <td className="p-3 text-right">{rowActions(order)}</td>
-                  </tr>
+                    </Td>
+                    <Td className="p-3 font-medium"><p className="wrap-anywhere tabular-nums">{formatCurrency(order.grandTotal)}</p>{order.paymentSummary && <Badge className="mt-1" variant={PAYMENT_REVIEW_STATES.has(order.paymentSummary.state) ? 'warning' : 'neutral'}>{PAYMENT_SUMMARY_LABELS[order.paymentSummary.state] ?? order.paymentSummary.state}</Badge>}</Td>
+                    <Td className="p-3 text-xs"><p className={attention.late ? 'font-bold text-red-700' : 'font-semibold text-ink'}>{attention.label}</p><p className="mt-1 text-label-xs text-ink-muted">{formatDate(order.placedAt)}</p></Td>
+                    <Td className="p-3 text-right">{rowActions(order)}</Td>
+                  </Tr>
                 ))}
-              </tbody>
-            </table>
+              </Tbody>
+            </Table>
 
             {orders.length === 0 && (
               <EmptyState icon={ShoppingBag} title={filtersActive ? 'No hay pedidos con estos filtros' : 'Aún no hay pedidos'} description={filtersActive ? 'Prueba otro estado, nombre, teléfono o número de pedido.' : 'Los pedidos de clientes aparecerán aquí cuando se registren desde la web, Salón o Punto de venta.'} action={filtersActive ? <Button size="sm" variant="outline" onClick={clearFilters}>Mostrar todos</Button> : undefined} className="m-4" />
             )}
           </div>
 
-          <div className="mt-4 grid gap-3 md:hidden">
-            {orders.map((order) => (
-              <Card key={order.id} className={attentionFor(order).late ? 'border-red-200 bg-red-50/30 p-4' : 'p-4'}>
-                {attentionFor(order).late && <p className="mb-3 flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wide text-red-700"><AlertTriangle className="size-3.5" /> Necesita seguimiento · {attentionFor(order).label}</p>}
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex min-w-0 items-start gap-2.5">
-                    {canCancel && CANCELLABLE_STATUSES.has(order.status as AdminOrderStatus) && (
-                      <input
-                        type="checkbox"
-                        aria-label={`Seleccionar ${order.orderNumber}`}
-                        className="mt-1 size-4 accent-brand-600"
-                        checked={selected.includes(order.orderNumber)}
-                        disabled={isBulkRunning}
-                        onChange={() => toggle(order.orderNumber)}
-                      />
-                    )}
-                    <div className="min-w-0">
-                      <p className="font-mono font-extrabold text-ink">{order.orderNumber}</p>
-                      <p className="mt-0.5 flex items-center gap-1 text-xs text-ink-muted">
-                        <ShoppingBag className="size-3" />
-                        {order.deliveryType === 'DELIVERY' ? 'Delivery' : order.deliveryType === 'DINE_IN' ? 'Salón' : 'Recojo'}
-                        {order.contactName ? ` · ${order.contactName}` : ''}
-                      </p>
-                      {order.source !== 'POS' && !order.customerContactJson && ['PENDING_PAYMENT', 'CONFIRMED', 'PREPARING', 'READY'].includes(order.status) && <p className="mt-1 text-xs font-semibold text-brand-700">Contacto inicial pendiente</p>}
-                      <p className="mt-1 flex items-center gap-1 text-xs text-ink-muted">
-                        {order.deliveryType === 'DELIVERY' ? <MapPin className="size-3" /> : <Store className="size-3" />}
-                        {order.deliveryType === 'DELIVERY'
-                          ? order.addressSnapshotJson?.districtName ?? order.addressSnapshotJson?.line1 ?? 'Destino sin distrito'
-                          : order.deliveryType === 'DINE_IN'
-                            ? `${order.diningTable?.code ?? 'Mesa'} · ${order.branch?.name ?? activeBranchName ?? 'Sucursal'}`
-                            : order.branch?.name ?? activeBranchName ?? 'Sucursal de recojo'}
-                      </p>
+          <div role="list" aria-label="Listado de pedidos" className="grid min-w-0 gap-3 @min-[880px]:hidden">
+            {mobileRows.map(({ order, attention }) => (
+              <Card key={order.id} role="listitem" shadow="none" className={cn('min-w-0 p-3', attention.late && 'border-red-200')}>
+                <div className="flex min-w-0 items-start gap-2.5">
+                  {canCancel && CANCELLABLE_STATUSES.has(order.status as AdminOrderStatus) && (
+                    <input
+                      type="checkbox"
+                      aria-label={`Seleccionar ${order.orderNumber}`}
+                      className="mt-1 size-4 shrink-0 accent-brand-600"
+                      checked={selected.includes(order.orderNumber)}
+                      disabled={isBulkRunning}
+                      onChange={() => toggle(order.orderNumber)}
+                    />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                      <h2 className="min-w-0 font-mono font-extrabold wrap-anywhere text-ink">{order.orderNumber}</h2>
+                      <OrderStatusBadge status={order.status} />
                     </div>
+                    <p className="mt-1 flex items-start gap-1 text-xs wrap-anywhere text-ink-muted">
+                      <ShoppingBag aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
+                      {order.deliveryType === 'DELIVERY' ? 'Delivery' : order.deliveryType === 'DINE_IN' ? 'Salón' : 'Recojo'}
+                      {order.contactName ? ` · ${order.contactName}` : ''}
+                    </p>
+                    {order.source !== 'POS' && !order.customerContactJson && ['PENDING_PAYMENT', 'CONFIRMED', 'PREPARING', 'READY'].includes(order.status) && <p className="mt-1 text-xs font-semibold text-brand-700">Contacto inicial pendiente</p>}
+                    <p className="mt-1 flex items-start gap-1 text-xs wrap-anywhere text-ink-muted">
+                      {order.deliveryType === 'DELIVERY' ? <MapPin aria-hidden="true" className="mt-0.5 size-3 shrink-0" /> : <Store aria-hidden="true" className="mt-0.5 size-3 shrink-0" />}
+                      {order.deliveryType === 'DELIVERY'
+                        ? order.addressSnapshotJson?.districtName ?? order.addressSnapshotJson?.line1 ?? 'Destino sin distrito'
+                        : order.deliveryType === 'DINE_IN'
+                          ? `${order.diningTable?.code ?? 'Mesa'} · ${order.branch?.name ?? activeBranchName ?? 'Sucursal'}`
+                          : order.branch?.name ?? activeBranchName ?? 'Sucursal de recojo'}
+                    </p>
                   </div>
-                  <OrderStatusBadge status={order.status} />
                 </div>
-                <div className="my-3 border-t border-line" />
-                <p className="text-xs font-bold uppercase tracking-wide text-ink-muted">{order.items.reduce((total, item) => total + item.quantity, 0)} platos</p>
-                <p className="mt-1 line-clamp-2 text-sm text-ink-muted">{order.items.map((item) => `${item.quantity}× ${item.productNameSnapshot}`).join(', ')}</p>
-                <div className="mt-3 rounded-card border border-brand-100 bg-brand-50/70 p-3">
-                  <p className="text-[10px] font-extrabold uppercase tracking-wide text-brand-700">Siguiente paso</p>
-                  <p className="mt-1 text-sm font-bold text-brand-900">{nextStepCopy(order, internalOnly)}</p>
-                  {order.kitchenTicket && <div className="mt-2"><KitchenStatusBadge status={order.kitchenTicket.status} /></div>}
+                {attention.late && (
+                  <p className="mt-2 flex items-start gap-1.5 text-xs font-bold wrap-anywhere text-red-800">
+                    <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                    Necesita seguimiento · {attention.label}
+                  </p>
+                )}
+                <div className="mt-2 rounded-field bg-brand-50/70 px-2.5 py-2">
+                  <p className="text-xs font-semibold text-brand-700">Siguiente paso</p>
+                  <p className="mt-0.5 text-sm font-bold wrap-anywhere text-ink">{nextStepCopy(order, internalOnly)}</p>
+                  {isAutomaticReadyOrder(order)
+                    ? <p className="mt-2 text-xs font-bold text-emerald-700">Producto preparado · sin paso por Cocina</p>
+                    : order.kitchenTicket && <div className="mt-2"><KitchenStatusBadge status={order.kitchenTicket.status} /></div>}
                   {Boolean(order.cakeTasks?.length) && <p className="mt-2 text-xs font-bold text-brand-700">Producción de torta: {order.cakeTasks?.filter((task) => task.status === 'DONE').length}/{order.cakeTasks?.length} etapas</p>}
                 </div>
-                <div className="mt-4 flex flex-wrap items-end justify-between gap-3">
-                  <div>
-                    <p className={attentionFor(order).late ? 'text-xs font-bold text-red-700' : 'text-xs text-ink-muted'}>{attentionFor(order).label}</p>
-                    <p className="mt-0.5 text-lg font-bold text-ink">{formatCurrency(order.grandTotal)}</p>
-                    {order.paymentSummary && <span className="mt-1 inline-block rounded-pill bg-surface-muted px-1.5 py-0.5 text-[10px] font-bold text-ink-muted">{PAYMENT_SUMMARY_LABELS[order.paymentSummary.state] ?? order.paymentSummary.state}</span>}
+                {order.items.length > 0 && (
+                  <p className="mt-2 text-xs wrap-anywhere text-ink-muted">
+                    {order.items.map((item) => `${item.quantity}× ${item.productNameSnapshot}`).join(', ')}
+                  </p>
+                )}
+                <div className="mt-2 flex flex-wrap items-end justify-between gap-2 border-t border-line pt-2">
+                  <div className="min-w-0">
+                    {!attention.late && <p className="text-xs wrap-anywhere text-ink-muted">{attention.label}</p>}
+                    <p className="text-base font-extrabold wrap-anywhere tabular-nums text-ink">{formatCurrency(order.grandTotal)}</p>
+                    {order.paymentSummary && <Badge variant={PAYMENT_REVIEW_STATES.has(order.paymentSummary.state) ? 'warning' : 'neutral'}>{PAYMENT_SUMMARY_LABELS[order.paymentSummary.state] ?? order.paymentSummary.state}</Badge>}
                   </div>
                   {rowActions(order)}
                 </div>
@@ -742,7 +815,7 @@ const AdminOrdersPage = () => {
           {/* La lista se cortaba en 20 filas SIN AVISAR: el fetcher no mandaba
               `page` y descartaba el `meta` que el controlador si devolvia. */}
           {meta && meta.total > 0 && (
-            <div className="mt-5 flex flex-col items-center gap-2">
+            <div className="flex flex-col items-center gap-2">
               <Pagination
                 page={meta.page}
                 totalPages={meta.totalPages}
@@ -755,6 +828,48 @@ const AdminOrdersPage = () => {
           )}
         </>
       )}
+
+      <details className="group min-w-0 rounded-card border border-line bg-surface">
+        <summary className="flex box-border min-h-[44px] cursor-pointer list-none items-center gap-2.5 rounded-card px-3 text-sm font-bold text-ink focus-visible:outline-2 focus-visible:outline-brand-600 [&::-webkit-details-marker]:hidden">
+          <ClipboardList aria-hidden="true" className="size-4 shrink-0 text-brand-700" />
+          Guía de pedidos
+          <ChevronDown aria-hidden="true" className="ml-auto size-4 shrink-0 text-ink-muted group-open:rotate-180" />
+        </summary>
+        <div className="grid min-w-0 gap-3 border-t border-line p-3">
+          <OperationFlowGuide stage="orders" branchName={activeBranchName} className="mb-0" />
+
+          <Card className="border-brand-200 bg-brand-50/40 p-4 sm:p-5" shadow="e1">
+            <h2 className="text-base font-black text-ink">Qué hacer en esta pantalla</h2>
+            <p className="mt-1 text-sm text-ink-muted">Este es el seguimiento de pedidos de clientes. Las órdenes para comprar insumos se gestionan en Compras.</p>
+            <div className="mt-4 grid gap-3 md:grid-cols-3">
+              <div className="rounded-lg border border-brand-100 bg-white p-3">
+                <strong className="text-sm text-ink">1. Encuentra el pedido</strong>
+                <p className="mt-1 text-xs leading-5 text-ink-muted">Filtra por estado o busca su número, el nombre o el teléfono del cliente. Selecciona la cocina para acotar la lista.</p>
+              </div>
+              <div className="rounded-lg border border-brand-100 bg-white p-3">
+                <strong className="text-sm text-ink">2. Abre Detalles</strong>
+                <p className="mt-1 text-xs leading-5 text-ink-muted">Comprueba productos, indicaciones, contacto, pago, entrega e historial antes de responder o actuar.</p>
+              </div>
+              <div className="rounded-lg border border-brand-100 bg-white p-3">
+                <strong className="text-sm text-ink">3. Sigue la siguiente etapa</strong>
+                <p className="mt-1 text-xs leading-5 text-ink-muted">Cocina prepara; Reparto entrega a domicilio; Salón atiende mesas. Aquí puedes revisar incidencias, registrar datos del pedido y cancelar con un motivo si tu rol lo permite.</p>
+              </div>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs font-bold text-brand-700">
+              {(can(PERM.KITCHEN_READ) || can(PERM.KITCHEN_OPERATE)) && <Link className="hover:underline" to={ROUTES.adminKitchen}>Ir a Cocina →</Link>}
+              {(can(PERM.DELIVERY_READ) || can(PERM.DELIVERY_ASSIGN) || can(PERM.DELIVERY_OPERATE)) && <Link className="hover:underline" to={ROUTES.adminDelivery}>Ir a Reparto →</Link>}
+              {(can(PERM.DINING_READ) || can(PERM.DINING_OPERATE)) && <Link className="hover:underline" to={ROUTES.adminDining}>Ir a Salón →</Link>}
+              {(can(PERM.REPORT_SALES_READ) || can(PERM.PAYMENT_VERIFY)) && <Link className="hover:underline" to={ROUTES.adminCash}>Ir a Caja →</Link>}
+            </div>
+            <details className="mt-4 rounded-lg border border-line bg-white px-3 py-2 text-sm">
+              <summary className="cursor-pointer font-bold text-ink">Qué significa cada filtro de estado</summary>
+              <dl className="mt-3 grid gap-2 sm:grid-cols-2">
+                {STATUS_HELP.map(([label, meaning]) => <div key={label}><dt className="font-bold text-ink">{label}</dt><dd className="text-xs leading-5 text-ink-muted">{meaning}</dd></div>)}
+              </dl>
+            </details>
+          </Card>
+        </div>
+      </details>
 
       {/* Acciones masivas: Soporte cancelaba cinco pedidos de uno en uno. */}
       {selected.length > 0 && (

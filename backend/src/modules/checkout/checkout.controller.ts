@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 import { created, ok } from '@shared/http/ApiResponse';
 import { asyncHandler } from '@shared/utils/asyncHandler';
@@ -7,7 +8,7 @@ import { checkoutService, type CheckoutInput } from './checkout.service';
 const buildInput = (req: Request): Omit<CheckoutInput, 'idempotencyKey'> => ({
   ...req.body,
   userId: req.user?.sub ?? null,
-  userEmail: req.user?.email ?? null,
+  userEmail: req.user?.email ?? req.body.contactEmail ?? null,
 });
 
 export const checkoutController = {
@@ -18,7 +19,9 @@ export const checkoutController = {
       ...buildInput(req),
       idempotencyKey: 'quote-only',
     });
-    return ok(res, quote, 'Cotizacion del pedido');
+    // El cliente nativo invitado necesita una clave impredecible para reintentar el mismo pedido.
+    const quoted = !req.user && req.body.client === 'MOBILE' ? { ...quote, guestAttemptKey: randomUUID() } : quote;
+    return ok(res, quoted, 'Cotizacion del pedido');
   }),
 
   /** Crea el pedido en PENDING_PAYMENT y devuelve la URL de pago. */
@@ -37,6 +40,7 @@ export const checkoutController = {
       checkoutUrl: result.checkoutUrl,
       provider: result.payment?.provider ?? null,
       reused: result.reused,
+      guestAccessToken: result.guestAccessToken,
     };
 
     return result.reused

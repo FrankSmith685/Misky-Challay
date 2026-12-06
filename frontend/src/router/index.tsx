@@ -1,16 +1,34 @@
 import { lazy as lazyExperience } from 'react';
 const ExperiencePage = lazyExperience(() => import('@features/experiences/ExperiencePage'));
-const ExperienceStudioPage = lazyExperience(() => import('@features/experiences/ExperienceStudioPage'));
+const ExperienceStudioPage = lazyExperience(
+  () => import('@features/experiences/ExperienceStudioPage'),
+);
 const RenzoArtifactPage = lazyExperience(() => import('@features/experiences/RenzoArtifactPage'));
-const RenzoArtifactQrPage = lazyExperience(() => import('@features/experiences/RenzoArtifactQrPage'));
+const RenzoArtifactQrPage = lazyExperience(
+  () => import('@features/experiences/RenzoArtifactQrPage'),
+);
 const AudioArtifactPage = lazyExperience(() => import('@features/experiences/AudioArtifactPage'));
-const AudioArtifactQrPage = lazyExperience(() => import('@features/experiences/AudioArtifactQrPage'));
-const PatriciaVideoArtifactPage = lazyExperience(() => import('@features/experiences/PatriciaVideoArtifactPage'));
-const PatriciaVideoArtifactQrPage = lazyExperience(() => import('@features/experiences/PatriciaVideoArtifactQrPage'));
-const ConfiAudioArtifactPage = lazyExperience(() => import('@features/experiences/ConfiAudioArtifactPage'));
-const ConfiAudioArtifactQrPage = lazyExperience(() => import('@features/experiences/ConfiAudioArtifactQrPage'));
-const NamedConfiAudioArtifactPage = lazyExperience(() => import('@features/experiences/NamedConfiAudioArtifactPage'));
-const NamedConfiAudioArtifactQrPage = lazyExperience(() => import('@features/experiences/NamedConfiAudioArtifactQrPage'));
+const AudioArtifactQrPage = lazyExperience(
+  () => import('@features/experiences/AudioArtifactQrPage'),
+);
+const PatriciaVideoArtifactPage = lazyExperience(
+  () => import('@features/experiences/PatriciaVideoArtifactPage'),
+);
+const PatriciaVideoArtifactQrPage = lazyExperience(
+  () => import('@features/experiences/PatriciaVideoArtifactQrPage'),
+);
+const ConfiAudioArtifactPage = lazyExperience(
+  () => import('@features/experiences/ConfiAudioArtifactPage'),
+);
+const ConfiAudioArtifactQrPage = lazyExperience(
+  () => import('@features/experiences/ConfiAudioArtifactQrPage'),
+);
+const NamedConfiAudioArtifactPage = lazyExperience(
+  () => import('@features/experiences/NamedConfiAudioArtifactPage'),
+);
+const NamedConfiAudioArtifactQrPage = lazyExperience(
+  () => import('@features/experiences/NamedConfiAudioArtifactQrPage'),
+);
 import { lazy, Suspense } from 'react';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { ROUTES } from '@constants/routes';
@@ -21,18 +39,23 @@ import { AccountLayout } from '@components/layout/AccountLayout';
 import { AdminLayout } from '@components/layout/AdminLayout';
 import { ProtectedRoute } from './ProtectedRoute';
 import { GuestRoute } from './GuestRoute';
-import { PageLoader } from '@components/common/PageLoader';
 // Sin lazy: es la pantalla que tiene que seguir en pie cuando algo se rompe.
 import { RouteErrorBoundary } from '@components/common/RouteErrorBoundary';
+import { DeferredPageLoader } from '@components/common/PageLoader';
+import HomePage from '@features/home/pages/HomePage';
 
-// Lazy loading: cada pagina se descarga solo cuando se visita.
-const HomePage = lazy(() => import('@features/home/pages/HomePage'));
+// Lazy loading: cada pagina secundaria se descarga solo cuando se visita. La
+// portada se carga con el arranque porque es la ruta de entrada mas frecuente;
+// asi no aparece un segundo cargador despues de validar una sesion guardada.
 const HowToOrderPage = lazy(() => import('@features/home/pages/HowToOrderPage'));
 const HomeContentPage = lazy(() => import('@features/admin/pages/HomeContentPage'));
 const MenuPage = lazy(() => import('@features/catalog/pages/MenuPage'));
+const ProductPage = lazy(() => import('@features/catalog/pages/ProductPage'));
 const BusinessPage = lazy(() => import('@features/cakes/pages/BusinessPage'));
 const CustomCakeEntryPage = lazy(() => import('@features/cakes/pages/CustomCakeEntryPage'));
-const SpecialCakeRequestEntryPage = lazy(() => import('@features/cakes/pages/SpecialCakeRequestEntryPage'));
+const SpecialCakeRequestEntryPage = lazy(
+  () => import('@features/cakes/pages/SpecialCakeRequestEntryPage'),
+);
 const CakePage = lazy(() => import('@features/cakes/pages/CakePage'));
 const CakeSharedPreviewPage = lazy(() => import('@features/cakes/pages/CakeSharedPreviewPage'));
 const ExperienceCampaignPage = lazy(() => import('@features/experiences/ExperienceCampaignPage'));
@@ -41,15 +64,20 @@ const AdminCakesPage = lazy(() => import('@features/cakes/pages/AdminCakesPage')
 const CakeThemesAdminPage = lazy(() => import('@features/cakes/pages/CakeThemesAdminPage'));
 const BuilderPage = lazy(() => import('@features/builder/pages/BuilderPage'));
 const PlansPage = lazy(() => import('@features/subscriptions/SubscriptionPlansPage'));
-const AccountSubscriptionsPage = lazy(() => import('@features/subscriptions/AccountSubscriptionsPage'));
+const AccountSubscriptionsPage = lazy(
+  () => import('@features/subscriptions/AccountSubscriptionsPage'),
+);
 const CoveragePage = lazy(() => import('@features/geo/pages/CoveragePage'));
 const DineInQrPage = lazy(() => import('@features/dining/pages/DineInQrPage'));
 const GiftPage = lazy(() => import('@features/orders/pages/GiftPage'));
 const CartPage = lazy(() => import('@features/cart/pages/CartPage'));
 const CheckoutPage = lazy(() => import('@features/checkout/pages/CheckoutPage'));
 const CheckoutSuccessPage = lazy(() => import('@features/checkout/pages/CheckoutSuccessPage'));
+const CulqiCheckoutPage = lazy(() => import('@features/checkout/pages/CulqiCheckoutPage'));
 const PaymentSimulatorPage = lazy(() => import('@features/checkout/pages/PaymentSimulatorPage'));
-const MobilePaymentReturnPage = lazy(() => import('@features/checkout/pages/MobilePaymentReturnPage'));
+const MobilePaymentReturnPage = lazy(
+  () => import('@features/checkout/pages/MobilePaymentReturnPage'),
+);
 const MobilePlanReturnPage = lazy(() => import('@features/plans/pages/MobilePlanReturnPage'));
 const LoginPage = lazy(() => import('@features/auth/pages/LoginPage'));
 const RegisterPage = lazy(() => import('@features/auth/pages/RegisterPage'));
@@ -101,7 +129,7 @@ const NotificationsPage = lazy(() => import('@features/account/pages/Notificatio
 const NotFoundPage = lazy(() => import('@features/home/pages/NotFoundPage'));
 
 const withSuspense = (element: React.ReactNode) => (
-  <Suspense fallback={<PageLoader />}>{element}</Suspense>
+  <Suspense fallback={<DeferredPageLoader />}>{element}</Suspense>
 );
 
 /**
@@ -126,10 +154,21 @@ const navAnyOf = (to: string): string[] => {
 // retorno con "//". Recuperarlas antes de crear el router evita mostrar un 404
 // después del cobro y preserva el número de pedido en la query.
 const legacyPaymentPath = window.location.pathname.replace(/^\/{2,}/, '/');
-if (legacyPaymentPath !== window.location.pathname && new Set([
-  ROUTES.checkoutSuccess, '/checkout/movil', '/planes/movil', '/cuenta/saldo', '/planes',
-]).has(legacyPaymentPath)) {
-  window.history.replaceState(window.history.state, '', `${legacyPaymentPath}${window.location.search}${window.location.hash}`);
+if (
+  legacyPaymentPath !== window.location.pathname &&
+  new Set([
+    ROUTES.checkoutSuccess,
+    '/checkout/movil',
+    '/planes/movil',
+    '/cuenta/saldo',
+    '/planes',
+  ]).has(legacyPaymentPath)
+) {
+  window.history.replaceState(
+    window.history.state,
+    '',
+    `${legacyPaymentPath}${window.location.search}${window.location.hash}`,
+  );
 }
 
 export const router = createBrowserRouter([
@@ -138,24 +177,57 @@ export const router = createBrowserRouter([
     errorElement: <RouteErrorBoundary />,
     children: [
       { path: '/experiencias/renzo', element: withSuspense(<RenzoArtifactPage />) },
-      { path: '/experiencias/renzo-qr', element: <Navigate to="/experiencias/renzo?vista=tarjeta" replace /> },
+      {
+        path: '/experiencias/renzo-qr',
+        element: <Navigate to="/experiencias/renzo?vista=tarjeta" replace />,
+      },
       { path: '/experiencias/renzo-qr/imagen', element: withSuspense(<RenzoArtifactQrPage />) },
       { path: '/experiencias/audio/:slug', element: withSuspense(<AudioArtifactPage />) },
       { path: '/experiencias/audio/:slug/qr', element: withSuspense(<AudioArtifactQrPage />) },
       { path: '/experiencias/plantillas/:slug', element: withSuspense(<RenzoArtifactPage />) },
       { path: '/experiencias/plantillas/:slug/qr', element: withSuspense(<RenzoArtifactQrPage />) },
-      { path: '/experiencias/patricia-video', element: withSuspense(<PatriciaVideoArtifactPage />) },
-      { path: '/experiencias/patricia-video-qr', element: <Navigate to="/experiencias/patricia-video" replace /> },
-      { path: '/experiencias/patricia-video-qr/imagen', element: withSuspense(<PatriciaVideoArtifactQrPage />) },
+      {
+        path: '/experiencias/patricia-video',
+        element: withSuspense(<PatriciaVideoArtifactPage />),
+      },
+      {
+        path: '/experiencias/patricia-video-qr',
+        element: <Navigate to="/experiencias/patricia-video" replace />,
+      },
+      {
+        path: '/experiencias/patricia-video-qr/imagen',
+        element: withSuspense(<PatriciaVideoArtifactQrPage />),
+      },
       { path: '/experiencias/audios-confi', element: withSuspense(<ConfiAudioArtifactPage />) },
-      { path: '/experiencias/audios-confi-qr', element: <Navigate to="/experiencias/audios-confi" replace /> },
-      { path: '/experiencias/audios-confi-qr/imagen', element: withSuspense(<ConfiAudioArtifactQrPage />) },
+      {
+        path: '/experiencias/audios-confi-qr',
+        element: <Navigate to="/experiencias/audios-confi" replace />,
+      },
+      {
+        path: '/experiencias/audios-confi-qr/imagen',
+        element: withSuspense(<ConfiAudioArtifactQrPage />),
+      },
       { path: '/experiencias/audio-abril', element: withSuspense(<NamedConfiAudioArtifactPage />) },
-      { path: '/experiencias/audio-abril-qr', element: <Navigate to="/experiencias/audio-abril" replace /> },
-      { path: '/experiencias/audio-abril-qr/imagen', element: withSuspense(<NamedConfiAudioArtifactQrPage />) },
-      { path: '/experiencias/audio-gian-franco', element: withSuspense(<NamedConfiAudioArtifactPage />) },
-      { path: '/experiencias/audio-gian-franco-qr', element: <Navigate to="/experiencias/audio-gian-franco" replace /> },
-      { path: '/experiencias/audio-gian-franco-qr/imagen', element: withSuspense(<NamedConfiAudioArtifactQrPage />) },
+      {
+        path: '/experiencias/audio-abril-qr',
+        element: <Navigate to="/experiencias/audio-abril" replace />,
+      },
+      {
+        path: '/experiencias/audio-abril-qr/imagen',
+        element: withSuspense(<NamedConfiAudioArtifactQrPage />),
+      },
+      {
+        path: '/experiencias/audio-gian-franco',
+        element: withSuspense(<NamedConfiAudioArtifactPage />),
+      },
+      {
+        path: '/experiencias/audio-gian-franco-qr',
+        element: <Navigate to="/experiencias/audio-gian-franco" replace />,
+      },
+      {
+        path: '/experiencias/audio-gian-franco-qr/imagen',
+        element: withSuspense(<NamedConfiAudioArtifactQrPage />),
+      },
     ],
   },
   {
@@ -178,16 +250,19 @@ export const router = createBrowserRouter([
       { path: ROUTES.business, element: withSuspense(<BusinessPage />) },
       { path: ROUTES.customCake, element: withSuspense(<CustomCakeEntryPage />) },
       { path: ROUTES.specialCake, element: withSuspense(<SpecialCakeRequestEntryPage />) },
-      { path: ROUTES.product(), element: withSuspense(<CakePage />) },
+      { path: ROUTES.product(), element: withSuspense(<ProductPage />) },
       { path: ROUTES.cake(), element: withSuspense(<CakePage />) },
       { path: ROUTES.cakePreview(), element: withSuspense(<CakeSharedPreviewPage />) },
       { path: ROUTES.cakeAr, element: withSuspense(<ExperienceCampaignPage />) },
-      { path: ROUTES.legacyDesignRequests, element: <Navigate to={ROUTES.designRequests} replace /> },
+      {
+        path: ROUTES.legacyDesignRequests,
+        element: <Navigate to={ROUTES.designRequests} replace />,
+      },
       { path: ROUTES.builder, element: withSuspense(<BuilderPage />) },
       { path: ROUTES.plans, element: withSuspense(<PlansPage />) },
       { path: ROUTES.coverage, element: withSuspense(<CoveragePage />) },
       { path: ROUTES.diningTable(), element: withSuspense(<DineInQrPage />) },
-      { path: '/regalos/:token', element: <GiftPage /> },
+      { path: '/regalos/:token', element: withSuspense(<GiftPage />) },
       { path: ROUTES.cart, element: withSuspense(<CartPage />) },
       { path: ROUTES.complaints, element: withSuspense(<ComplaintsPage />) },
       { path: ROUTES.privacy, element: withSuspense(<PrivacyPage />) },
@@ -209,14 +284,21 @@ export const router = createBrowserRouter([
        * pidio la recuperacion desde otro dispositivo con la sesion aun viva aqui. */
       { path: ROUTES.resetPassword, element: withSuspense(<ResetPasswordPage />) },
       { path: ROUTES.mobileResetPassword, element: withSuspense(<MobileResetPasswordPage />) },
-      /* El checkout se mantiene abierto para que un visitante pueda elegir destino,
-       * horario y contacto. La sesión se solicita al confirmar el pago, justo antes
-       * de crear el pedido, para conservar el carrito y el contexto de compra. */
+      /* Checkout, pago y confirmación también están disponibles para invitados. */
       { path: ROUTES.checkout, element: withSuspense(<CheckoutPage />) },
+      { path: ROUTES.culqiCheckout, element: withSuspense(<CulqiCheckoutPage />) },
       { path: ROUTES.paymentSimulator, element: withSuspense(<PaymentSimulatorPage />) },
       { path: '/checkout/movil', element: withSuspense(<MobilePaymentReturnPage />) },
       { path: '/planes/movil', element: withSuspense(<MobilePlanReturnPage />) },
       { path: ROUTES.checkoutSuccess, element: withSuspense(<CheckoutSuccessPage />) },
+      {
+        path: ROUTES.guestOrderDetail(),
+        element: withSuspense(
+          <div className="mx-auto max-w-8xl p-4 sm:p-6 lg:p-8">
+            <OrderDetailPage guest />
+          </div>,
+        ),
+      },
       /* La 404 cuelga del layout publico: un enlace roto compartido por WhatsApp
        * aterriza con cabecera, carrito, pie y RouteEffects, no en una tarjeta suelta. */
       { path: '*', element: withSuspense(<NotFoundPage />) },
@@ -250,20 +332,22 @@ export const router = createBrowserRouter([
   {
     // superadmin entran aqui mismo y ven cosas distintas (mismo edificio, otras llaves).
     path: ROUTES.admin,
-    element: (
-      /* Lista blanca DERIVADA de la tabla de navegacion: la union de los permisos
-       * de las 17 pantallas. Escrita a mano se quedo en 17 permisos y omitia ocho
-       * reales (audit.read, inventory.manage, order.cancel, user.manage...), asi
-       * que un rol creado desde el propio panel con uno solo de ellos no podia
-       * entrar a trabajar. */
-      <ProtectedRoute anyPermission={ADMIN_ROOT_PERMISSIONS}>
-        <AdminLayout />
-      </ProtectedRoute>
-    ),
+    element:
+      (
+        /* Lista blanca DERIVADA de la tabla de navegacion: la union de los permisos
+         * de las 17 pantallas. Escrita a mano se quedo en 17 permisos y omitia ocho
+         * reales (audit.read, inventory.manage, order.cancel, user.manage...), asi
+         * que un rol creado desde el propio panel con uno solo de ellos no podia
+         * entrar a trabajar. */
+        <ProtectedRoute anyPermission={ADMIN_ROOT_PERMISSIONS}>
+          <AdminLayout />
+        </ProtectedRoute>
+      ),
     errorElement: <RouteErrorBoundary />,
     children: [
       // El recibidor manda a cada rol a su primera pantalla accesible.
       { index: true, element: withSuspense(<PanelHome />) },
+      { path: 'notificaciones', element: withSuspense(<NotificationsPage audience="STAFF" />) },
       {
         path: 'resumen',
         element: (
@@ -290,8 +374,22 @@ export const router = createBrowserRouter([
           </ProtectedRoute>
         ),
       },
-      { path: 'pagos-directos', element: <ProtectedRoute anyPermission={navAnyOf(ROUTES.adminDirectPayments)}>{withSuspense(<DirectPaymentsPage />)}</ProtectedRoute> },
-      { path: 'comunicaciones', element: <ProtectedRoute anyPermission={navAnyOf(ROUTES.adminCommunications)}>{withSuspense(<CommunicationsPage />)}</ProtectedRoute> },
+      {
+        path: 'pagos-directos',
+        element: (
+          <ProtectedRoute anyPermission={navAnyOf(ROUTES.adminDirectPayments)}>
+            {withSuspense(<DirectPaymentsPage />)}
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: 'comunicaciones',
+        element: (
+          <ProtectedRoute anyPermission={navAnyOf(ROUTES.adminCommunications)}>
+            {withSuspense(<CommunicationsPage />)}
+          </ProtectedRoute>
+        ),
+      },
       {
         path: 'punto-venta',
         element: (
@@ -318,7 +416,11 @@ export const router = createBrowserRouter([
       },
       {
         path: 'tortas',
-        element: <ProtectedRoute anyPermission={navAnyOf(ROUTES.adminCakes)}>{withSuspense(<AdminCakesPage />)}</ProtectedRoute>,
+        element: (
+          <ProtectedRoute anyPermission={navAnyOf(ROUTES.adminCakes)}>
+            {withSuspense(<AdminCakesPage />)}
+          </ProtectedRoute>
+        ),
       },
       {
         path: 'reparto',
@@ -358,11 +460,19 @@ export const router = createBrowserRouter([
       },
       {
         path: 'empresas',
-        element: <ProtectedRoute anyPermission={navAnyOf(ROUTES.adminCakeThemes)}>{withSuspense(<CakeThemesAdminPage />)}</ProtectedRoute>,
+        element: (
+          <ProtectedRoute anyPermission={navAnyOf(ROUTES.adminCakeThemes)}>
+            {withSuspense(<CakeThemesAdminPage />)}
+          </ProtectedRoute>
+        ),
       },
       {
         path: 'experiencias-qr',
-        element: <ProtectedRoute anyPermission={navAnyOf('/admin/experiencias-qr')}>{withSuspense(<ExperienceStudioPage />)}</ProtectedRoute>,
+        element: (
+          <ProtectedRoute anyPermission={navAnyOf('/admin/experiencias-qr')}>
+            {withSuspense(<ExperienceStudioPage />)}
+          </ProtectedRoute>
+        ),
       },
       {
         path: 'constructor',
@@ -401,7 +511,11 @@ export const router = createBrowserRouter([
       },
       {
         path: 'recargas',
-        element: <ProtectedRoute anyPermission={navAnyOf(ROUTES.adminLegacyPlans)}>{withSuspense(<PlansAdminPage />)}</ProtectedRoute>,
+        element: (
+          <ProtectedRoute anyPermission={navAnyOf(ROUTES.adminLegacyPlans)}>
+            {withSuspense(<PlansAdminPage />)}
+          </ProtectedRoute>
+        ),
       },
       {
         path: 'cobertura',
@@ -429,19 +543,11 @@ export const router = createBrowserRouter([
       },
       {
         path: 'equipos',
-        element: (
-          <ProtectedRoute superAdminOnly>
-            {withSuspense(<TeamsPage />)}
-          </ProtectedRoute>
-        ),
+        element: <ProtectedRoute superAdminOnly>{withSuspense(<TeamsPage />)}</ProtectedRoute>,
       },
       {
         path: 'roles',
-        element: (
-          <ProtectedRoute superAdminOnly>
-            {withSuspense(<RolesPage />)}
-          </ProtectedRoute>
-        ),
+        element: <ProtectedRoute superAdminOnly>{withSuspense(<RolesPage />)}</ProtectedRoute>,
       },
       {
         path: 'reclamaciones',
@@ -464,22 +570,20 @@ export const router = createBrowserRouter([
       },
       {
         path: 'contenido-inicio',
-        element: <ProtectedRoute superAdminOnly>{withSuspense(<HomeContentPage />)}</ProtectedRoute>,
+        element: (
+          <ProtectedRoute superAdminOnly>{withSuspense(<HomeContentPage />)}</ProtectedRoute>
+        ),
       },
       {
         path: 'configuracion-negocio',
         element: (
-          <ProtectedRoute superAdminOnly>
-            {withSuspense(<BusinessSettingsPage />)}
-          </ProtectedRoute>
+          <ProtectedRoute superAdminOnly>{withSuspense(<BusinessSettingsPage />)}</ProtectedRoute>
         ),
       },
       {
         path: 'sistema-diseno',
         element: (
-          <ProtectedRoute superAdminOnly>
-            {withSuspense(<DesignSystemPage />)}
-          </ProtectedRoute>
+          <ProtectedRoute superAdminOnly>{withSuspense(<DesignSystemPage />)}</ProtectedRoute>
         ),
       },
     ],

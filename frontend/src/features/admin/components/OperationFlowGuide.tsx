@@ -34,7 +34,7 @@ const STEPS: FlowStep[] = [
   {
     id: 'kitchen',
     title: '3. Preparacion',
-    description: 'La cocina acepta, prepara y marca el pedido como listo.',
+    description: 'Cocina prepara lo pendiente o revisa la producción terminada y confirma que el pedido está listo.',
     icon: ChefHat,
   },
   {

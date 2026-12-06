@@ -16,11 +16,21 @@ export const CakeOptionsPanel = ({
   activeGroupId,
   onGroupChange,
   priceScale,
+  sizeLabel,
+  compactCards = false,
+  showMobileProgress = true,
+  showInternalNext = true,
+  showGroupHeader = true,
 }: {
   builder: CakeBuilderState;
   activeGroupId: number | null;
   onGroupChange: (id: number | null) => void;
   priceScale: number;
+  sizeLabel?: string;
+  compactCards?: boolean;
+  showMobileProgress?: boolean;
+  showInternalNext?: boolean;
+  showGroupHeader?: boolean;
 }) => {
   const [queries, setQueries] = useState<Record<number, string>>({});
   const groups = builder.config?.groups ?? [];
@@ -28,9 +38,35 @@ export const CakeOptionsPanel = ({
   const selectedNames = Object.fromEntries(
     groups.flatMap((group) => group.options.map((option) => [option.id, option.name])),
   );
+  const mobileActiveGroupId = activeGroupId && activeGroupId !== -1
+    ? activeGroupId
+    : groups[0]?.id ?? null;
 
   return (
     <div className="space-y-3">
+      {showMobileProgress && groups.length > 1 && (
+        <nav className="cake-mobile-group-progress md:hidden" aria-label="Pasos de personalización">
+          <div className="cake-mobile-group-progress__track">
+            {groups.map((group, index) => {
+              const used = builder.unitsInGroup(group);
+              const complete = used >= group.minSelection && used <= group.maxSelection;
+              const active = group.id === mobileActiveGroupId;
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  aria-current={active ? 'step' : undefined}
+                  onClick={() => onGroupChange(group.id)}
+                  className={`cake-mobile-group-step ${active ? 'is-active' : ''} ${complete ? 'is-complete' : ''}`}
+                >
+                  <span className="cake-mobile-group-step__number">{complete ? <Check className="size-3" strokeWidth={3} /> : index + 1}</span>
+                  <span>{group.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
       {groups.map((group, index) => {
         const expanded = (activeGroupId ?? groups[0]?.id) === group.id;
         const used = builder.unitsInGroup(group);
@@ -60,15 +96,16 @@ export const CakeOptionsPanel = ({
             key={group.id}
             data-cake-group-id={group.id}
             data-cake-group-name={group.name}
-            className={`scroll-mt-28 overflow-hidden rounded-xl border ${expanded ? 'border-brand-200' : 'border-line'}`}
+            data-mobile-active={mobileActiveGroupId === group.id}
+            className={`cake-mobile-group-panel scroll-mt-28 overflow-hidden rounded-xl border ${expanded ? 'border-brand-200' : 'border-line'}`}
           >
-            <h3>
+            {showGroupHeader && <h3>
               <button
                 type="button"
                 data-cake-group-toggle
                 aria-expanded={expanded}
                 aria-controls={`cake-group-${group.id}`}
-                onClick={() => onGroupChange(expanded ? -1 : group.id)}
+                onClick={() => onGroupChange(group.id)}
                 className={`flex w-full items-center gap-3 p-4 text-left sm:px-5 ${expanded ? 'bg-brand-50/50' : 'bg-white hover:bg-surface-muted'}`}
               >
                 <span
@@ -77,15 +114,15 @@ export const CakeOptionsPanel = ({
                   {complete && chosen.length ? <Check className="size-4" /> : index + 1}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] font-semibold text-ink">
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-body font-semibold text-ink">
                     {group.name}
-                    <span className="rounded-card bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-ink-muted">
+                    <span className="rounded-card bg-white/80 px-1.5 py-0.5 text-label-xs font-medium text-ink-muted">
                       {group.minSelection > 0 ? 'Obligatorio' : 'Opcional'}
                     </span>
                   </span>
                   <span className="mt-0.5 block truncate text-xs text-ink-muted">
                     {chosen.length
-                      ? chosen.join(', ')
+                      ? `Seleccionado: ${chosen.join(', ')}`
                       : group.minSelection > 1
                         ? `Elige al menos ${group.minSelection} opciones`
                         : group.minSelection > 0
@@ -97,10 +134,10 @@ export const CakeOptionsPanel = ({
                   className={`size-4 shrink-0 text-ink-muted transition-transform ${expanded ? 'rotate-180' : ''}`}
                 />
               </button>
-            </h3>
+            </h3>}
             {expanded && (
-              <div id={`cake-group-${group.id}`} className="border-t border-line p-4 sm:p-5">
-                {complete && chosen.length > 0 && nextGroup && (
+              <div id={`cake-group-${group.id}`} className={`${showGroupHeader ? 'border-t border-line' : ''} p-4 sm:p-5`}>
+                {showInternalNext && complete && chosen.length > 0 && nextGroup && (
                   <div className="mb-4 flex flex-col gap-3 rounded-card border border-brand-100 bg-brand-50/60 p-3 sm:flex-row sm:items-center sm:justify-between">
                     <div
                       role="status"
@@ -123,21 +160,27 @@ export const CakeOptionsPanel = ({
                     </Button>
                   </div>
                 )}
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                {showGroupHeader && <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                   <p className="max-w-lg text-xs leading-5 text-ink-muted">
-                    {group.description || 'Elige la opción que más te guste.'}
+                    {group.minSelection > 0
+                      ? group.minSelection === 1
+                        ? 'Selecciona una opción para continuar.'
+                        : `Selecciona al menos ${group.minSelection} opciones para continuar.`
+                      : 'Puedes continuar sin agregar extras.'}
                   </p>
-                  <span className="text-[11px] font-semibold text-brand-700">
+                  <span className="text-label font-semibold text-brand-700">
                     {group.selectionType === 'SINGLE'
                       ? 'Una elección'
                       : `Hasta ${group.maxSelection} opciones`}
                   </span>
-                </div>
+                </div>}
                 {group.options.length >= 8 && (
-                  <div className="mb-4">
+                  <div className="cake-options-search mb-4">
                     <Input
                       id={`cake-option-search-${group.id}`}
-                      label="Buscar una opción"
+                      label="Buscar sabor"
+                      shrinkLabel
+                      placeholder="Escribe un sabor"
                       value={query}
                       onChange={(event) =>
                         setQueries((current) => ({ ...current, [group.id]: event.target.value }))
@@ -158,19 +201,21 @@ export const CakeOptionsPanel = ({
                         ) : undefined
                       }
                     />
-                    <p role="status" className="mt-2 text-[11px] text-ink-muted">
+                    <p role="status" className="mt-2 text-label text-ink-muted">
                       {query
                         ? `${visibleOptions.length} de ${group.options.length} opciones`
-                        : `${group.options.length} opciones para elegir`}
+                        : `${group.options.length} opciones`}
                     </p>
                   </div>
                 )}
-                <div className="grid items-start gap-3 sm:grid-cols-2">
+                <div className="cake-options-grid grid items-start gap-3 sm:grid-cols-2">
                   {visibleOptions.map((option) => (
                     <CakeOptionCard
                       key={option.id}
                       group={group}
                       option={option}
+                      sizeLabel={sizeLabel}
+                      compact={compactCards}
                       priceMultiplier={option.cakeScaleWithServings ? priceScale : 1}
                       quantity={builder.getQuantity(option.id)}
                       used={used}
@@ -191,7 +236,7 @@ export const CakeOptionsPanel = ({
                     </p>
                   </div>
                 )}
-                {complete && nextGroup && (
+                {showInternalNext && complete && nextGroup && (
                   <div className="mt-4 flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
                     <p className="text-xs leading-5 text-ink-muted">
                       {nextGroup?.minSelection === 0
@@ -216,3 +261,23 @@ export const CakeOptionsPanel = ({
     </div>
   );
 };
+
+export const CakeOptionsPanelSkeleton = ({ count = 4 }: { count?: number }) => (
+  <div role="status" aria-label="Cargando sabores" className="cake-options-skeleton space-y-3">
+    <span className="sr-only">Cargando sabores…</span>
+    <div className="h-12 animate-pulse rounded-xl bg-surface-muted" />
+    <div className="h-11 animate-pulse rounded-xl bg-surface-muted" />
+    <div className="cake-options-grid grid grid-cols-2 items-start gap-3">
+      {Array.from({ length: count }, (_, index) => (
+        <div key={index} className="overflow-hidden rounded-xl border border-line bg-white">
+          <div className="h-24 animate-pulse bg-surface-muted" />
+          <div className="space-y-2 p-3">
+            <div className="h-3 w-2/3 animate-pulse rounded bg-surface-muted" />
+            <div className="h-2.5 w-full animate-pulse rounded bg-surface-muted" />
+            <div className="h-2.5 w-1/3 animate-pulse rounded bg-surface-muted" />
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+);

@@ -46,13 +46,13 @@ InventoryTransfer.init({
   shippedAt: { type: DataTypes.DATE, allowNull: true },
   receivedAt: { type: DataTypes.DATE, allowNull: true },
   notes: { type: DataTypes.STRING(500), allowNull: true },
-  createdAt: DataTypes.DATE,
-  updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false },
+  updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'InventoryTransfer', tableName: 'inventory_transfers', indexes: [
-  { name: 'uq_inventory_transfers_number', unique: true, fields: ['transfer_number'] },
-  { name: 'idx_inventory_transfers_source_status', fields: ['source_branch_id', 'status', 'created_at'] },
-  { name: 'idx_inventory_transfers_destination_status', fields: ['destination_branch_id', 'status', 'created_at'] },
-] });
+      { name: 'uq_inventory_transfers_number', unique: true, fields: ['transfer_number'] },
+      { name: 'idx_inventory_transfers_source_status', fields: ['source_branch_id', 'status', 'created_at'] },
+      { name: 'idx_inventory_transfers_destination_status', fields: ['destination_branch_id', 'status', 'created_at'] },
+    ] });
 
 export class InventoryTransferItem extends Model<InferAttributes<InventoryTransferItem>, InferCreationAttributes<InventoryTransferItem>> {
   declare id: CreationOptional<number>;
@@ -75,8 +75,8 @@ InventoryTransferItem.init({
   quantityShipped: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
   quantityReceived: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
   unitCost: { type: DataTypes.DECIMAL(12, 4), allowNull: false, defaultValue: 0 },
-  createdAt: DataTypes.DATE,
-  updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false },
+  updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'InventoryTransferItem', tableName: 'inventory_transfer_items', indexes: [
   { name: 'uq_inventory_transfer_items', unique: true, fields: ['transfer_id', 'inventory_item_id'] },
   { name: 'idx_inventory_transfer_items_item', fields: ['inventory_item_id'] },

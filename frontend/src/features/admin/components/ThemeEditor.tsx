@@ -121,7 +121,7 @@ export const ThemeEditor: FC = () => {
   if (error || !admin) return <Alert severity="error">{error || 'No pudimos cargar la configuración del tema.'}<Button size="small" onClick={() => void refresh()}>Reintentar</Button></Alert>;
 
   return (
-    <div className="grid gap-6">
+    <div className="grid grid-cols-1 gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface-muted p-4">
         <div><p className="text-sm font-extrabold text-ink">{dirty ? 'Borrador con cambios' : 'Borrador sincronizado'}</p><p className="mt-1 text-xs text-ink-muted">Publicado v{admin.publishedVersion} · Borrador v{admin.draftVersion} · Solo publicar cambia la apariencia de toda la aplicación.</p></div>
         <div className="flex flex-wrap gap-2"><Button disabled={!canEdit} size="small" variant="outlined" startIcon={<Upload className="size-3.5" />} component="label">Importar<input hidden type="file" accept="application/json" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importTheme(file); event.currentTarget.value = ''; }} /></Button><Button size="small" variant="outlined" startIcon={<Download className="size-3.5" />} onClick={exportTheme}>Exportar</Button><Button size="small" variant="outlined" startIcon={<Undo2 className="size-3.5" />} onClick={() => void resetDraft()} disabled={busy || !canEdit}>Restablecer</Button></div>

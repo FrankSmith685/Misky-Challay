@@ -1,5 +1,5 @@
 import {
-  Allergen,
+
   BranchOptionAvailability,
   Branch,
   CakeProductProfile,
@@ -20,8 +20,7 @@ import {
 import { SELECTION_TYPE, type SelectionType } from '@database/models/customizationGroup.model';
 import { OPTION_STATUS, type OptionStatus } from '@database/models/customizationOption.model';
 import { ApiError } from '@shared/errors/ApiError';
-import { Op, type Transaction } from 'sequelize';
-import { refreshCakeAllergens } from '@modules/catalog/cakeAllergens.service';
+import { Op } from 'sequelize';
 
 /**
  * ABM DEL CONSTRUCTOR DE BOWLS (M05).
@@ -30,42 +29,6 @@ import { refreshCakeAllergens } from '@modules/catalog/cakeAllergens.service';
  * pueden elegir en cada paso, cuantas van incluidas, que cuesta cada extra, que
  * combinaciones se prohiben y que insumo descuenta cada opcion.
  */
-
-/**
- * Los alergenos del ingrediente son CODIGOS del maestro, no texto libre.
- *
- * El motor los cruza contra las preferencias del cliente comparando cadenas: un
- * "sesamo" con tilde o un "Mariscos" en mayuscula no cruzan con nada y el aviso
- * de alergia deja de aparecer sin que nadie lo note. Un alergeno que no avisa es
- * peor que no tenerlo, asi que aqui se rechaza en vez de guardarse.
- */
-const assertKnownAllergens = async (codes: string[]): Promise<void> => {
-  const wanted = [...new Set(codes)];
-  if (wanted.length === 0) return;
-
-  const master = await Allergen.findAll({ attributes: ['code'] });
-  const known = new Set(master.map((allergen) => allergen.code));
-  const unknown = wanted.filter((code) => !known.has(code));
-
-  if (unknown.length > 0) {
-    throw ApiError.badRequest(
-      `Estos alergenos no existen en el maestro: ${unknown.join(', ')}`,
-    );
-  }
-};
-
-const invalidateCakeFoodReviewForGroup = async (groupId: number, transaction?: Transaction): Promise<void> => {
-  const links = await ProductCustomizationGroup.findAll({ where: { groupId }, attributes: ['productId'], transaction });
-  if (!links.length) return;
-  const profiles = await CakeProductProfile.findAll({
-    where: { productId: { [Op.in]: links.map((link) => link.productId) } },
-    attributes: ['productId'],
-    transaction,
-  });
-  const productIds = profiles.map((profile) => profile.productId);
-  if (!productIds.length) return;
-  for (const productId of productIds) await refreshCakeAllergens(productId, transaction);
-};
 
 /**
  * RN-005: una opcion enlazada a un insumo TIENE que declarar cuanto descuenta.
@@ -181,7 +144,7 @@ export const customizationAdminService = {
               imageAlt: option.imageAlt,
               imagePosition: option.imagePosition,
               dietaryTags: Array.isArray(option.dietaryTags) ? option.dietaryTags : [],
-              allergens: Array.isArray(option.allergens) ? option.allergens : [],
+
               spiceLevel: option.spiceLevel,
               priceDelta: Number(option.priceDelta),
               chargeAlways: option.chargeAlways,
@@ -503,8 +466,6 @@ export const customizationAdminService = {
         { transaction },
       );
 
-      await refreshCakeAllergens(productId, transaction);
-
       return group;
     });
   },
@@ -556,7 +517,6 @@ export const customizationAdminService = {
         { where: { groupId } },
       );
     }
-    if (input.minSelection !== undefined) await invalidateCakeFoodReviewForGroup(groupId);
     return { group, before };
   },
 
@@ -570,12 +530,8 @@ export const customizationAdminService = {
     }
 
     await sequelize.transaction(async (transaction) => {
-      const links = await ProductCustomizationGroup.findAll({ where: { groupId }, attributes: ['productId'], transaction });
       await ProductCustomizationGroup.destroy({ where: { groupId }, transaction });
       await CustomizationGroup.destroy({ where: { id: groupId }, transaction });
-      for (const productId of new Set(links.map((link) => link.productId))) {
-        await refreshCakeAllergens(productId, transaction);
-      }
     });
   },
 
@@ -588,7 +544,7 @@ export const customizationAdminService = {
       imageAlt?: string | null;
       imagePosition?: string;
       dietaryTags?: string[];
-      allergens?: string[];
+
       spiceLevel?: number;
       sortOrder?: number;
       priceDelta: number;
@@ -610,7 +566,6 @@ export const customizationAdminService = {
     const inventoryItemId = input.inventoryItemId ?? null;
     const consumptionQuantity = input.consumptionQuantity ?? 0;
     assertConsumption(inventoryItemId, consumptionQuantity);
-    await assertKnownAllergens(input.allergens ?? []);
 
     const sortOrder = input.sortOrder ?? await CustomizationOption.count({ where: { groupId } });
 
@@ -623,7 +578,7 @@ export const customizationAdminService = {
       imageAlt: input.imageAlt ?? null,
       imagePosition: input.imagePosition ?? '50% 50%',
       dietaryTags: input.dietaryTags ?? [],
-      allergens: input.allergens ?? [],
+
       spiceLevel: input.spiceLevel ?? 0,
       sortOrder,
       priceDelta: input.priceDelta,
@@ -636,7 +591,6 @@ export const customizationAdminService = {
       consumptionQuantity: inventoryItemId === null ? 0 : consumptionQuantity,
       ingredientId: null,
     }, { transaction });
-    await invalidateCakeFoodReviewForGroup(groupId, transaction);
     return option;
     });
   },
@@ -651,7 +605,7 @@ export const customizationAdminService = {
       imageAlt?: string | null;
       imagePosition?: string;
       dietaryTags?: string[];
-      allergens?: string[];
+
       spiceLevel?: number;
       sortOrder?: number;
       priceDelta?: number;
@@ -690,15 +644,13 @@ export const customizationAdminService = {
       nextConsumption = inventoryItemId === null ? 0 : consumptionQuantity;
     }
 
-    if (input.allergens !== undefined) await assertKnownAllergens(input.allergens);
-
     if (input.name !== undefined) option.name = input.name;
     if (input.description !== undefined) option.description = input.description;
     if (input.imageUrl !== undefined) option.imageUrl = input.imageUrl;
     if (input.imageAlt !== undefined) option.imageAlt = input.imageAlt;
     if (input.imagePosition !== undefined) option.imagePosition = input.imagePosition;
     if (input.dietaryTags !== undefined) option.dietaryTags = input.dietaryTags;
-    if (input.allergens !== undefined) option.allergens = input.allergens;
+
     if (input.spiceLevel !== undefined) option.spiceLevel = input.spiceLevel;
     if (input.sortOrder !== undefined) option.sortOrder = input.sortOrder;
     if (input.priceDelta !== undefined) option.priceDelta = input.priceDelta;
@@ -708,14 +660,9 @@ export const customizationAdminService = {
     if (input.status !== undefined) option.status = input.status;
     if (input.inventoryItemId !== undefined) option.inventoryItemId = input.inventoryItemId;
     if (nextConsumption !== undefined) option.consumptionQuantity = nextConsumption;
-
-    const ingredientsChanged = input.allergens !== undefined || input.dietaryTags !== undefined
-      || input.inventoryItemId !== undefined || input.consumptionQuantity !== undefined
-      || input.status !== undefined;
     await sequelize.transaction(async (transaction) => {
       option.version = (option.version ?? 1) + 1;
       await option.save({ transaction });
-      if (ingredientsChanged) await invalidateCakeFoodReviewForGroup(option.groupId, transaction);
     });
     return { option, before };
   },
@@ -733,7 +680,6 @@ export const customizationAdminService = {
       await BuilderPresetItem.destroy({ where: { optionId }, transaction });
       await BranchOptionAvailability.destroy({ where: { optionId }, transaction });
       await option.destroy({ transaction });
-      await invalidateCakeFoodReviewForGroup(option.groupId, transaction);
     });
   },
 
@@ -798,7 +744,7 @@ export const customizationAdminService = {
       imageAlt: source.imageAlt,
       imagePosition: source.imagePosition,
       dietaryTags: source.dietaryTags,
-      allergens: source.allergens,
+
       spiceLevel: source.spiceLevel,
       priceDelta: source.priceDelta,
       chargeAlways: source.chargeAlways,

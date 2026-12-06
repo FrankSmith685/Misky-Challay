@@ -144,7 +144,7 @@ export const Cake3dExperience = ({ config, shareInput, existingShare, visualDesi
         <a href={shared.url} target="_blank" rel="noreferrer" className={actionClass}><Link2 className="size-3.5" /> Abrir</a>
       </div>
       <input aria-label="Enlace de la vista 3D" readOnly value={shared.url} onFocus={(event) => event.currentTarget.select()} className="w-full rounded-lg border border-brand-200 bg-white px-2 py-2 text-xs" />
-      <p className="text-[11px] text-ink-muted">Disponible hasta el {new Date(shared.expiresAt).toLocaleDateString('es-PE', { timeZone: 'America/Lima', day: 'numeric', month: 'long' })}. Comparte una copia de estas opciones.</p>
+      <p className="text-label text-ink-muted">Disponible hasta el {new Date(shared.expiresAt).toLocaleDateString('es-PE', { timeZone: 'America/Lima', day: 'numeric', month: 'long' })}. Comparte una copia de estas opciones.</p>
       {isLocalPreviewUrl(shared.url) && <p role="status" className="rounded-lg bg-amber-50 p-2 text-left text-xs leading-5 text-amber-900">Este enlace apunta a esta computadora. Para abrirlo desde otro celular, entra a la web usando su dirección pública.</p>}
     </div>}
     <span role="status" className="sr-only">{copied ? 'Enlace copiado' : ''}</span>

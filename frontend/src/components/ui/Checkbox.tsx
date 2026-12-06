@@ -15,7 +15,7 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(
     return (
       <FormControlLabel
         className={className}
-        sx={{ m: 0, alignItems: 'flex-start', '& .MuiFormControlLabel-label': { pt: .75, fontSize: 14 } }}
+        sx={{ m: 0, alignItems: 'flex-start', '& .MuiFormControlLabel-label': { pt: .75, fontSize: 'var(--type-sm)' } }}
         label={label ?? ''}
         control={
           <MuiCheckbox

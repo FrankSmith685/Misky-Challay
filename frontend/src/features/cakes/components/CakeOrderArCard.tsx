@@ -86,7 +86,7 @@ export function CakeOrderArCard({ orderNumber, items }: { orderNumber: string; i
           </div>
         ))}
       </div>
-      <p className="mt-3 text-[11px] leading-4 text-ink-muted">
+      <p className="mt-3 text-label leading-4 text-ink-muted">
         La tarjeta se genera con las opciones compradas y el enlace permanece disponible durante 7 días.
       </p>
     </section>

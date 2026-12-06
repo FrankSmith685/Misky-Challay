@@ -3,7 +3,8 @@ import { Router, raw, type Response } from 'express';
 import { Op } from 'sequelize';
 import { z } from 'zod';
 import rateLimit from 'express-rate-limit';
-import { authenticate } from '@middlewares/auth.middleware';
+import { authenticate, optionalAuth } from '@middlewares/auth.middleware';
+import { guestTokenFromRequest } from '@modules/orders/guestAccess';
 import { requireAnyPermission, requirePermissions } from '@middlewares/rbac.middleware';
 import { PERMISSIONS as P } from '@config/constants';
 import { sequelize, Order, User, Branch } from '@database/models';
@@ -102,6 +103,55 @@ router.get(
     ),
   ),
 );
+/**
+ * Catálogo público de experiencias digitales. Expone solo servicios y
+ * plantillas activas; los proyectos de clientes siguen protegidos por token.
+ */
+router.get(
+  '/catalog',
+  publicRead,
+  asyncHandler(async (_req, res) => {
+    const [packages, templates] = await Promise.all([
+      ExperiencePackage.findAll({
+        where: { isActive: true, price: { [Op.gt]: 0 } },
+        attributes: [
+          'id',
+          'version',
+          'name',
+          'description',
+          'mode',
+          'price',
+          'validityDays',
+          'revisionsIncluded',
+          'minLeadHours',
+          'paymentRequirement',
+          'templateId',
+          'sortOrder',
+        ],
+        order: [['sortOrder', 'ASC'], ['id', 'ASC']],
+      }),
+      ExperienceTemplate.findAll({
+        where: { isActive: true, artifactSlug: { [Op.ne]: null } },
+        attributes: ['id', 'name', 'version', 'artifactSlug', 'artifactJson'],
+        order: [['id', 'ASC']],
+      }),
+    ]);
+
+    return ok(res, {
+      packages,
+      artifacts: templates.map((template) => ({
+        id: template.id,
+        name: template.name,
+        version: template.version,
+        slug: template.artifactSlug,
+        kind:
+          template.artifactJson && typeof template.artifactJson.kind === 'string'
+            ? template.artifactJson.kind
+            : null,
+      })),
+    });
+  }),
+);
 router.get(
   '/public/campaign',
   publicRead,
@@ -184,11 +234,11 @@ router.get(
     binary(res, asset, req.headers.range);
   }),
 );
-router.use(authenticate);
 router.get(
   '/orders/:number',
+  optionalAuth,
   asyncHandler(async (req, res) => {
-    const { project, order } = await service.customer(req.params.number, req.user!.sub);
+    const { project, order } = await service.customer(req.params.number, req.user?.sub ?? null, undefined, guestTokenFromRequest(req));
     if (!project) return ok(res, null);
     const reviewable = ['AWAITING_APPROVAL', 'APPROVED', 'PUBLISHED', 'PAUSED'].includes(
       project.status,
@@ -221,8 +271,9 @@ router.get(
 );
 router.get(
   '/orders/:number/assets/:id',
+  optionalAuth,
   asyncHandler(async (req, res) => {
-    const { project } = await service.customer(req.params.number, req.user!.sub);
+    const { project } = await service.customer(req.params.number, req.user?.sub ?? null, undefined, guestTokenFromRequest(req));
     const assetId = id(req.params.id);
     if (
       !project ||
@@ -237,6 +288,7 @@ router.get(
 );
 router.post(
   '/orders/:number/review',
+  optionalAuth,
   asyncHandler(async (req, res) => {
     const body = z
       .object({
@@ -245,9 +297,10 @@ router.post(
         feedback: z.string().trim().max(1000).default(''),
       })
       .parse(req.body);
-    return ok(res, await service.review(req.params.number, req.user!.sub, body));
+    return ok(res, await service.review(req.params.number, req.user?.sub ?? null, body, guestTokenFromRequest(req)));
   }),
 );
+router.use(authenticate);
 router.get(
   '/admin/config',
   read,

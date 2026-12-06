@@ -30,8 +30,8 @@ ComplaintResponse.init({
   notificationStatus: { field: 'notification_status', type: DataTypes.ENUM('PENDING', 'SENT', 'FAILED', 'SIMULATED'), allowNull: false, defaultValue: 'PENDING' },
   notificationError: { field: 'notification_error', type: DataTypes.STRING(500), allowNull: true },
   sentAt: { field: 'sent_at', type: DataTypes.DATE, allowNull: true },
-  createdAt: { field: 'created_at', type: DataTypes.DATE },
-  updatedAt: { field: 'updated_at', type: DataTypes.DATE },
+  createdAt: { field: 'created_at', type: DataTypes.DATE, allowNull: false },
+  updatedAt: { field: 'updated_at', type: DataTypes.DATE, allowNull: false },
 }, {
   sequelize,
   modelName: 'ComplaintResponse',

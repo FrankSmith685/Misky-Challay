@@ -12,11 +12,13 @@ export interface AccordionItem {
 export const Accordion = ({
   items,
   className,
+  startExpanded = true,
 }: {
   items: AccordionItem[];
   className?: string;
+  startExpanded?: boolean;
 }) => {
-  const [open, setOpen] = useState<string | null>(items[0]?.value ?? null);
+  const [open, setOpen] = useState<string | null>(startExpanded ? items[0]?.value ?? null : null);
 
   return (
     <div className={cn('divide-y divide-line overflow-hidden rounded-card border border-line', className)}>

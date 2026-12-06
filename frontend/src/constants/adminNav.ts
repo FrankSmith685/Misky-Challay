@@ -75,7 +75,8 @@ export const ADMIN_NAV_GROUPS = [
   { id: 'PRODUCCION', label: 'Producción y cocina' },
   { id: 'LOGISTICA', label: 'Reparto y entrega' },
   { id: 'ABASTECIMIENTO', label: 'Compras e inventario' },
-  { id: 'CATALOGO', label: 'Diseño y catálogo' },
+  { id: 'CONTENIDO', label: 'Contenido y experiencias' },
+  { id: 'CATALOGO', label: 'Catálogo y comercial' },
   { id: 'GOBIERNO', label: 'Administración' },
 ] as const;
 
@@ -85,8 +86,8 @@ export const ADMIN_NAV_GROUPS = [
  * y hasta hoy no tenia ni ruta, ni menu, ni aterrizaje.
  */
 export const ADMIN_NAV: AdminNavEntry[] = [
-  { to: ROUTES.adminHomeContent, label: 'Contenido del inicio', icon: BookText, anyOf: [], superAdminOnly: true, group: 'CATALOGO' },
-  { to: '/admin/experiencias-qr', label: 'Experiencias QR', icon: Images, anyOf: [PERM.EXPERIENCE_READ, PERM.EXPERIENCE_WRITE, PERM.EXPERIENCE_PUBLISH], group: 'CATALOGO' },
+  { to: ROUTES.adminHomeContent, label: 'Contenido del inicio', icon: BookText, anyOf: [], superAdminOnly: true, group: 'CONTENIDO' },
+  { to: '/admin/experiencias-qr', label: 'Experiencias QR', icon: Images, anyOf: [PERM.EXPERIENCE_READ, PERM.EXPERIENCE_WRITE, PERM.EXPERIENCE_PUBLISH], group: 'CONTENIDO' },
   { to: ROUTES.adminDirectPayments, label: 'Yape y Plin', icon: Smartphone, anyOf: [PERM.PAYMENT_READ, PERM.PAYMENT_VERIFY, PERM.PAYMENT_REFUND], group: 'VENTAS' },
   { to: ROUTES.adminCommunications, label: 'Comunicaciones', icon: MessageCircle, anyOf: [PERM.COMMUNICATION_READ, PERM.COMMUNICATION_REPLY], group: 'VENTAS' },
   {
@@ -180,8 +181,6 @@ export const ADMIN_NAV: AdminNavEntry[] = [
       PERM.CATALOG_PRODUCT_PUBLISH,
       PERM.CATALOG_CATEGORY_WRITE,
       PERM.CATALOG_AVAILABILITY_WRITE,
-      PERM.ALLERGEN_WRITE,
-      PERM.DIETARY_TAG_WRITE,
     ],
     group: 'CATALOGO',
   },
@@ -196,7 +195,7 @@ export const ADMIN_NAV: AdminNavEntry[] = [
     to: ROUTES.adminBuilder,
     label: 'Personalización',
     icon: Sliders,
-    anyOf: [PERM.CATALOG_CUSTOMIZATION_WRITE, PERM.ALLERGEN_WRITE, PERM.DIETARY_TAG_WRITE],
+    anyOf: [PERM.CATALOG_CUSTOMIZATION_WRITE],
     group: 'CATALOGO',
   },
   {
@@ -240,14 +239,14 @@ export const ADMIN_NAV: AdminNavEntry[] = [
     to: ROUTES.adminUsers,
     label: 'Personal interno',
     icon: Users,
-    anyOf: [PERM.CUSTOMER_READ, PERM.CUSTOMER_MANAGE],
+    anyOf: [PERM.USER_READ],
     group: 'GOBIERNO',
   },
   {
     to: ROUTES.adminCustomers,
     label: 'Clientes',
     icon: Users,
-    anyOf: [PERM.USER_READ, PERM.USER_MANAGE],
+    anyOf: [PERM.CUSTOMER_READ],
     group: 'GOBIERNO',
   },
   {
@@ -292,7 +291,8 @@ export const ADMIN_NAV: AdminNavEntry[] = [
     to: ROUTES.adminDesign,
     label: 'Sistema de diseño',
     icon: Palette,
-    anyOf: [PERM.SETTINGS_MANAGE, PERM.SETTINGS_DESIGN_READ, PERM.SETTINGS_DESIGN_MANAGE, PERM.SETTINGS_DESIGN_PUBLISH],
+    anyOf: [],
+    superAdminOnly: true,
     group: 'GOBIERNO',
   },
 ];

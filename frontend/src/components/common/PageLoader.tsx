@@ -1,40 +1,70 @@
-import { Box, CircularProgress, Stack, Typography } from '@mui/material';
-import { Leaf } from 'lucide-react';
+﻿import type { ReactNode } from 'react';
+
+import { useEffect, useState } from 'react';
+import { ResponsiveImage } from './ResponsiveImage';
+
+interface PageLoaderProps {
+  message?: ReactNode;
+  label?: string;
+  scope?: LoaderScope;
+}
+
+export type LoaderScope = 'route' | 'module' | 'table';
+
+/** Loader de ruta compartido por Suspense; ModuleLoader y TableLoader acotan las cargas de datos. */
+export const PageLoader = ({
+  message = 'Preparando tu experiencia…',
+  label = 'Cargando contenido',
+  scope = 'route',
+}: PageLoaderProps) => (
+  <div className={`global-page-loader global-page-loader--${scope}`} role="status" aria-live="polite" aria-busy="true" aria-label={label}>
+    <div className="global-page-loader__content">
+      <ResponsiveImage
+        src="/brand/misky-challay-wordmark.png"
+        sizes="(max-width: 639px) 176px, 320px"
+        alt="Misky Challay"
+        width="640"
+        height="160"
+        className="global-page-loader__logo"
+      />
+      <div className="global-page-loader__bar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100}>
+        <span />
+      </div>
+      <p>{message}</p>
+    </div>
+  </div>
+);
+
+interface DeferredPageLoaderProps extends Omit<PageLoaderProps, 'scope'> {
+  /** Tiempo mínimo antes de mostrar la marca para evitar fogonazos entre vistas. */
+  delay?: number;
+  scope?: LoaderScope;
+}
 
 /**
- * Fallback de Suspense de TODAS las rutas: es lo que ve el cliente entre pantalla
- * y pantalla, asi que lleva la marca y no un spinner anonimo.
+ * Loader único para transiciones y cargas iniciales.
  *
- * El retardo de la animacion es intencionado: la mayoria de los chunks llegan en
- * menos de 200 ms y, sin el, cada navegacion daba un fogonazo de pantalla vacia.
- * Con `both` el bloque permanece invisible durante la espera corta y solo aparece
- * cuando la carga se nota de verdad. Va en el hijo y no en la raiz porque
- * `.public-shell main > *` de styles/index.css ya anima al hijo directo de <main>.
+ * Suspense monta su fallback incluso cuando el chunk llega casi de inmediato.
+ * Esperar un instante evita que esa espera corta se convierta en una pantalla
+ * completa y, cuando la vista sí tarda, conserva una única señal de carga.
  */
-export const PageLoader = () => (
-  <Box sx={{ display: 'grid', minHeight: '52vh', placeItems: 'center', px: 3 }} role="status" aria-live="polite" aria-busy="true">
-    <Stack
-      spacing={2}
-      sx={{ alignItems: 'center', animation: 'ds-fade-in 320ms var(--ease-standard) 200ms both' }}
-    >
-      <Box sx={{ position: 'relative', display: 'grid', width: 68, height: 68, placeItems: 'center' }}>
-        <CircularProgress size={68} thickness={2.2} sx={{ position: 'absolute', color: 'primary.main', opacity: .3 }} />
-        <Box
-          sx={{
-            display: 'grid',
-            width: 44,
-            height: 44,
-            placeItems: 'center',
-            borderRadius: 'var(--radius-card)',
-            bgcolor: 'primary.main',
-            color: 'primary.contrastText',
-            boxShadow: 'var(--shadow-e1)',
-          }}
-        >
-          <Leaf size={22} />
-        </Box>
-      </Box>
-      <Typography variant="body2" color="text.secondary">Preparando tu experiencia…</Typography>
-    </Stack>
-  </Box>
+export const DeferredPageLoader = ({ delay = 180, scope = 'route', ...props }: DeferredPageLoaderProps) => {
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setVisible(true), delay);
+    return () => window.clearTimeout(timer);
+  }, [delay]);
+
+  return visible ? <PageLoader {...props} scope={scope} /> : null;
+};
+
+/** Carga inicial de una vista después de que su módulo ya fue descargado. */
+export const ModuleLoader = (props: Omit<PageLoaderProps, 'scope'>) => (
+  <DeferredPageLoader {...props} scope="module" />
+);
+
+/** Carga acotada para tablas, listados y paneles que ya tienen contexto visible. */
+export const TableLoader = (props: Omit<PageLoaderProps, 'scope'>) => (
+  <DeferredPageLoader {...props} scope="table" />
 );

@@ -31,6 +31,14 @@ const toDate = (value: string | Date): Date | null => {
   return Number.isNaN(date.getTime()) ? null : date;
 };
 
+/** Formato del control datetime-local, en la zona horaria del navegador. */
+export const toDateTimeLocal = (value: string | null | undefined): string => {
+  const date = value ? toDate(value) : null;
+  if (!date) return '';
+  const pad = (part: number) => String(part).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
+
 /** Solo la hora, en 24h: "14:35". */
 export const formatTime = (value: string | Date): string => {
   const date = toDate(value);

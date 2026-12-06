@@ -4,6 +4,7 @@ import type { CreationAttributes, Transaction } from 'sequelize';
 import { CakeDesignQuote, CakeDesignRequest, CakeDesignReference, Order, OrderItem, OrderItemReference, registerModels } from '@database/models';
 import { cakeOrderImagesService, orderDesignImages } from '../modules/cakes/cakeOrderImages.service';
 import { placeSchema } from '../modules/checkout/checkout.validation';
+import { createGuestAccessCredentials } from '../modules/orders/guestAccess';
 import type { TokenPayload } from '../shared/utils/jwt';
 
 registerModels();
@@ -80,6 +81,21 @@ test('otro cliente o personal de otra sede no puede leer imágenes privadas', as
     await assert.rejects(cakeOrderImagesService.read('ORDER-1', 21, actor, 45), /Pedido no encontrado/);
   }
   assert.equal(read.mock.callCount(), 0);
+});
+
+test('una referencia de invitado exige la credencial del pedido antes de consultar la imagen', async () => {
+  const credentials = createGuestAccessCredentials();
+  const { read } = readable();
+  mock.method(Order, 'findOne', async () => ({
+    id: 1, userId: null, branchId: 2,
+    guestAccessTokenHash: credentials.hash,
+    guestAccessTokenExpiresAt: credentials.expiresAt,
+  }));
+  await assert.rejects(cakeOrderImagesService.read('ORDER-1', 21, undefined, 45));
+  await assert.rejects(cakeOrderImagesService.read('ORDER-1', 21, undefined, 45, 'credencial-incorrecta'));
+  assert.equal(read.mock.callCount(), 0);
+  await cakeOrderImagesService.read('ORDER-1', 21, undefined, 45, credentials.token);
+  assert.equal(read.mock.callCount(), 1);
 });
 
 test('cocina de la sede y personal con alcance global sí pueden consultar las imágenes', async () => {

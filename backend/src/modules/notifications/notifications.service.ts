@@ -36,6 +36,7 @@ import { mobilePushService } from './mobilePush.service';
 import { staffAudienceService } from './staffAudience.service';
 import { communicationQueue } from '@modules/communications/communications.queue';
 import { messagingConfigService } from '@modules/communications/communications.config';
+import { isReadyStockOnlyOrder } from '@modules/orders/readyStock.logic';
 
 /** Que estado del pedido dispara que correo. Los que no estan aqui no avisan. */
 const TEMPLATE_BY_STATUS: Partial<Record<OrderStatus, keyof typeof TEMPLATES>> = {
@@ -493,6 +494,13 @@ export const notificationsService = {
     const email = user?.email;
     if (!user) return;
 
+    // El pedido confirmado puede ser un producto ya preparado. Esta regla se
+    // consulta antes de construir el texto para no pedir diseño o referencias
+    // cuando el cliente solo espera la entrega o el recojo.
+    const readyStockOnly = (status === ORDER_STATUS.PENDING_PAYMENT || status === ORDER_STATUS.CONFIRMED)
+      && (order.deliveryType === 'DELIVERY' || order.deliveryType === 'PICKUP')
+      && await isReadyStockOnlyOrder(order.id);
+
     // Pago contra entrega: el correo de confirmacion no puede decir "recibimos tu
     // pago" si el efectivo aun no se cobro. Se anota cuanto queda por pagar al recibir.
     let cashDue: number | null = null;
@@ -527,6 +535,7 @@ export const notificationsService = {
       supportEmail: businessInfo?.supportEmail,
       supportWhatsappUrl: messaging.supportPhone ? `https://wa.me/51${messaging.supportPhone}?text=${encodeURIComponent(`Hola, quisiera coordinar mi pedido ${order.orderNumber}.`)}` : undefined,
       scheduledAt: order.scheduledAt?.toISOString() ?? null,
+      readyStockOnly,
     };
 
     const content = TEMPLATES[templateName](data as never);

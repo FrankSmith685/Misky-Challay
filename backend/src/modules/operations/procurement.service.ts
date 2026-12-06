@@ -358,14 +358,16 @@ export const procurementService = {
 
   async costSummary(branchId?: number, from?: string, to?: string) {
     const dateWhere = from || to ? { createdAt: { ...(from ? { [Op.gte]: new Date(from) } : {}), ...(to ? { [Op.lte]: new Date(`${to}T23:59:59`) } : {}) } } : undefined;
-    const [lots, movements, plannedLines] = await Promise.all([
+    const [lots, movements, plannedLines, productionEntries] = await Promise.all([
       InventoryLot.findAll({ where: { ...(branchId ? { branchId } : {}) }, include: [{ model: InventoryItem, as: 'item' }] }),
       InventoryMovement.findAll({ where: { ...(branchId ? { branchId } : {}), type: [MOVEMENT_TYPE.CONSUME, MOVEMENT_TYPE.WASTE], ...(dateWhere ?? {}) }, include: [{ model: InventoryItem, as: 'item' }] }),
       PurchaseOrderItem.findAll({ include: [{ model: PurchaseOrder, as: 'purchaseOrder', required: true, where: { ...(branchId ? { branchId } : {}), status: { [Op.ne]: PURCHASE_ORDER_STATUS.CANCELLED } } }] }),
+      InventoryMovement.findAll({ where: { ...(branchId ? { branchId } : {}), type: MOVEMENT_TYPE.PRODUCTION_IN }, attributes: ['lotId'] }),
     ]);
+    const producedLotIds = new Set(productionEntries.map(movement => movement.lotId));
     const fromDate = from ? new Date(from).getTime() : -Infinity;
     const toDate = to ? new Date(`${to}T23:59:59`).getTime() : Infinity;
-    const purchasedLots = lots.filter((lot) => { const received = new Date(lot.receivedAt).getTime(); return received >= fromDate && received <= toDate; });
+    const purchasedLots = lots.filter((lot) => { const received = new Date(lot.receivedAt).getTime(); return !producedLotIds.has(lot.id) && received >= fromDate && received <= toDate; });
     const purchasesTotal = round2(purchasedLots.reduce((sum, lot) => sum + numberValue(lot.quantityReceived) * numberValue(lot.unitCost), 0));
     const plannedTotal = round2(plannedLines.reduce((sum, line) => sum + numberValue(line.quantityOrdered) * numberValue(line.unitCost), 0));
     const stockValue = round2(lots.filter((lot) => lot.status === INVENTORY_LOT_STATUS.ACTIVE).reduce((sum, lot) => sum + numberValue(lot.quantityAvailable) * numberValue(lot.unitCost), 0));

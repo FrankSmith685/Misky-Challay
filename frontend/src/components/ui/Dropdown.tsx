@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
+import Menu from '@mui/material/Menu';
+import MenuItem from '@mui/material/MenuItem';
 import type { LucideIcon } from 'lucide-react';
 import { cn } from '@lib/cn';
+import { Button } from './Button';
 
 export interface DropdownItem {
   label: string;
@@ -15,67 +18,49 @@ interface DropdownProps {
   items: DropdownItem[];
   align?: 'left' | 'right';
   className?: string;
+  disabled?: boolean;
 }
 
-/** Menu desplegable generico: cierra al hacer clic fuera o con Escape. */
-export const Dropdown = ({ trigger, items, align = 'left', className }: DropdownProps) => {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onClick = (event: MouseEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && setOpen(false);
-    document.addEventListener('mousedown', onClick);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onClick);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
+/** Menú de acciones con navegación por teclado y posicionamiento dentro de la pantalla. */
+export const Dropdown = ({ trigger, items, align = 'left', className, disabled = false }: DropdownProps) => {
+  const id = useId();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const open = Boolean(anchor) && !disabled;
 
   return (
-    <div ref={ref} className={cn('relative inline-block', className)}>
-      <button
+    <div className={cn('inline-block', className)}>
+      <Button
+        id={`${id}-trigger`}
         type="button"
-        onClick={() => setOpen((value) => !value)}
+        variant="outline"
+        disabled={disabled}
+        onClick={(event) => setAnchor(event.currentTarget)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="inline-flex items-center gap-1.5 rounded-field border border-line px-3 py-2 text-sm text-ink hover:border-brand-300"
+        aria-controls={open ? id : undefined}
       >
         {trigger}
-      </button>
+      </Button>
 
-      {open && (
-        <div
-          role="menu"
-          className={cn(
-            'absolute z-50 mt-2 min-w-44 overflow-hidden rounded-xl border border-line bg-surface p-1 shadow-e4',
-            align === 'right' ? 'right-0' : 'left-0',
-          )}
-        >
-          {items.map((item, index) => (
-            <button
-              key={index}
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOpen(false);
-                item.onClick?.();
-              }}
-              className={cn(
-                'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-surface-muted',
-                item.danger ? 'text-red-600 hover:bg-red-50' : 'text-ink-muted',
-              )}
-            >
-              {item.icon && <item.icon className="size-4" />}
-              {item.label}
-            </button>
-          ))}
-        </div>
-      )}
+      <Menu
+        anchorEl={anchor}
+        open={open}
+        onClose={() => setAnchor(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: align }}
+        transformOrigin={{ vertical: 'top', horizontal: align }}
+        slotProps={{ list: { id, 'aria-labelledby': `${id}-trigger` }, paper: { sx: { mt: .75, minWidth: 176 } } }}
+      >
+        {items.map((item) => (
+          <MenuItem
+            key={item.label}
+            onClick={() => { setAnchor(null); item.onClick?.(); }}
+            sx={{ minHeight: 44, gap: 1, color: item.danger ? 'error.main' : 'text.primary' }}
+          >
+            {item.icon && <item.icon aria-hidden="true" className="size-4" />}
+            {item.label}
+          </MenuItem>
+        ))}
+      </Menu>
     </div>
   );
 };

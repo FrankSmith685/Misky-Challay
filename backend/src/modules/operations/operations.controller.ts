@@ -81,7 +81,7 @@ export const operationsController = {
       name: req.body.name,
       unit: req.body.unit,
       imageUrl: req.body.imageUrl,
-      allergens: req.body.allergens,
+
       unitCost: Number(req.body.unitCost),
       minLevel: Number(req.body.minLevel),
       initialStock: Number(req.body.initialStock),

@@ -51,12 +51,12 @@ export const createCakeVisualPreviewService = (generate = fluxImageService.gener
     }
   };
   return {
-    async generate(input: CakeVisualPreviewInput) {
+    async generate(input: CakeVisualPreviewInput, regenerate = false) {
       const prompt = cakeVisualPreviewPrompt(input);
       const key = createHash('sha256').update(JSON.stringify([input, prompt])).digest('hex');
       trim();
       const cached = cache.get(key);
-      if (cached) { cache.delete(key); cache.set(key, cached); return cached.result; }
+      if (cached && !regenerate) { cache.delete(key); cache.set(key, cached); return cached.result; }
       const running = pending.get(key);
       if (running) return running;
       if (pending.size >= 2) throw ApiError.tooManyRequests('La vista con IA está ocupada. Puedes seguir eligiendo y reintentar en unos segundos.');

@@ -1,27 +1,38 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { isAxiosError } from 'axios';
 import { Link, useSearchParams } from 'react-router-dom';
+import Box from '@mui/material/Box';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
-import { Archive, ArrowDownUp, Check, ClipboardList, History, Info, MoreHorizontal, Package, PackagePlus, Pencil, Plus, RefreshCw, RotateCcw, Search, Trash2, TriangleAlert, Wallet } from 'lucide-react';
+import { Archive, ArrowLeftRight, Check, ChevronDown, ClipboardList, History, Info, MoreHorizontal, Package, PackagePlus, Pencil, Plus, RefreshCw, RotateCcw, Settings2, SlidersHorizontal, Store, Trash2, TriangleAlert, Wallet } from 'lucide-react';
 import toast from '@components/mui/MuiToast';
 import { Badge } from '@components/ui/Badge';
 import { Card } from '@components/ui/Card';
 import { Button } from '@components/ui/Button';
+import { FormSection } from '@components/ui/FormSection';
+import { ResponsiveSectionNav } from '@components/ui/ResponsiveSectionNav';
+import { Tooltip } from '@components/ui/Tooltip';
 import { useConfirm } from '@components/ui/ConfirmDialog';
-import { PageLoader } from '@components/common/PageLoader';
-import { PageHeader } from '@components/common/PageHeader';
+import { ModuleLoader } from '@components/common/PageLoader';
+import { AdminHeaderRefreshButton } from '@features/admin/components/AdminHeaderControls';
+import { AdminPageHeader } from '@features/admin/components/AdminPageHeader';
+import { AdminRecordBack, AdminRecordList } from '@features/admin/components/AdminRecordList';
+import { focusAdminRecordView } from '@features/admin/utils/focusAdminRecordView';
 import { LoadError } from '@components/common/LoadError';
+import { WasteHelp } from '@components/common/WasteHelp';
 import { Modal } from '@components/ui/Modal';
 import { Input } from '@components/ui/Input';
+import { RadioGroup } from '@components/ui/RadioGroup';
+import { Textarea } from '@components/ui/Textarea';
 import { Pagination } from '@components/ui/Pagination';
+import { ListToolbar, ListToolbarFilterGroup, ListToolbarSelect } from '@components/ui/ListToolbar';
 import { Select, SelectOption } from '@components/ui/Select';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@components/ui/Table';
 import { api, getApiErrorMessage } from '@services/api/client';
 import { usePermissions } from '@hooks/usePermissions';
 import { PERM } from '@constants/permissions';
 import { ROUTES } from '@constants/routes';
-import { formatRelative } from '@lib/format';
+import { formatCurrency, formatRelative } from '@lib/format';
 import { cn } from '@lib/cn';
 import type { ApiSuccess } from '@/types/api';
 import { adminApi } from '../services/admin.service';
@@ -29,62 +40,44 @@ import { usePolling } from '../hooks/usePolling';
 import { useActiveBranch } from '../hooks/useActiveBranch';
 import { BranchSelector } from '../components/BranchSelector';
 import { MediaPicker } from '../components/MediaPicker';
+import { InventoryItemCreateModal, createInventoryItemDraft } from '../components/InventoryItemCreateModal';
+import { InventoryUnitField, isSuggestedInventoryUnit as isSuggestedUnit } from '../components/InventoryUnitField';
+import { StockProduction } from '../components/StockProduction';
 import type { InventoryCountRow, InventoryTransferRow, StockMovementRow, StockRow } from '../types';
 
 type MovementType = 'PURCHASE' | 'WASTE' | 'ADJUSTMENT';
 
 const MOVEMENTS: Array<{ value: MovementType; label: string; hint: string }> = [
-  { value: 'PURCHASE', label: 'Entrada manual', hint: 'Suma existencias sin crear una orden de compra ni un lote.' },
-  { value: 'WASTE', label: 'Merma', hint: 'Resta existencias dañadas o vencidas.' },
-  { value: 'ADJUSTMENT', label: 'Ajuste por conteo', hint: 'Registra la diferencia entre el conteo físico y el sistema.' },
+  { value: 'ADJUSTMENT', label: 'Ajuste por conteo', hint: 'Contaste el stock y necesitas corregir la cantidad registrada.' },
+  { value: 'WASTE', label: 'Merma', hint: 'Hay unidades dañadas, vencidas o perdidas que debes descontar.' },
+  { value: 'PURCHASE', label: 'Entrada manual', hint: 'Recibiste existencias por un ingreso excepcional.' },
 ];
 
-type StockFilter = 'FINISHED' | 'INGREDIENTS' | 'ALL' | 'ATTENTION' | 'OUT' | 'HEALTHY' | 'ALLERGENS_PENDING' | 'CAKE_ALLERGENS_PENDING';
+type StockTypeFilter = 'ALL' | 'INGREDIENTS' | 'FINISHED';
+type StockFilter = 'ALL' | 'ATTENTION' | 'OUT' | 'HEALTHY';
 type StockSort = 'PRIORITY' | 'NAME' | 'AVAILABLE' | 'VALUE';
 const priority: Record<StockRow['stockStatus'], number> = { OUT: 0, CRITICAL: 1, LOW: 2, HEALTHY: 3 };
 const movementLabels: Record<StockMovementRow['type'], string> = {
   PURCHASE: 'Entrada', RESERVE: 'Reserva', RELEASE: 'Liberación',
-  CONSUME: 'Consumo', WASTE: 'Merma', ADJUSTMENT: 'Ajuste', TRANSFER_OUT: 'Transferencia salida', TRANSFER_IN: 'Transferencia entrada',
+  CONSUME: 'Consumo', WASTE: 'Merma', ADJUSTMENT: 'Ajuste', TRANSFER_OUT: 'Transferencia salida', TRANSFER_IN: 'Transferencia entrada', PRODUCTION_IN: 'Producción: entrada', PRODUCTION_OUT: 'Producción: consumo',
 };
 
-const EMPTY_ITEM = {
-  itemType: 'INGREDIENT' as 'INGREDIENT' | 'FINISHED_PRODUCT',
-  name: '', unit: '', imageUrl: '', unitCost: '', minLevel: '', initialStock: '', allergens: null as string[] | null,
-};
-
-interface AllergenOption { code: string; name: string }
-
-const AllergenFields = ({ value, options, onChange }: { value: string[] | null; options: AllergenOption[]; onChange: (next: string[] | null) => void }) => (
-  <div className="rounded-card border border-line p-4">
-    <h3 className="text-sm font-black text-ink">Alérgenos del insumo</h3>
-    <p className="mt-1 text-xs leading-5 text-ink-muted">Revisa la ficha del proveedor y registra los alérgenos presentes. Los productos que usan este artículo se actualizan automáticamente.</p>
-    <label className="mt-3 flex items-center gap-2 text-sm text-ink">
-      <input type="checkbox" checked={value !== null} disabled={options.length === 0} onChange={(event) => onChange(event.target.checked ? [] : null)} />
-      Ya revisé este insumo
-    </label>
-    {options.length === 0 && <p className="mt-2 text-xs text-amber-800">Cargando la lista de alérgenos. Si no aparece, vuelve a abrir esta ficha.</p>}
-    {value !== null && <>
-      <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Alérgenos presentes en el insumo">
-        {options.map((option) => <button key={option.code} type="button" aria-pressed={value.includes(option.code)} onClick={() => onChange(value.includes(option.code) ? value.filter((code) => code !== option.code) : [...value, option.code])} className={cn('rounded-lg border px-3 py-2 text-xs font-semibold', value.includes(option.code) ? 'border-brand-700 bg-brand-700 text-white' : 'border-line bg-white text-ink-muted hover:border-brand-400')}>
-          {option.name}
-        </button>)}
-      </div>
-      <p className="mt-2 text-xs text-ink-muted">{value.length === 0 ? 'Revisado sin alérgenos de esta lista.' : `${value.length} alérgeno(s) presente(s).`} El contacto cruzado se gestiona por separado.</p>
-    </>}
-    {value === null && <p className="mt-2 text-xs text-amber-800">Pendiente de clasificar. Los productos que lo usan no podrán publicarse.</p>}
-  </div>
-);
-
-/** La misma unidad se guarda en inventario, compras y recetas; no hay conversión automática. */
-const INVENTORY_UNITS = [
-  { value: 'g', label: 'g · gramos' },
-  { value: 'kg', label: 'kg · kilogramos' },
-  { value: 'ml', label: 'ml · mililitros' },
-  { value: 'l', label: 'l · litros' },
-  { value: 'und', label: 'und · unidades' },
-] as const;
-const isSuggestedUnit = (value: string): boolean => INVENTORY_UNITS.some((unit) => unit.value === value);
 const INVENTORY_PAGE_SIZES = [10, 25, 50] as const;
+type InventorySection = 'stock' | 'history' | 'transfers' | 'counts' | 'management';
+type GovernanceSection = 'transfers' | 'counts';
+const transferStatus = { REQUESTED: 'Solicitada', APPROVED: 'Aprobada', IN_TRANSIT: 'En tránsito', RECEIVED: 'Recibida', CANCELLED: 'Cancelada' };
+const countStatus = { OPEN: 'Abierto', SUBMITTED: 'Pendiente de aprobación', APPROVED: 'Aprobado', CANCELLED: 'Cancelado' };
+
+const transferBadge = (transfer: InventoryTransferRow) => (
+  <Badge variant={transfer.status === 'RECEIVED' ? 'success' : transfer.status === 'CANCELLED' ? 'danger' : 'warning'}>
+    {transferStatus[transfer.status]}
+  </Badge>
+);
+const countBadge = (count: InventoryCountRow) => (
+  <Badge variant={count.status === 'APPROVED' ? 'success' : count.status === 'CANCELLED' ? 'danger' : 'warning'}>
+    {countStatus[count.status]}
+  </Badge>
+);
 
 /** Insumo del maestro tal y como lo ve esta cocina. */
 interface MasterItem {
@@ -118,7 +111,7 @@ const inventoryCatalogApi = {
 
 /** Cantidades con dos decimales como mucho: "120" y no "120.00", "95.5" y no "95.50". */
 const formatQuantity = (value: number): string => String(Math.round(value * 100) / 100);
-const purchaseLink = (row: StockRow): string => `${ROUTES.adminProcurement}?item=${row.inventoryItemId}&qty=${row.suggestedPurchase}`;
+const purchaseLink = (row: StockRow, branchId: number): string => `${ROUTES.adminProcurement}?branchId=${branchId}&item=${row.inventoryItemId}&qty=${row.suggestedPurchase}`;
 const validDecimal = (raw: string, places: number, max: number): boolean => {
   const value = Number(raw);
   const factor = 10 ** places;
@@ -160,23 +153,6 @@ const EffectNote = ({ children }: { children: ReactNode }) => (
   </div>
 );
 
-const InventoryUnitField = ({ value, custom, onSelect }: {
-  value: string;
-  custom: boolean;
-  onSelect: (value: string) => void;
-}) => (
-  <Select
-    label="Unidad de control"
-    value={custom ? 'other' : value}
-    onChange={(event) => onSelect(event.target.value)}
-    hint="Misma unidad en recetas y compras; no convierte kg↔g ni l↔ml."
-    required
-  >
-    <SelectOption value="" disabled>Selecciona una unidad</SelectOption>
-    {INVENTORY_UNITS.map((unit) => <SelectOption key={unit.value} value={unit.value}>{unit.label}</SelectOption>)}
-    <SelectOption value="other">Otra unidad…</SelectOption>
-  </Select>
-);
 
 const STOCK_STATUS = {
   OUT: { label: 'Agotado', badge: 'danger' as const, bar: 'bg-red-600' },
@@ -192,18 +168,25 @@ const STOCK_STATUS = {
  */
 const InventoryPage = () => {
   const [searchParams] = useSearchParams();
+  const linkedProductId = Number(searchParams.get('producto'));
+  const catalogContext = searchParams.get('desde') === 'catalogo' && Number.isSafeInteger(linkedProductId) && linkedProductId > 0 && searchParams.get('nombre')?.trim()
+    ? { productId: linkedProductId, name: searchParams.get('nombre')!.trim().slice(0, 80), unit: searchParams.get('unidad')?.trim().slice(0, 10) || 'und' }
+    : null;
   const [selected, setSelected] = useState<StockRow | null>(null);
   const [type, setType] = useState<MovementType>('ADJUSTMENT');
   /** Cantidad del movimiento; con "Ajuste por conteo" es el stock real contado. */
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
   const [isSaving, setIsSaving] = useState(false);
-  const [stockQuery, setStockQuery] = useState('');
-  const [filter, setFilter] = useState<StockFilter>(() => searchParams.get('filter') === 'cake-allergens' ? 'CAKE_ALLERGENS_PENDING' : 'ALL');
+  const [stockQuery, setStockQuery] = useState(catalogContext?.name ?? '');
+  const [filtersOpen, setFiltersOpen] = useState(Boolean(catalogContext));
+  const [filter, setFilter] = useState<StockFilter>('ALL');
+  const [typeFilter, setTypeFilter] = useState<StockTypeFilter>('ALL');
   const [sort, setSort] = useState<StockSort>('PRIORITY');
   const [inventoryPage, setInventoryPage] = useState(1);
   const [inventoryPageSize, setInventoryPageSize] = useState<number>(10);
-  const [tab, setTab] = useState<'stock' | 'history' | 'transfers' | 'counts'>('stock');
+  const [tab, setTab] = useState<InventorySection>('stock');
+  const stockSection = useRef<HTMLDivElement>(null);
   const [movements, setMovements] = useState<StockMovementRow[]>([]);
   const [movementError, setMovementError] = useState('');
   const [movementLoading, setMovementLoading] = useState(false);
@@ -215,12 +198,10 @@ const InventoryPage = () => {
   const [editing, setEditing] = useState<StockRow | null>(null);
   const [actionRow, setActionRow] = useState<StockRow | null>(null);
   const [actionAnchor, setActionAnchor] = useState<HTMLElement | null>(null);
-  const [editForm, setEditForm] = useState({ name: '', itemType: 'INGREDIENT' as 'INGREDIENT' | 'FINISHED_PRODUCT', unit: '', imageUrl: '', unitCost: '', minLevel: '', allergens: null as string[] | null });
+  const [editForm, setEditForm] = useState({ name: '', itemType: 'INGREDIENT' as 'INGREDIENT' | 'FINISHED_PRODUCT', unit: '', imageUrl: '', unitCost: '', minLevel: '' });
   const [editCustomUnit, setEditCustomUnit] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
-  const [newItem, setNewItem] = useState(EMPTY_ITEM);
-  const [allergenOptions, setAllergenOptions] = useState<AllergenOption[]>([]);
-  const [createCustomUnit, setCreateCustomUnit] = useState(false);
+  const [newItem, setNewItem] = useState(() => createInventoryItemDraft());
   const [enableOpen, setEnableOpen] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [masterItems, setMasterItems] = useState<MasterItem[] | null>(null);
@@ -230,8 +211,20 @@ const InventoryPage = () => {
   const [transfers, setTransfers] = useState<InventoryTransferRow[]>([]);
   const [counts, setCounts] = useState<InventoryCountRow[]>([]);
   const [governanceLoading, setGovernanceLoading] = useState(false);
+  const [governanceSaving, setGovernanceSaving] = useState(false);
+  const [governanceError, setGovernanceError] = useState('');
+  const [loadedGovernanceScope, setLoadedGovernanceScope] = useState('');
+  const [governanceView, setGovernanceView] = useState<{ scope: string; id: number | 'new' } | null>(null);
+  const [transferSearch, setTransferSearch] = useState('');
+  const [countSearch, setCountSearch] = useState('');
+  const [pendingCountWrites, setPendingCountWrites] = useState(0);
+  const countWrites = useRef(Promise.resolve());
+  const governanceRequest = useRef(0);
+  const governanceListHeading = useRef<HTMLHeadingElement>(null);
+  const governanceRecord = useRef<HTMLDivElement>(null);
   const [transferForm, setTransferForm] = useState({ sourceBranchId: '', destinationBranchId: '', inventoryItemId: '', quantity: '', notes: '' });
   const [countName, setCountName] = useState('Conteo físico');
+  const [countBranchId, setCountBranchId] = useState('');
   const { can, isSuperAdmin } = usePermissions();
   const {
     branchId, branches, setBranchId, setGlobalScope, isLoadingBranches, branchesError, reloadBranches,
@@ -240,13 +233,21 @@ const InventoryPage = () => {
 
   const canManage = can(PERM.INVENTORY_MANAGE);
   const canProcure = can(PERM.PROCUREMENT_MANAGE);
-
-  useEffect(() => {
-    if (!createOpen && !editing) return;
-    void api.get<ApiSuccess<AllergenOption[]>>('/operations/inventory/allergens')
-      .then(({ data }) => setAllergenOptions(data.data))
-      .catch((cause) => toast.error(getApiErrorMessage(cause)));
-  }, [createOpen, editing]);
+  const governanceScope = `${tab}:${branchId ?? 'all'}`;
+  const governanceEditor = governanceView?.scope === governanceScope ? governanceView.id : null;
+  const governanceLocked = governanceSaving || pendingCountWrites > 0;
+  const invalidateGovernanceRead = () => {
+    governanceRequest.current += 1;
+    setGovernanceLoading(false);
+  };
+  const openGovernanceRecord = (id: number | 'new') => {
+    setGovernanceView({ scope: governanceScope, id });
+    focusAdminRecordView(governanceRecord);
+  };
+  const returnToGovernanceList = () => {
+    setGovernanceView(null);
+    focusAdminRecordView(governanceListHeading);
+  };
 
   const fetcher = useCallback(
     (signal: AbortSignal): Promise<StockRow[]> =>
@@ -273,25 +274,44 @@ const InventoryPage = () => {
 
   const loadGovernance = useCallback(async () => {
     if (tab !== 'transfers' && tab !== 'counts') return;
+    const request = ++governanceRequest.current;
     setGovernanceLoading(true);
+    setGovernanceError('');
     try {
-      if (tab === 'transfers') setTransfers(await adminApi.inventoryTransfers(branchId ?? undefined));
-      else setCounts(await adminApi.inventoryCounts(branchId ?? undefined));
-    } catch (cause) { toast.error(getApiErrorMessage(cause)); }
-    finally { setGovernanceLoading(false); }
-  }, [tab, branchId]);
-  useEffect(() => { void loadGovernance(); }, [loadGovernance]);
+      if (tab === 'transfers') {
+        const rows = await adminApi.inventoryTransfers(branchId ?? undefined);
+        if (request === governanceRequest.current) setTransfers(rows);
+      } else {
+        const rows = await adminApi.inventoryCounts(branchId ?? undefined);
+        if (request === governanceRequest.current) setCounts(rows);
+      }
+      if (request === governanceRequest.current) setLoadedGovernanceScope(governanceScope);
+    } catch (cause) {
+      if (request === governanceRequest.current) setGovernanceError(getApiErrorMessage(cause));
+    } finally {
+      if (request === governanceRequest.current) setGovernanceLoading(false);
+    }
+  }, [tab, branchId, governanceScope]);
+  useEffect(() => {
+    void loadGovernance();
+    return () => { governanceRequest.current += 1; };
+  }, [loadGovernance]);
 
   const submitTransfer = async () => {
+    if (!canManage || governanceLocked) return;
     const source = Number(transferForm.sourceBranchId); const destination = Number(transferForm.destinationBranchId);
     const itemId = Number(transferForm.inventoryItemId); const quantity = Number(transferForm.quantity);
     if (!source || !destination || !itemId || !Number.isFinite(quantity) || quantity <= 0 || source === destination) { toast.error('Completa origen, destino, insumo y una cantidad válida'); return; }
-    setGovernanceLoading(true);
+    invalidateGovernanceRead();
+    setGovernanceSaving(true);
     try {
-      await adminApi.createInventoryTransfer({ sourceBranchId: source, destinationBranchId: destination, notes: transferForm.notes.trim() || null, items: [{ inventoryItemId: itemId, quantity }] });
-      toast.success('Transferencia solicitada'); setTransferForm((current) => ({ ...current, quantity: '', notes: '' })); await loadGovernance();
+      const created = await adminApi.createInventoryTransfer({ sourceBranchId: source, destinationBranchId: destination, notes: transferForm.notes.trim() || null, items: [{ inventoryItemId: itemId, quantity }] });
+      setTransfers((current) => [created, ...(loadedGovernanceScope === governanceScope ? current.filter(({ id }) => id !== created.id) : [])]);
+      setLoadedGovernanceScope(governanceScope);
+      openGovernanceRecord(created.id);
+      toast.success('Transferencia solicitada'); setTransferForm((current) => ({ ...current, quantity: '', notes: '' }));
     } catch (cause) { toast.error(getApiErrorMessage(cause)); }
-    finally { setGovernanceLoading(false); }
+    finally { setGovernanceSaving(false); }
   };
 
   const exportMovements = () => {
@@ -303,12 +323,62 @@ const InventoryPage = () => {
   };
 
   const startCount = async () => {
-    const targetBranch = branchId ?? Number(transferForm.sourceBranchId);
+    if (!canManage || governanceLocked) return;
+    const targetBranch = branchId ?? Number(countBranchId);
     if (!targetBranch || countName.trim().length < 3) { toast.error('Selecciona una sucursal y escribe un nombre para el conteo'); return; }
-    setGovernanceLoading(true);
-    try { await adminApi.startInventoryCount({ branchId: targetBranch, name: countName.trim() }); toast.success('Conteo físico iniciado'); await loadGovernance(); }
+    invalidateGovernanceRead();
+    setGovernanceSaving(true);
+    try {
+      const created = await adminApi.startInventoryCount({ branchId: targetBranch, name: countName.trim() });
+      setCounts((current) => [created, ...(loadedGovernanceScope === governanceScope ? current.filter(({ id }) => id !== created.id) : [])]);
+      setLoadedGovernanceScope(governanceScope);
+      openGovernanceRecord(created.id);
+      toast.success('Conteo físico iniciado');
+    }
     catch (cause) { toast.error(getApiErrorMessage(cause)); }
-    finally { setGovernanceLoading(false); }
+    finally { setGovernanceSaving(false); }
+  };
+
+  const updateTransferStatus = async (id: number, action: 'approve' | 'ship' | 'receive') => {
+    if (!canManage || governanceLocked) return;
+    invalidateGovernanceRead();
+    setGovernanceSaving(true);
+    try {
+      const updated = await adminApi.transitionInventoryTransfer(id, action);
+      setTransfers((current) => current.map((row) => row.id === id ? updated : row));
+    } catch (cause) { toast.error(getApiErrorMessage(cause)); }
+    finally { setGovernanceSaving(false); }
+  };
+
+  const saveCountQuantity = (countId: number, item: InventoryCountRow['items'][number], input: HTMLInputElement) => {
+    if (!canManage || governanceSaving || !input.value.trim()) return;
+    const value = Number(input.value);
+    if (!Number.isFinite(value) || value < 0 || (value === item.countedOnHand && pendingCountWrites === 0)) return;
+    invalidateGovernanceRead();
+    setPendingCountWrites((current) => current + 1);
+    countWrites.current = countWrites.current.then(async () => {
+      try {
+        const updated = await adminApi.updateInventoryCountItem(countId, item.id, value);
+        setCounts((current) => current.map((row) => row.id === countId ? updated : row));
+      } catch (cause) {
+        if (input.value === String(value)) input.value = item.countedOnHand?.toString() ?? '';
+        toast.error(getApiErrorMessage(cause));
+      } finally {
+        setPendingCountWrites((current) => current - 1);
+      }
+    });
+  };
+
+  const updateCountStatus = async (id: number, action: 'submit' | 'approve') => {
+    if (!canManage || governanceLocked) return;
+    invalidateGovernanceRead();
+    setGovernanceSaving(true);
+    try {
+      const updated = await adminApi.transitionInventoryCount(id, action);
+      setCounts((current) => current.map((row) => row.id === id ? updated : row));
+      if (action === 'approve') refresh();
+    } catch (cause) { toast.error(getApiErrorMessage(cause)); }
+    finally { setGovernanceSaving(false); }
   };
 
   const stock = useMemo(() => data ?? [], [data]);
@@ -316,10 +386,7 @@ const InventoryPage = () => {
     low: stock.filter((row) => row.isLow),
     out: stock.filter((row) => row.stockStatus === 'OUT'),
     value: stock.reduce((total, row) => total + row.stockValue, 0),
-    reserved: stock.reduce((total, row) => total + row.reserved, 0),
     withoutCost: stock.filter((row) => row.onHand > 0 && row.averageUnitCost <= 0 && row.unitCost <= 0),
-    allergensPending: stock.filter((row) => row.allergens === null),
-    cakeAllergensPending: stock.filter((row) => row.usedInCake && row.allergens === null),
   }), [stock]);
   const visibleStock = useMemo(() => {
     const query = stockQuery.trim().toLocaleLowerCase('es');
@@ -327,16 +394,19 @@ const InventoryPage = () => {
       (!query || `${row.name} ${row.code}`.toLocaleLowerCase('es').includes(query))
       && (filter === 'ALL' || (filter === 'ATTENTION' && row.isLow)
         || (filter === 'OUT' && row.stockStatus === 'OUT')
-        || (filter === 'HEALTHY' && row.stockStatus === 'HEALTHY')
-        || (filter === 'ALLERGENS_PENDING' && row.allergens === null)
-        || (filter === 'FINISHED' && row.itemType === 'FINISHED_PRODUCT')
-        || (filter === 'INGREDIENTS' && row.itemType !== 'FINISHED_PRODUCT')
-        || (filter === 'CAKE_ALLERGENS_PENDING' && row.usedInCake && row.allergens === null)),
+        || (filter === 'HEALTHY' && row.stockStatus === 'HEALTHY'))
+      && (typeFilter === 'ALL'
+        || (typeFilter === 'FINISHED' && row.itemType === 'FINISHED_PRODUCT')
+        || (typeFilter === 'INGREDIENTS' && row.itemType !== 'FINISHED_PRODUCT')),
     ).sort((a, b) => sort === 'NAME' ? a.name.localeCompare(b.name, 'es')
       : sort === 'AVAILABLE' ? a.available - b.available
         : sort === 'VALUE' ? b.stockValue - a.stockValue
-          : priority[a.stockStatus] - priority[b.stockStatus] || a.name.localeCompare(b.name, 'es'));
-  }, [stock, stockQuery, filter, sort]);
+          : priority[a.stockStatus] - priority[b.stockStatus]
+            || (a.isLow && b.isLow ? Number(a.itemType === 'FINISHED_PRODUCT') - Number(b.itemType === 'FINISHED_PRODUCT') : 0)
+            || a.name.localeCompare(b.name, 'es'));
+  }, [stock, stockQuery, filter, typeFilter, sort]);
+  const visibleLowStock = useMemo(() => visibleStock.filter((row) => row.isLow), [visibleStock]);
+  const hiddenLowStockCount = summary.low.length - visibleLowStock.length;
   const inventoryTotalPages = Math.max(1, Math.ceil(visibleStock.length / inventoryPageSize));
   const pagedStock = useMemo(() => {
     const start = (inventoryPage - 1) * inventoryPageSize;
@@ -347,7 +417,21 @@ const InventoryPage = () => {
 
   useEffect(() => {
     setInventoryPage(1);
-  }, [stockQuery, filter, sort, inventoryPageSize, branchId]);
+  }, [stockQuery, filter, typeFilter, sort, inventoryPageSize, branchId]);
+
+  const clearStockFilters = () => {
+    setStockQuery('');
+    setFilter('ALL');
+    setTypeFilter('ALL');
+    setSort('PRIORITY');
+  };
+
+  const showAllAttentionItems = () => {
+    clearStockFilters();
+    setFilter('ATTENTION');
+    setInventoryPage(1);
+    stockSection.current?.scrollIntoView({ block: 'start' });
+  };
 
   useEffect(() => {
     setInventoryPage((current) => Math.min(current, inventoryTotalPages));
@@ -387,7 +471,7 @@ const InventoryPage = () => {
   const openEdit = (row: StockRow) => {
     setEditing(row);
     setEditCustomUnit(!isSuggestedUnit(row.unit));
-    setEditForm({ name: row.name, itemType: row.itemType ?? 'INGREDIENT', unit: row.unit, imageUrl: row.imageUrl ?? '', unitCost: String(row.unitCost), minLevel: String(row.minLevel), allergens: row.allergens });
+    setEditForm({ name: row.name, itemType: row.itemType ?? 'INGREDIENT', unit: row.unit, imageUrl: row.imageUrl ?? '', unitCost: String(row.unitCost), minLevel: String(row.minLevel) });
   };
 
   const showHistory = (row: StockRow) => {
@@ -408,7 +492,7 @@ const InventoryPage = () => {
     setIsSaving(true);
     try {
       await adminApi.updateInventoryItem({ branchId, inventoryItemId: editing.inventoryItemId,
-        name: editForm.name.trim(), itemType: editForm.itemType, unit: editForm.unit.trim(), imageUrl: editForm.imageUrl || null, unitCost, minLevel, allergens: editForm.allergens });
+        name: editForm.name.trim(), itemType: editForm.itemType, unit: editForm.unit.trim(), imageUrl: editForm.imageUrl || null, unitCost, minLevel });
       toast.success('Insumo actualizado'); setEditing(null); refresh();
     } catch (cause) { toast.error(getApiErrorMessage(cause)); }
     finally { setIsSaving(false); }
@@ -535,46 +619,8 @@ const InventoryPage = () => {
     }
   };
 
-  const handleCreate = async () => {
-    if (!branchId) {
-      toast.error('Primero crea o selecciona una cocina');
-      return;
-    }
-    if (newItem.name.trim().length < 2 || newItem.name.trim().length > 80 || !newItem.unit.trim() || newItem.unit.trim().length > 10
-      || !validDecimal(newItem.unitCost || '0', 4, 99_999_999.9999)
-      || !validDecimal(newItem.minLevel || '0', 2, 9_999_999_999.99)
-      || !validDecimal(newItem.initialStock || '0', 2, 9_999_999_999.99)) {
-      toast.error('Revisa nombre, unidad, costo (hasta 4 decimales) y cantidades (hasta 2 decimales)');
-      return;
-    }
 
-    setIsSaving(true);
-    try {
-      const created = await adminApi.createInventoryItem({
-        branchId,
-        name: newItem.name.trim(),
-        itemType: newItem.itemType,
-        unit: newItem.unit.trim(),
-        imageUrl: newItem.imageUrl || null,
-        allergens: newItem.allergens,
-        unitCost: Number(newItem.unitCost || 0),
-        minLevel: Number(newItem.minLevel || 0),
-        initialStock: Number(newItem.initialStock || 0),
-      });
-      toast.success(`Insumo creado con código ${created.code}`);
-      setCreateOpen(false);
-      setNewItem(EMPTY_ITEM);
-      setCreateCustomUnit(false);
-      refresh();
-      if (tab === 'history') void loadMovements();
-    } catch (createError) {
-      toast.error(getApiErrorMessage(createError));
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  if ((isLoading && !data) || isLoadingBranches) return <PageLoader />;
+  if ((isLoading && !data) || isLoadingBranches) return <ModuleLoader />;
 
   const freshnessLabel = (() => {
     if (lastSuccessAt === null) return 'todavia sin datos de esta cocina';
@@ -585,347 +631,662 @@ const InventoryPage = () => {
   })();
 
   const movementAssessment = selected ? assessMovement(selected, type, amount) : { state: 'empty' as const };
+  const createBranchName = branches.find((branch) => branch.id === branchId)?.name ?? 'la sucursal seleccionada';
   const canSubmitMovement = movementAssessment.state === 'valid' && reason.trim().length >= 3 && reason.trim().length <= 255;
+  const movementAction = type === 'ADJUSTMENT' ? 'Guardar conteo' : type === 'WASTE' ? 'Registrar merma' : 'Registrar entrada';
+
+  const stockFiltered = Boolean(stockQuery.trim() || filter !== 'ALL' || typeFilter !== 'ALL' || sort !== 'PRIORITY');
+  const sections = [
+    {
+      label: 'Almacén',
+      items: [
+        { value: 'stock', label: 'Existencias', icon: Package, status: summary.low.length ? { label: `${summary.low.length} por atender`, variant: 'warning' as const } : undefined },
+        { value: 'history', label: 'Movimientos', icon: History },
+        { value: 'transfers', label: 'Transferencias', icon: ArrowLeftRight },
+        { value: 'counts', label: 'Conteos físicos', icon: ClipboardList },
+      ],
+    },
+    ...(canManage ? [{ label: 'Configuración', items: [{ value: 'management', label: 'Gestión de insumos', icon: Settings2 }] }] : []),
+  ];
+  const currentTab = tab === 'management' && !canManage ? 'stock' : tab;
+  const governanceSection: GovernanceSection | null = currentTab === 'transfers' || currentTab === 'counts' ? currentTab : null;
+  const governanceListReady = loadedGovernanceScope === governanceScope;
+  const activeTransfer = governanceListReady && transfers.find(({ id }) => id === governanceEditor);
+  const activeCount = governanceListReady && counts.find(({ id }) => id === governanceEditor);
+  const catalogReturnId = Number(searchParams.get('productoCatalogo'));
+  const openMaster = () => {
+    setShowArchived(false);
+    setEnableOpen(true);
+    void loadMasterItems();
+  };
 
   return (
-    <div>
-      <PageHeader
-        eyebrow="Operación / Almacén"
+    <div className="grid min-w-0 gap-4">
+      <AdminPageHeader
+        className="mb-0"
+        eyebrow="Almacén"
         title="Inventario de insumos"
-        description="Controla existencias, detecta faltantes y revisa cada movimiento de tu cocina."
         icon={Package}
-        action={<BranchSelector value={branchId} branches={branches} onChange={setBranchId} allowAll={isSuperAdmin} onSelectAll={setGlobalScope} hasError={Boolean(branchesError)} />}
+        scope={
+          <BranchSelector
+            fullWidth
+            value={branchId}
+            branches={branches}
+            onChange={setBranchId}
+            allowAll={isSuperAdmin}
+            onSelectAll={setGlobalScope}
+            disabled={governanceLocked}
+            hasError={Boolean(branchesError)}
+          />
+        }
+        action={
+          <AdminHeaderRefreshButton
+            label="Actualizar inventario"
+            disabled={Boolean(branchesError) || governanceLocked}
+            onClick={() => {
+              refresh();
+              if (tab === 'history') void loadMovements();
+              if (tab === 'transfers' || tab === 'counts') void loadGovernance();
+            }}
+          />
+        }
       />
 
-      <section className="mt-5 rounded-card border border-brand-100 bg-brand-50/60 p-4 text-sm text-ink" aria-labelledby="inventory-guide-title">
-        <h2 id="inventory-guide-title" className="font-black text-brand-900">Cómo funciona el inventario</h2>
-        <p className="mt-1 text-xs leading-5 text-ink-muted">
-          Cada insumo tiene una ficha compartida por todo el negocio, pero cada cocina controla sus propias cantidades.
-          {branchId === null && ' Este es un consolidado global; los ajustes de una fila requieren una sucursal, mientras las transferencias y conteos piden su sucursal en el formulario.'}
-          Disponible = registrado − reservado: lo reservado sigue físicamente en cocina, aunque ya está comprometido con pedidos.
-        </p>
-        <ol className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <li className="rounded-lg border border-brand-100 bg-white/80 p-3">
-            <strong className="block text-brand-900">1. Registra y repone</strong>
-            <span className="mt-1 block text-xs leading-5 text-ink-muted">Crea un insumo o habilita uno existente en esta cocina. La compra sugerida abre una orden precargada; el stock aumenta y se crea un lote cuando recibes la compra, no al crear la orden.</span>
-          </li>
-          <li className="rounded-lg border border-brand-100 bg-white/80 p-3">
-            <strong className="block text-brand-900">2. El pedido reserva</strong>
-            <span className="mt-1 block text-xs leading-5 text-ink-muted">Las recetas y opciones elegidas indican cuánto insumo necesita el pedido. La reserva reduce lo disponible para nuevos pedidos, sin quitar todavía la cantidad registrada.</span>
-          </li>
-          <li className="rounded-lg border border-brand-100 bg-white/80 p-3">
-            <strong className="block text-brand-900">3. Cocina consume o libera</strong>
-            <span className="mt-1 block text-xs leading-5 text-ink-muted">Al empezar a preparar el pedido, Cocina descuenta lo reservado del stock registrado. Si el pedido se cancela antes de prepararse, su reserva se libera.</span>
-          </li>
-          <li className="rounded-lg border border-brand-100 bg-white/80 p-3">
-            <strong className="block text-brand-900">4. Controla y revisa</strong>
-            <span className="mt-1 block text-xs leading-5 text-ink-muted">Movimiento corrige conteos, registra mermas o entradas excepcionales con un motivo. En Movimientos ves entradas, reservas, consumos y ajustes; el historial no se edita.</span>
-          </li>
-        </ol>
-        <p className="mt-3 text-xs leading-5 text-ink-muted">
-          Cuando cambia el stock, se recalcula la disponibilidad de las opciones del catálogo que usan ese insumo en esta cocina.
-        </p>
-      </section>
+      {error && data && !branchesError && (
+        <div role="status" className={cn(
+          'flex flex-wrap items-center justify-between gap-2 rounded-card border px-4 py-3 text-sm',
+          isStale ? 'border-red-200 bg-red-50 text-red-700' : 'border-accent-200 bg-accent-50 text-accent-800',
+        )}>
+          <p>Sin conexión con el servidor · {freshnessLabel}.</p>
+          <Button size="sm" variant="outline" onClick={refresh}>Reintentar</Button>
+        </div>
+      )}
 
-      {/* Punto de estado: el sondeo cae en silencio y la tabla se queda con datos
-          viejos que parecen recien traidos. */}
-      {error && (
-        <p
-          role="status"
-          className={cn(
-            'mb-4 flex flex-wrap items-center gap-2 text-sm font-medium',
-            isStale ? 'text-red-700' : 'text-accent-700',
+      <ResponsiveSectionNav
+        variant="sidebar"
+        label="Sección de inventario"
+        navigationLabel="Secciones de inventario"
+        value={currentTab}
+        groups={sections}
+        disabled={governanceLocked}
+        showStatusInOptions
+        onChange={(value) => setTab(value as InventorySection)}
+      >
+        <div className="@container grid min-w-0 gap-4">
+          {catalogContext && currentTab === 'stock' && (
+            <FormSection
+              id="inventory-catalog-context"
+              tabIndex={-1}
+              className="border-brand-200"
+              title={`Producto preparado: ${catalogContext.name}`}
+              icon={PackagePlus}
+              density="compact"
+              headingLevel={2}
+            >
+              <p className="text-sm leading-6 text-ink-muted">Busca si el artículo ya existe. Si falta, regístralo como <strong>Producto terminado</strong> en <strong>{catalogContext.unit}</strong>.</p>
+              {!branchId && <p role="status" className="mt-2 text-sm font-semibold text-brand-800">Selecciona una sucursal para registrar o habilitar sus existencias.</p>}
+              <div className="mt-3 grid gap-2 @min-[530px]:flex @min-[530px]:flex-wrap">
+                {canManage && <Button size="sm" disabled={!branchId} sx={{ whiteSpace: 'normal' }} onClick={() => {
+                  setNewItem(createInventoryItemDraft({ name: catalogContext.name, itemType: 'FINISHED_PRODUCT', unit: catalogContext.unit }));
+                  setCreateOpen(true);
+                }}>Registrar producto terminado</Button>}
+                {can(PERM.CATALOG_CUSTOMIZATION_WRITE) && <Button size="sm" variant="outline" component={Link} to={`${ROUTES.adminCakes}?producto=${catalogContext.productId}&seccion=recipes`} sx={{ whiteSpace: 'normal' }}>Continuar: conectar existencias</Button>}
+                <Button size="sm" variant="outline" component={Link} to={`${ROUTES.adminCatalog}?producto=${catalogContext.productId}`}>Volver al producto</Button>
+              </div>
+            </FormSection>
           )}
-        >
-          <span
-            className={cn('size-2 shrink-0 rounded-pill', isStale ? 'bg-red-600' : 'bg-accent-500')}
-            aria-hidden="true"
-          />
-          Sin conexion con el servidor · {freshnessLabel}.
-          <Button size="sm" variant="ghost" leftIcon={<RefreshCw className="size-4" />} onClick={refresh}>
-            Reintentar
-          </Button>
-        </p>
-      )}
+          {catalogReturnId > 0 && (
+            <Button className="justify-self-start" size="sm" variant="outline" component={Link} to={`${ROUTES.adminCatalog}?producto=${catalogReturnId}&paso=preparation`}>Volver al producto</Button>
+          )}
 
-      <div className="mt-6 grid grid-cols-2 gap-3 xl:grid-cols-5" aria-label="Resumen del inventario">
-        {[
-          { label: 'Insumos activos', value: String(stock.length), detail: 'Controlados en esta cocina', icon: Package, tone: 'text-brand-700 bg-brand-50' },
-          { label: 'Por atender', value: String(summary.low.length), detail: `${summary.out.length} agotados; revisar reposición`, icon: TriangleAlert, tone: 'text-amber-700 bg-amber-50' },
-          { label: 'Valor estimado', value: `S/ ${summary.value.toFixed(2)}`, detail: 'Cantidad registrada × costo conocido', icon: Wallet, tone: 'text-brand-700 bg-brand-50' },
-          { label: 'Sin costo', value: String(summary.withoutCost.length), detail: 'Con saldo, pero sin costo para valorarlo', icon: ClipboardList, tone: 'text-slate-700 bg-slate-100' },
-          { label: 'Alérgenos pendientes', value: String(summary.allergensPending.length), detail: `${summary.cakeAllergensPending.length} usados en recetas`, icon: TriangleAlert, tone: 'text-amber-700 bg-amber-50' },
-        ].map(({ label, value, detail, icon: Icon, tone }) => <Card key={label} className="border-line bg-white p-4 shadow-e1"><div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wide text-ink-muted">{label}</p><p className="mt-2 text-2xl font-black tabular-nums text-ink">{value}</p><p className="mt-1 text-xs text-ink-muted">{detail}</p></div><span className={cn('grid size-10 shrink-0 place-items-center rounded-xl', tone)}><Icon className="size-5" /></span></div></Card>)}
-      </div>
+          {branchesError ? (
+            <LoadError title="No pudimos cargar las cocinas" message={branchesError} onRetry={() => void reloadBranches()} />
+          ) : error && !data ? (
+            <LoadError title="No pudimos cargar el inventario" message={error} onRetry={refresh} />
+          ) : currentTab === 'stock' ? (
+            <div ref={stockSection} className="grid min-w-0 scroll-mt-[calc(var(--admin-header-height,76px)+1rem)] gap-4">
+              <FormSection title="Existencias" icon={Package} density="compact" headingLevel={2} className="p-3.5 [&>[data-ui-form-section-header]]:mb-3">
+                {(stock.length > 0 || canManage) && (
+                  <div className="mb-3 flex min-w-0 items-center justify-between gap-2">
+                    {stock.length > 0 && (
+                      <button
+                        type="button"
+                        aria-expanded={filtersOpen}
+                        aria-controls="inventory-stock-filters"
+                        className="flex min-h-11 min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-field border border-line bg-surface px-2.5 py-2 text-left hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-brand-600"
+                        onClick={() => setFiltersOpen((open) => !open)}
+                      >
+                        <span className="flex items-center gap-1.5 text-sm font-semibold"><SlidersHorizontal aria-hidden="true" className="size-4 shrink-0 text-brand-700" />Buscar y filtrar</span>
+                        <span className="flex items-center gap-1">
+                          {stockFiltered ? <Badge variant="brand">{visibleStock.length}</Badge>
+                            : summary.low.length > 0 && <Badge variant="warning">{summary.low.length} {summary.low.length === 1 ? 'alerta' : 'alertas'}</Badge>}
+                          <ChevronDown aria-hidden="true" className={cn('size-4 shrink-0 text-ink-muted', filtersOpen && 'rotate-180')} />
+                        </span>
+                      </button>
+                    )}
+                    {canManage && (
+                      <Tooltip content="Nuevo insumo">
+                        <Button
+                          aria-label="Nuevo insumo"
+                          size="sm"
+                          disabled={!branchId}
+                          onClick={() => setCreateOpen(true)}
+                          sx={{ minWidth: 44, minHeight: 44, gap: 1 }}
+                        >
+                          <Plus aria-hidden="true" className="size-4" />
+                          <span className="hidden min-[420px]:inline">Nuevo insumo</span>
+                        </Button>
+                      </Tooltip>
+                    )}
+                  </div>
+                )}
+                {stock.length > 0 && (
+                  <div id="inventory-stock-filters" hidden={!filtersOpen} className="mb-3 rounded-card border border-line">
+                    <ListToolbar
+                      className="rounded-none border-0 border-t border-line shadow-none"
+                      ariaLabel="Buscar y filtrar existencias"
+                      search={{ label: 'Buscar artículo', placeholder: 'Nombre o código del artículo', value: stockQuery, onChange: setStockQuery, wrapPlaceholder: true }}
+                      results={visibleStock.length > 0 ? `Mostrando ${inventoryStart}–${inventoryEnd} de ${visibleStock.length} artículos` : 'No hay artículos con estos filtros'}
+                      onReset={stockFiltered ? clearStockFilters : undefined}
+                      filters={<>
+                        <ListToolbarFilterGroup<StockTypeFilter>
+                          label="Tipo de artículo"
+                          ariaLabel="Filtrar existencias por tipo de artículo"
+                          value={typeFilter}
+                          onChange={setTypeFilter}
+                          options={[{ value: 'ALL', label: 'Todos' }, { value: 'INGREDIENTS', label: 'Insumos' }, { value: 'FINISHED', label: 'Productos terminados' }]}
+                        />
+                        <ListToolbarFilterGroup<StockFilter>
+                          label="Estado de existencias"
+                          ariaLabel="Filtrar existencias por estado"
+                          value={filter}
+                          onChange={setFilter}
+                          options={[{ value: 'ALL', label: 'Todos' }, { value: 'ATTENTION', label: 'Por atender' }, { value: 'OUT', label: 'Agotados' }, { value: 'HEALTHY', label: 'Sin alerta' }]}
+                        />
+                      </>}
+                    >
+                      <ListToolbarSelect<StockSort>
+                        label="Ordenar por"
+                        value={sort}
+                        onChange={(value) => setSort(value as StockSort)}
+                        options={[{ value: 'PRIORITY', label: 'Prioridad' }, { value: 'NAME', label: 'Nombre' }, { value: 'AVAILABLE', label: 'Menor disponible' }, { value: 'VALUE', label: 'Mayor valor' }]}
+                      />
+                      <ListToolbarSelect<number>
+                        label="Por página"
+                        ariaLabel="Artículos por página"
+                        className="sm:max-w-40 sm:flex-[1_1_8rem]"
+                        value={inventoryPageSize}
+                        onChange={(value) => setInventoryPageSize(Number(value))}
+                        options={INVENTORY_PAGE_SIZES.map((size) => ({ value: size, label: `${size} artículos` }))}
+                      />
+                    </ListToolbar>
+                  </div>
+                )}
 
-      <div className="mt-4 grid gap-3 rounded-card border border-line bg-white p-4 text-xs leading-5 text-ink-muted sm:grid-cols-3" aria-label="Cómo leer las existencias">
-        <p><strong className="block text-sm text-ink">Registrado</strong> Es lo que el sistema cree que hay en esta cocina; un conteo puede corregirlo.</p>
-        <p><strong className="block text-sm text-ink">Reservado</strong> Ya está comprometido con pedidos, pero aún permanece en la cocina.</p>
-        <p><strong className="block text-sm text-ink">Disponible</strong> Registrado menos reservado: lo que queda para nuevos pedidos.</p>
-      </div>
+                {stock.length === 0 ? (
+                  <div className="grid gap-2 rounded-card border border-dashed border-line p-4">
+                    <p className="text-sm font-bold">Empieza por tu primer insumo</p>
+                    <p className="text-sm text-ink-muted">Registra su unidad, costo y stock mínimo. Puedes recibir existencias desde Compras.</p>
+                    {canManage && !branchId && branches.length > 0 && <Button size="sm" className="justify-self-start" onClick={() => setCreateOpen(true)}>Crear primer insumo</Button>}
+                    {canProcure && <Button size="sm" variant="outline" className="justify-self-start" component={Link} to={ROUTES.adminProcurement}>Ir a compras</Button>}
+                  </div>
+                ) : (
+                  <>
+                    <div className="hidden @min-[960px]:block">
+                      <Table framed={false} caption="Existencias por artículo">
+                        <Thead>
+                          <Tr>
+                            <Th>Artículo</Th>
+                            <Th align="right">Registrado</Th>
+                            <Th align="right">Reservado</Th>
+                            <Th align="right">Disponible</Th>
+                            <Th align="right">Costo / valor</Th>
+                            <Th>Estado y cobertura</Th>
+                            <Th align="right"><span className="sr-only">Acciones</span></Th>
+                          </Tr>
+                        </Thead>
 
-      <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
-        <div className="flex gap-1" role="tablist" aria-label="Vistas del inventario">
-          <button type="button" role="tab" aria-selected={tab === 'stock'} onClick={() => setTab('stock')} className={cn('rounded-lg px-4 py-2 text-sm font-bold', tab === 'stock' ? 'bg-brand-700 text-white' : 'text-ink-muted hover:bg-brand-50')}>Existencias</button>
-          <button type="button" role="tab" aria-selected={tab === 'history'} onClick={() => setTab('history')} className={cn('flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold', tab === 'history' ? 'bg-brand-700 text-white' : 'text-ink-muted hover:bg-brand-50')}><History className="size-4" /> Movimientos</button>
-          <button type="button" role="tab" aria-selected={tab === 'transfers'} onClick={() => setTab('transfers')} className={cn('rounded-lg px-4 py-2 text-sm font-bold', tab === 'transfers' ? 'bg-brand-700 text-white' : 'text-ink-muted hover:bg-brand-50')}>Transferencias</button>
-          <button type="button" role="tab" aria-selected={tab === 'counts'} onClick={() => setTab('counts')} className={cn('rounded-lg px-4 py-2 text-sm font-bold', tab === 'counts' ? 'bg-brand-700 text-white' : 'text-ink-muted hover:bg-brand-50')}>Conteos físicos</button>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" title="Consulta nuevamente los datos. No cambia existencias." leftIcon={<RefreshCw className="size-4" />} onClick={() => { refresh(); if (tab === 'history') void loadMovements(); if (tab === 'transfers' || tab === 'counts') void loadGovernance(); }}>Actualizar</Button>
-          {canManage && <Button size="sm" variant="outline" title="Habilita insumos existentes en esta cocina y gestiona los archivados." disabled={!branchId} onClick={() => { setShowArchived(false); setEnableOpen(true); void loadMasterItems(); }}>Maestro de insumos</Button>}
-          {canManage && <Button size="sm" title="Crea una ficha nueva para controlar cantidades y costos." disabled={!branchId} leftIcon={<Plus className="size-4" />} onClick={() => setCreateOpen(true)}>Nuevo insumo</Button>}
-        </div>
-      </div>
+                        <Tbody>
+                          {pagedStock.map((row) => (
+                            <Tr
+                              key={row.inventoryItemId}
+                              className={cn(
+                                row.stockStatus === 'OUT' && 'bg-red-50',
+                                row.stockStatus === 'CRITICAL' && 'bg-red-50/60',
+                                row.stockStatus === 'LOW' && 'bg-amber-50/50',
+                              )}
+                            >
+                              <Td>
+                                <div className="flex items-start gap-3">
+                                  <span className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-lg bg-brand-50 text-brand-600">{row.imageUrl ? <img src={row.imageUrl} alt="" className="size-full object-cover" /> : <Package className="size-5" />}</span>
+                                  <div className="min-w-0"><p className="font-bold text-ink">{row.name}</p>
+                                    <p className="mt-0.5 text-xs text-ink-muted">{row.code} · {row.unit}</p>
+                                    <p className="mt-1 text-label-xs font-semibold text-ink-muted">{row.itemType === 'FINISHED_PRODUCT' ? 'Producto terminado' : 'Insumo de elaboración'}</p>
+                                    {row.usedInCake && <p className="mt-0.5 text-label text-ink-muted">Usado en tortas</p>}
+                                    {row.impactedOptions.length > 0 && <p className="mt-0.5 max-w-56 text-label text-ink-muted">Impacta: {row.impactedOptions.join(', ')}</p>}
+                                    {row.isLow && row.suggestedSubstitutes.length > 0 && <p className="mt-1 max-w-56 text-label font-semibold text-brand-700">Alternativas: {row.suggestedSubstitutes.join(', ')}</p>}
+                                  </div>
+                                </div>
+                              </Td>
+                              <Td align="right" className="text-ink-muted">
+                                {formatQuantity(row.onHand)} {row.unit}
+                              </Td>
+                              <Td align="right" className="text-ink-muted">{formatQuantity(row.reserved)}</Td>
+                              <Td
+                                align="right"
+                                className={cn(
+                                  'font-semibold',
+                                  row.isLow ? 'text-red-600' : 'text-ink',
+                                )}
+                              >
+                                {formatQuantity(row.available)}
+                              </Td>
+                              <Td align="right"><p className="font-semibold whitespace-nowrap tabular-nums">{formatCurrency(row.stockValue)}</p><p className="whitespace-nowrap text-xs text-ink-muted">{row.averageUnitCost > 0 ? 'Prom.' : row.unitCost > 0 ? 'Ref.' : 'Sin costo'} {row.averageUnitCost > 0 || row.unitCost > 0 ? `S/ ${(row.averageUnitCost > 0 ? row.averageUnitCost : row.unitCost).toFixed(4)} / ${row.unit}` : ''}</p></Td>
+                              <Td>
+                                <div className="flex items-center justify-between gap-2">
+                                  <Badge variant={STOCK_STATUS[row.stockStatus].badge}>{STOCK_STATUS[row.stockStatus].label}</Badge>
+                                  <span className="text-label text-ink-muted">
+                                    {row.daysRemaining === null ? 'Sin consumo reciente' : `≈ ${formatQuantity(row.daysRemaining)} días`}
+                                  </span>
+                                </div>
+                                <div className="mt-2 h-1.5 overflow-hidden rounded-pill bg-surface-muted">
+                                  <div
+                                    className={cn('h-full rounded-pill', STOCK_STATUS[row.stockStatus].bar)}
+                                    style={{ width: `${Math.min(100, row.targetLevel > 0 ? Math.max(3, (Math.max(0, row.available) / row.targetLevel) * 100) : 100)}%` }}
+                                  />
+                                </div>
+                                <p className="mt-1 text-label text-ink-muted">Mín. {formatQuantity(row.minLevel)} · objetivo {formatQuantity(row.targetLevel)} {row.unit}</p>
+                              </Td>
+                              <Td align="right">
+                                <div className="flex items-center justify-end gap-1 whitespace-nowrap">
+                                  {row.isLow && canProcure && branchId
+                                    ? <Link to={purchaseLink(row, branchId)} className="rounded-lg bg-brand-700 px-3 py-2 text-xs font-bold text-white hover:bg-brand-800">Preparar compra</Link>
+                                    : canManage && branchId
+                                      ? <Button size="sm" variant="outline" onClick={() => openMovement(row)}>Movimiento</Button>
+                                      : <Button size="sm" variant="outline" onClick={() => showHistory(row)}>Historial</Button>}
+                                  {(canManage || row.isLow && canProcure) && <Button size="sm" variant="ghost" aria-label={`Más acciones para ${row.name}`} onClick={(event) => { setActionRow(row); setActionAnchor(event.currentTarget); }}><MoreHorizontal className="size-4" /></Button>}
+                                </div>
+                              </Td>
+                            </Tr>
+                          ))}
+                          {visibleStock.length === 0 && (
+                            <Tr>
+                              {/* La fila vacía ocupa también la columna de acciones. */}
+                              <Td colSpan={7} align="center" className="py-10 text-ink-muted">
+                                No hay artículos que coincidan con los filtros. <button type="button" className="font-bold text-brand-700 underline" onClick={clearStockFilters}>Limpiar filtros</button>
+                              </Td>
+                            </Tr>
+                          )}
+                        </Tbody>
+                      </Table>
+                    </div>
+                    <div className="grid min-w-0 items-start gap-3 @min-[530px]:grid-cols-2 @min-[960px]:hidden" aria-label="Existencias por artículo">
+                      {pagedStock.map((row) => (
+                        <Card
+                          key={row.inventoryItemId}
+                          shadow="none"
+                          className={cn('grid min-w-0 gap-2.5 p-3', (row.stockStatus === 'OUT' || row.stockStatus === 'CRITICAL') && 'border-red-200', row.stockStatus === 'LOW' && 'border-amber-200')}
+                        >
+                          <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+                            <div className="flex min-w-0 flex-1 items-start gap-2">
+                              <span className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-field bg-brand-50 text-brand-700">{row.imageUrl ? <img src={row.imageUrl} alt="" loading="lazy" className="size-full object-cover" /> : <Package aria-hidden="true" className="size-4" />}</span>
+                              <div className="min-w-0">
+                                <h3 className="text-sm font-extrabold wrap-anywhere">{row.name}</h3>
+                                <p className="text-xs wrap-anywhere text-ink-muted">{row.code}</p>
+                              </div>
+                            </div>
+                            <Badge variant={STOCK_STATUS[row.stockStatus].badge}>{STOCK_STATUS[row.stockStatus].label}</Badge>
+                          </div>
+                          <dl className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 rounded-field bg-surface-muted px-2.5 py-1.5">
+                            <dt className="text-xs font-semibold text-ink-muted">Disponible</dt>
+                            <dd className={cn('min-w-0 text-base font-extrabold wrap-anywhere tabular-nums', row.isLow ? 'text-red-700' : 'text-brand-800')}>{formatQuantity(row.available)} {row.unit}</dd>
+                          </dl>
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            {row.isLow && canProcure && branchId
+                              ? <Button size="sm" component={Link} to={purchaseLink(row, branchId)}>Preparar compra</Button>
+                              : canManage && branchId
+                                ? <Button size="sm" variant="outline" onClick={() => openMovement(row)}>Movimiento</Button>
+                                : <Button size="sm" variant="outline" onClick={() => showHistory(row)}>Historial</Button>}
+                            {(canManage || row.isLow && canProcure) && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                aria-label={`Más acciones para ${row.name}`}
+                                onClick={(event) => { setActionRow(row); setActionAnchor(event.currentTarget); }}
+                                sx={{ minWidth: 40, px: 0 }}
+                              >
+                                <MoreHorizontal aria-hidden="true" className="size-4" />
+                              </Button>
+                            )}
+                          </div>
+                          <details className="group min-w-0 border-t border-line pt-2">
+                            <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-brand-800">
+                              Detalle de existencias
+                              <ChevronDown aria-hidden="true" className="size-4 shrink-0 group-open:rotate-180" />
+                            </summary>
+                            <div className="grid min-w-0 gap-2 pb-1 pt-2 text-xs text-ink-muted">
+                              <p>{row.itemType === 'FINISHED_PRODUCT' ? 'Producto terminado' : 'Insumo de elaboración'}{row.usedInCake && ' · Usado en tortas'}</p>
+                              <dl className="grid min-w-0 grid-cols-2 gap-2 rounded-field bg-surface-muted p-2">
+                                <div className="min-w-0"><dt>Registrado</dt><dd className="font-bold wrap-anywhere tabular-nums text-ink">{formatQuantity(row.onHand)} {row.unit}</dd></div>
+                                <div className="min-w-0"><dt>Reservado</dt><dd className="font-bold wrap-anywhere tabular-nums text-ink">{formatQuantity(row.reserved)} {row.unit}</dd></div>
+                              </dl>
+                              <p>Cobertura estimada · {row.daysRemaining === null ? 'Sin consumo reciente' : `≈ ${formatQuantity(row.daysRemaining)} días`}</p>
+                              <p>Mínimo {formatQuantity(row.minLevel)} · objetivo {formatQuantity(row.targetLevel)} {row.unit}</p>
+                              {row.impactedOptions.length > 0 && <p className="wrap-anywhere"><strong className="text-ink">Impacta</strong> · {row.impactedOptions.join(', ')}</p>}
+                              {row.isLow && row.suggestedSubstitutes.length > 0 && <p className="wrap-anywhere text-brand-800"><strong>Alternativas</strong> · {row.suggestedSubstitutes.join(', ')}</p>}
+                              {row.isLow && <p className="font-semibold text-amber-900">Compra sugerida · {formatQuantity(row.suggestedPurchase)} {row.unit}</p>}
+                              <p>Valor estimado <strong className="whitespace-nowrap tabular-nums">{formatCurrency(row.stockValue)}</strong></p>
+                              <p>{row.averageUnitCost > 0 ? 'Costo promedio' : row.unitCost > 0 ? 'Costo de referencia' : 'Sin costo'} {row.averageUnitCost > 0 || row.unitCost > 0 ? `S/ ${(row.averageUnitCost || row.unitCost).toFixed(4)} / ${row.unit}` : ''}</p>
+                            </div>
+                          </details>
+                        </Card>
+                      ))}
+                      {visibleStock.length === 0 && (
+                        <p className="rounded-card border border-line bg-surface-muted p-3 text-sm text-ink-muted">
+                          No hay artículos que coincidan con los filtros. <button type="button" className="font-bold text-brand-700 underline" onClick={clearStockFilters}>Limpiar filtros</button>
+                        </p>
+                      )}
+                    </div>
+                    {inventoryTotalPages > 1 && (
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+                        <p className="text-xs text-ink-muted">Mostrando {inventoryStart}–{inventoryEnd} de {visibleStock.length} artículos</p>
+                        <Pagination page={inventoryPage} totalPages={inventoryTotalPages} onChange={setInventoryPage} />
+                      </div>
+                    )}
+                  </>
+                )}
+              </FormSection>
 
-      {tab === 'stock' && stock.length > 0 && <div className="mt-5 flex flex-col gap-3 rounded-card border border-line bg-white p-4 shadow-e1 lg:flex-row lg:items-center">
-        <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-field border border-line px-3 focus-within:border-brand-500">
-          <Search className="size-4 shrink-0 text-ink-muted" />
-          <span className="sr-only">Buscar insumo por nombre o código</span>
-          <input className="min-w-0 flex-1 bg-transparent text-sm outline-none" value={stockQuery} onChange={(event) => setStockQuery(event.target.value)} placeholder="Buscar por nombre o código" />
-        </label>
-        <div className="flex flex-wrap gap-1" aria-label="Filtrar estado">
-          {([['ALL', 'Todos'], ['INGREDIENTS', 'Insumos'], ['FINISHED', 'Productos terminados'], ['ATTENTION', 'Por atender'], ['OUT', 'Agotados'], ['HEALTHY', 'Sin alerta'], ['ALLERGENS_PENDING', 'Alérgenos pendientes'], ['CAKE_ALLERGENS_PENDING', 'Pendientes en recetas']] as Array<[StockFilter, string]>).map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)} className={cn('rounded-lg px-3 py-2 text-xs font-bold transition', filter === value ? 'bg-brand-100 text-brand-900' : 'text-ink-muted hover:bg-surface-muted')}>{label}</button>)}
-        </div>
-        <label className="flex items-center gap-2 text-xs font-bold text-ink-muted"><ArrowDownUp className="size-4" /><span>Ordenar</span><select value={sort} onChange={(event) => setSort(event.target.value as StockSort)} className="rounded-lg border border-line bg-white px-2 py-2 text-ink"><option value="PRIORITY">Prioridad</option><option value="NAME">Nombre</option><option value="AVAILABLE">Menor disponible</option><option value="VALUE">Mayor valor</option></select></label>
-        <label className="flex items-center gap-2 text-xs font-bold text-ink-muted"><span>Mostrar</span><select aria-label="Insumos por página" value={inventoryPageSize} onChange={(event) => setInventoryPageSize(Number(event.target.value))} className="rounded-lg border border-line bg-white px-2 py-2 text-ink">{INVENTORY_PAGE_SIZES.map((size) => <option key={size} value={size}>{size}</option>)}</select></label>
-        <span className="whitespace-nowrap text-xs text-ink-muted">{visibleStock.length > 0 ? `${inventoryStart}–${inventoryEnd} de ${visibleStock.length}` : '0 insumos'}</span>
-      </div>}
-      {tab === 'stock' && stock.length > 0 && <p className="mt-2 text-xs text-ink-muted">Buscar, filtrar y ordenar solo cambian lo que ves en la lista; no modifican cantidades. Usa «Mostrar» para ver más insumos por página.</p>}
+              {summary.low.length > 0 && (
+                <Card role="status" aria-label="Alertas de existencias" className={cn('p-4', visibleLowStock.length > 0 ? 'border-amber-200 bg-amber-50/70' : 'border-brand-100 bg-brand-50/70')}>
+                  <div className="flex items-start gap-3">
+                    <span className={cn('grid size-10 shrink-0 place-items-center rounded-card', visibleLowStock.length > 0 ? 'bg-amber-100 text-amber-800' : 'bg-brand-100 text-brand-700')}>{visibleLowStock.length > 0 ? <TriangleAlert className="size-5" aria-hidden="true" /> : <Info className="size-5" aria-hidden="true" />}</span>
+                    <div className="min-w-0 flex-1">
+                      {visibleLowStock.length > 0 ? <>
+                        <p className="font-bold text-amber-950">{visibleLowStock.length} artículo{visibleLowStock.length === 1 ? ' requiere' : 's requieren'} atención en estos resultados</p>
+                        <p className="mt-1 text-sm leading-relaxed text-amber-900">Revisa la cantidad sugerida antes de preparar la compra. Las existencias se actualizan cuando recibes el lote.</p>
+                        {branchId === null && <p className="mt-2 text-sm text-amber-900">Este es un consolidado de todas las sucursales. Selecciona una sucursal para revisar sus existencias y preparar una compra.</p>}
+                      </> : <>
+                        <p className="font-bold text-brand-900">Hay alertas fuera de estos resultados</p>
+                        <p className="mt-1 text-sm leading-relaxed text-brand-900">{summary.low.length} artículo{summary.low.length === 1 ? ' requiere' : 's requieren'} atención en {branchId === null ? 'el inventario consolidado de todas las sucursales' : 'el inventario de esta sucursal'}. {summary.low.length === 1 ? 'No coincide' : 'No coinciden'} con la búsqueda o los filtros actuales.</p>
+                      </>}
+                      {canProcure && branchId && visibleLowStock.length > 0 && (
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          {visibleLowStock.slice(0, 4).map((row) => <Link key={row.inventoryItemId} to={purchaseLink(row, branchId)} className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-bold text-amber-950 hover:border-amber-600">Preparar compra de {row.name} · {formatQuantity(row.suggestedPurchase)} {row.unit}</Link>)}
+                        </div>
+                      )}
+                      {hiddenLowStockCount > 0 && <div className="mt-3 flex flex-wrap items-center gap-2">
+                        {visibleLowStock.length > 0 && <p className="text-sm text-amber-900">Además, {hiddenLowStockCount} artículo{hiddenLowStockCount === 1 ? ' por atender queda' : 's por atender quedan'} fuera de estos filtros.</p>}
+                        <Button size="sm" variant="outline" onClick={showAllAttentionItems}>Ver todos los artículos por atender</Button>
+                      </div>}
+                    </div>
+                  </div>
+                </Card>
+              )}
 
-      {tab === 'stock' && stock.length > 0 && (
-        <details className="mt-3 rounded-card border border-line bg-white px-4 py-3 text-sm text-ink-muted">
-          <summary className="cursor-pointer font-bold text-ink">Cómo se calculan las alertas, la cobertura y la compra sugerida</summary>
-          <div className="mt-3 grid gap-3 border-t border-line pt-3 text-xs leading-5 sm:grid-cols-2">
-            <p><strong className="text-ink">Estado:</strong> agotado si el disponible es cero; crítico o bajo si llega al mínimo configurado o quedan pocos días según el consumo. «Sin alerta» solo indica que no se cumple ninguna de esas reglas; no certifica la calidad del insumo.</p>
-            <p><strong className="text-ink">Cobertura:</strong> días aproximados que duraría el disponible al ritmo de consumo de los últimos siete días. Sin consumo reciente no se puede estimar.</p>
-            <p><strong className="text-ink">Objetivo y compra sugerida:</strong> el objetivo toma el mayor entre el doble del mínimo y el consumo de siete días. La sugerencia es lo que falta para llegar a ese objetivo; si está agotado, se sugiere al menos una unidad.</p>
-            <p><strong className="text-ink">Valor estimado:</strong> cantidad registrada por costo promedio o, si falta, costo de referencia. No representa dinero pagado ni ganancia.</p>
-          </div>
-        </details>
-      )}
-
-      {tab === 'stock' && summary.low.length > 0 && (
-        <Card className="mt-4 hidden border-amber-200 bg-amber-50/70 p-4 sm:block">
-          <div className="flex items-start gap-3">
-            <span className="grid size-10 shrink-0 place-items-center rounded-card bg-amber-100 text-amber-800"><TriangleAlert className="size-5" /></span>
-            <div className="min-w-0 flex-1">
-              <p className="font-bold text-amber-950">{summary.low.length} insumo{summary.low.length === 1 ? '' : 's'} requieren atención</p>
-              <p className="mt-1 text-sm leading-relaxed text-amber-900">La sugerencia usa el disponible, el mínimo y el consumo reciente. El botón abre una orden precargada; revisa cantidad, costo y proveedor. El stock aumenta cuando recibas la compra y registres el lote.</p>
-              {canProcure && branchId && (
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {summary.low.slice(0, 4).map((row) => <Link key={row.inventoryItemId} to={purchaseLink(row)} className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-bold text-amber-950 hover:border-amber-600">Preparar compra de {row.name} · {formatQuantity(row.suggestedPurchase)} {row.unit}</Link>)}
+              <FormSection id="inventory-summary" tabIndex={-1} title="Resumen del inventario" icon={Wallet} density="compact" headingLevel={2}>
+                <p className="mb-3 text-xs text-ink-muted">Resumen de {branchId === null ? 'todas las sucursales' : 'la sucursal seleccionada'}. Los totales incluyen todos los artículos, sin aplicar la búsqueda ni los filtros.</p>
+                <dl className="grid min-w-0 grid-cols-2 gap-2 @min-[620px]:grid-cols-4">
+                  {[
+                    { label: 'Artículos activos', value: stock.length },
+                    { label: 'Por atender', value: summary.low.length, detail: `${summary.out.length} ${summary.out.length === 1 ? 'agotado' : 'agotados'}` },
+                    { label: 'Valor estimado', value: formatCurrency(summary.value) },
+                    { label: 'Sin costo', value: summary.withoutCost.length },
+                  ].map(({ label, value, detail }) => (
+                    <div key={label} className="min-w-0 rounded-card border border-line bg-surface-muted p-2.5">
+                      <dt className="text-xs font-semibold text-ink-muted">{label}</dt>
+                      <dd className="mt-1 text-base font-extrabold wrap-anywhere tabular-nums text-ink">{value}</dd>
+                      {detail && <dd className="text-xs text-ink-muted">{detail}</dd>}
+                    </div>
+                  ))}
+                </dl>
+              </FormSection>
+              <details className="rounded-card border border-line bg-surface px-3.5 py-3">
+                <summary className="cursor-pointer text-sm font-bold">Cómo se calculan las alertas, la cobertura y la compra sugerida</summary>
+                <div className="mt-3 grid gap-2 border-t border-line pt-3 text-sm leading-6 text-ink-muted">
+                  <p>El disponible es el saldo registrado menos lo reservado para pedidos. El consolidado reúne todas las sucursales. Para ajustar existencias, elige la sucursal correspondiente.</p>
+                  <p>El inventario marca un artículo como agotado cuando el disponible llega a cero. El mínimo y los días de cobertura determinan las alertas de stock bajo o crítico.</p>
+                  <p>La cobertura estima cuántos días durará el disponible con el consumo reciente. La compra sugerida calcula lo que falta para alcanzar el objetivo. El stock cambia al recibir la compra.</p>
+                  <p>El valor estimado se calcula con el saldo registrado y su costo conocido. No representa dinero pagado ni ganancia.</p>
+                </div>
+              </details>
+            </div>
+          ) : governanceSection ? (
+            <div className="grid min-w-0 gap-3">
+              {governanceError && <LoadError title="No pudimos cargar el listado" message={governanceError} onRetry={() => void loadGovernance()} />}
+              {governanceEditor === null ? (
+                governanceSection === 'transfers' ? (
+                  <AdminRecordList
+                    title="Transferencias recientes"
+                    icon={ArrowLeftRight}
+                    singular="transferencia"
+                    plural="transferencias"
+                    createLabel="Nueva transferencia"
+                    onCreate={canManage ? () => openGovernanceRecord('new') : undefined}
+                    headingRef={governanceListHeading}
+                    search={transferSearch}
+                    onSearch={setTransferSearch}
+                    searchPlaceholder="Número, sucursal o insumo"
+                    busy={governanceLocked || governanceLoading || (!governanceListReady && !governanceError)}
+                    items={governanceListReady ? transfers.map((transfer) => ({
+                      id: transfer.id,
+                      name: transfer.transferNumber,
+                      description: `${transfer.sourceBranch?.name ?? 'Origen'} → ${transfer.destinationBranch?.name ?? 'Destino'}`,
+                      searchText: `${transfer.sourceBranch?.name ?? ''} ${transfer.destinationBranch?.name ?? ''} ${transferStatus[transfer.status]} ${transfer.items.map((line) => line.item?.name ?? '').join(' ')}`,
+                      icon: ArrowLeftRight,
+                      summary: transferBadge(transfer),
+                      onOpen: () => openGovernanceRecord(transfer.id),
+                    })) : []}
+                  />
+                ) : (
+                  <AdminRecordList
+                    title="Conteos físicos"
+                    icon={ClipboardList}
+                    singular="conteo"
+                    plural="conteos"
+                    createLabel="Nuevo conteo"
+                    onCreate={canManage ? () => openGovernanceRecord('new') : undefined}
+                    headingRef={governanceListHeading}
+                    search={countSearch}
+                    onSearch={setCountSearch}
+                    searchPlaceholder="Nombre o sucursal"
+                    busy={governanceLocked || governanceLoading || (!governanceListReady && !governanceError)}
+                    items={governanceListReady ? counts.map((count) => ({
+                      id: count.id,
+                      name: count.name,
+                      description: count.branch?.name ?? 'Sucursal',
+                      searchText: `${count.branch?.name ?? ''} ${countStatus[count.status]}`,
+                      icon: ClipboardList,
+                      summary: countBadge(count),
+                      onOpen: () => openGovernanceRecord(count.id),
+                    })) : []}
+                  />
+                )
+              ) : (
+                <div
+                  ref={governanceRecord}
+                  tabIndex={-1}
+                  role="region"
+                  aria-label={governanceSection === 'transfers' ? 'Ficha de transferencia' : 'Ficha de conteo físico'}
+                  className="grid min-w-0 grid-cols-1 gap-3 focus:outline-none"
+                >
+                  <AdminRecordBack disabled={governanceLocked} onClick={returnToGovernanceList}>
+                    {governanceSection === 'transfers' ? 'Volver a transferencias' : 'Volver a conteos'}
+                  </AdminRecordBack>
+                  {governanceEditor === 'new' && canManage ? (
+                    governanceSection === 'transfers' ? (
+                      <FormSection title="Nueva transferencia" icon={ArrowLeftRight} density="compact" headingLevel={2} description="La salida se registra al despachar y la entrada al recibir.">
+                        <fieldset disabled={governanceLocked} className="grid min-w-0 gap-3">
+                          <Select label="Sucursal de origen" value={transferForm.sourceBranchId} onChange={(event) => setTransferForm((current) => ({ ...current, sourceBranchId: event.target.value }))}>
+                            <SelectOption value="" disabled>Selecciona origen</SelectOption>
+                            {branches.map((branch) => <SelectOption key={branch.id} value={branch.id}>{branch.name}</SelectOption>)}
+                          </Select>
+                          <Select label="Sucursal de destino" value={transferForm.destinationBranchId} onChange={(event) => setTransferForm((current) => ({ ...current, destinationBranchId: event.target.value }))}>
+                            <SelectOption value="" disabled>Selecciona destino</SelectOption>
+                            {branches.map((branch) => <SelectOption key={branch.id} value={branch.id}>{branch.name}</SelectOption>)}
+                          </Select>
+                          <Select label="Insumo" value={transferForm.inventoryItemId} onChange={(event) => setTransferForm((current) => ({ ...current, inventoryItemId: event.target.value }))}>
+                            <SelectOption value="" disabled>Selecciona insumo</SelectOption>
+                            {stock.map((row) => <SelectOption key={row.inventoryItemId} value={row.inventoryItemId}>{row.name} · {row.unit}</SelectOption>)}
+                          </Select>
+                          <Input label="Cantidad" type="number" min="0.01" step="0.01" value={transferForm.quantity} onChange={(event) => setTransferForm((current) => ({ ...current, quantity: event.target.value }))} />
+                          <Input label="Nota" value={transferForm.notes} onChange={(event) => setTransferForm((current) => ({ ...current, notes: event.target.value }))} placeholder="Motivo o referencia" />
+                          <Button className="w-fit" isLoading={governanceSaving} onClick={() => void submitTransfer()}>Solicitar transferencia</Button>
+                        </fieldset>
+                      </FormSection>
+                    ) : (
+                      <FormSection title="Nuevo conteo físico" icon={ClipboardList} density="compact" headingLevel={2} description="Si el saldo cambia durante el conteo, inicia uno nuevo.">
+                        <fieldset disabled={governanceLocked} className="grid min-w-0 gap-3">
+                          <Input label="Nombre del conteo" value={countName} onChange={(event) => setCountName(event.target.value)} />
+                          {branchId === null && (
+                            <Select label="Sucursal" value={countBranchId} onChange={(event) => setCountBranchId(event.target.value)}>
+                              <SelectOption value="" disabled>Selecciona sucursal</SelectOption>
+                              {branches.map((branch) => <SelectOption key={branch.id} value={branch.id}>{branch.name}</SelectOption>)}
+                            </Select>
+                          )}
+                          <Button className="w-fit" isLoading={governanceSaving} onClick={() => void startCount()}>Iniciar conteo</Button>
+                        </fieldset>
+                      </FormSection>
+                    )
+                  ) : governanceSection === 'transfers' && activeTransfer ? (
+                    <FormSection
+                      title={activeTransfer.transferNumber}
+                      description={`${activeTransfer.sourceBranch?.name ?? 'Origen'} → ${activeTransfer.destinationBranch?.name ?? 'Destino'}`}
+                      icon={ArrowLeftRight}
+                      density="compact"
+                      headingLevel={2}
+                    >
+                      {transferBadge(activeTransfer)}
+                      {activeTransfer.notes && <p className="mt-2 wrap-anywhere text-sm text-ink-muted">{activeTransfer.notes}</p>}
+                      <ul className="mt-3 divide-y divide-line rounded-field border border-line">
+                        {activeTransfer.items.map((line) => (
+                          <li key={line.id} className="flex flex-wrap items-baseline justify-between gap-2 p-3 text-sm">
+                            <span className="min-w-0 wrap-anywhere font-bold text-ink">{line.item?.name ?? `Insumo #${line.inventoryItemId}`}</span>
+                            <span className="text-ink-muted">{formatQuantity(line.quantityRequested)} {line.item?.unit}</span>
+                          </li>
+                        ))}
+                      </ul>
+                      {canManage && <div className="mt-3 flex flex-wrap gap-2">
+                        {activeTransfer.status === 'REQUESTED' && <Button size="sm" variant="outline" disabled={governanceLocked} onClick={() => void updateTransferStatus(activeTransfer.id, 'approve')}>Aprobar</Button>}
+                        {['REQUESTED', 'APPROVED'].includes(activeTransfer.status) && <Button size="sm" variant="outline" disabled={governanceLocked} onClick={() => void updateTransferStatus(activeTransfer.id, 'ship')}>Despachar</Button>}
+                        {activeTransfer.status === 'IN_TRANSIT' && <Button size="sm" disabled={governanceLocked} onClick={() => void updateTransferStatus(activeTransfer.id, 'receive')}>Recibir</Button>}
+                      </div>}
+                    </FormSection>
+                  ) : governanceSection === 'counts' && activeCount ? (
+                    <FormSection
+                      title={activeCount.name}
+                      description={`${activeCount.branch?.name ?? 'Sucursal'} · ${new Date(activeCount.startedAt).toLocaleString('es-PE')}`}
+                      icon={ClipboardList}
+                      density="compact"
+                      headingLevel={2}
+                    >
+                      {countBadge(activeCount)}
+                      <ul className="mt-3 divide-y divide-line rounded-field border border-line">
+                        {activeCount.items.map((item) => {
+                          const name = item.item?.name ?? `Insumo #${item.inventoryItemId}`;
+                          return <li key={item.id} className="grid min-w-0 grid-cols-1 items-center gap-2 p-3 @min-[420px]:grid-cols-[minmax(0,1fr)_8rem]">
+                            <div className="min-w-0">
+                              <p className="wrap-anywhere text-sm font-bold text-ink">{name}</p>
+                              <p className="text-xs text-ink-muted">Sistema: {formatQuantity(item.expectedOnHand)} {item.item?.unit}</p>
+                            </div>
+                            {activeCount.status === 'OPEN' && canManage ? (
+                              <input
+                                aria-label={`Conteo de ${name}`}
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                disabled={governanceSaving}
+                                defaultValue={item.countedOnHand ?? ''}
+                                className="min-h-11 w-full min-w-0 rounded-field border border-line px-3 py-2 text-right text-sm"
+                                onBlur={(event) => saveCountQuantity(activeCount.id, item, event.currentTarget)}
+                              />
+                            ) : (
+                              <p className="text-sm text-ink-muted">Contado: {item.countedOnHand === null ? 'Pendiente' : formatQuantity(item.countedOnHand)}</p>
+                            )}
+                          </li>;
+                        })}
+                      </ul>
+                      {canManage && <div className="mt-3 flex flex-wrap gap-2">
+                        {activeCount.status === 'OPEN' && <Button size="sm" disabled={governanceLocked} onClick={() => void updateCountStatus(activeCount.id, 'submit')}>Enviar a aprobación</Button>}
+                        {activeCount.status === 'SUBMITTED' && <Button size="sm" disabled={governanceLocked} onClick={() => void updateCountStatus(activeCount.id, 'approve')}>Aprobar y ajustar</Button>}
+                      </div>}
+                    </FormSection>
+                  ) : (
+                    <p role="status" className="rounded-card border border-line bg-surface p-4 text-sm text-ink-muted">
+                      {governanceLoading ? 'Cargando ficha…' : 'La ficha no está disponible en esta sucursal.'}
+                    </p>
+                  )}
                 </div>
               )}
             </div>
-          </div>
-        </Card>
-      )}
+          ) : currentTab === 'history' ? (
+            <FormSection title="Libro de movimientos" icon={History} density="compact" headingLevel={2} className="min-w-0">
+              <div className="mb-4 grid min-w-0 gap-3">
+                <p className="text-sm text-ink-muted">{branchId === null ? 'Movimientos consolidados de todas las sucursales.' : 'Movimientos de la sucursal seleccionada.'}</p>
+                <div className="grid min-w-0 items-end gap-3 @min-[480px]:grid-cols-2 @min-[830px]:grid-cols-4">
+                  <Select label="Insumo" value={historyItemId ?? ''} wrapValue onChange={(event) => setHistoryItemId(event.target.value ? Number(event.target.value) : null)}>
+                    <SelectOption value="">Todos</SelectOption>{stock.map((row) => <SelectOption key={row.inventoryItemId} value={row.inventoryItemId}>{row.name}</SelectOption>)}
+                  </Select>
+                  <Select label="Tipo" value={historyType} onChange={(event) => setHistoryType(event.target.value)}>
+                    <SelectOption value="">Todos</SelectOption>
+                    {Object.entries(movementLabels).map(([value, label]) => <SelectOption key={value} value={value}>{label}</SelectOption>)}
+                  </Select>
+                  <Input label="Desde" type="date" value={historyFrom} onChange={(event) => setHistoryFrom(event.target.value)} />
+                  <Input label="Hasta" type="date" value={historyTo} onChange={(event) => setHistoryTo(event.target.value)} />
+                </div>
+                <Button size="sm" className="justify-self-start" variant="outline" disabled={!movements.length} onClick={exportMovements}>Exportar CSV</Button>
+              </div>
+              {movementError ? (
+                <LoadError title="No pudimos cargar los movimientos" message={movementError} onRetry={() => void loadMovements()} />
+              ) : movementLoading ? (
+                <p className="p-4 text-sm text-ink-muted">Cargando movimientos…</p>
+              ) : movements.length === 0 ? (
+                <p className="rounded-card border border-line bg-surface-muted p-3 text-sm text-ink-muted">Todavía no hay movimientos con estos filtros.</p>
+              ) : (
+                <div className="overflow-x-auto rounded-card border border-line">
+                  <Table framed={false} className="min-w-[740px]" caption="Movimientos del inventario">
+                    <Thead><Tr><Th>Fecha y operación</Th><Th>Insumo</Th><Th align="right">Movimiento</Th><Th align="right">Saldo posterior</Th><Th>Motivo o referencia</Th></Tr></Thead>
+                    <Tbody>
+                      {movements.map((row) => (
+                        <Tr key={row.id}>
+                          <Td>
+                            <p className="font-bold">{movementLabels[row.type]}</p>
+                            <p className="text-xs text-ink-muted">{new Date(row.createdAt).toLocaleString('es-PE')}</p>
+                            <p className="text-xs text-ink-muted">{row.actorName ? `Responsable: ${row.actorName}` : row.type === 'RESERVE' || row.type === 'RELEASE' ? 'Automático por pedido' : 'Responsable no registrado'}</p>
+                          </Td>
+                          <Td className="font-medium">{row.itemName}</Td>
+                          <Td align="right" className="font-bold tabular-nums">
+                            {row.type === 'RESERVE' ? 'Reserva +' : row.type === 'RELEASE' ? 'Liberación −' : row.type === 'PURCHASE' || row.type === 'ADJUSTMENT' && row.quantity > 0 ? '+' : '−'}{formatQuantity(Math.abs(row.quantity))} {row.unit}
+                          </Td>
+                          <Td align="right" className="tabular-nums">
+                            <strong>{formatQuantity(row.onHandAfter)} {row.unit}</strong>
+                            <p className="text-xs text-ink-muted">{formatQuantity(row.reservedAfter)} reservados</p>
+                          </Td>
+                          <Td className="text-ink-muted">{row.reason || (row.purchaseOrderId ? `Compra #${row.purchaseOrderId}` : row.orderId ? `Pedido #${row.orderId}` : 'Movimiento del sistema')}{row.lotId && <p className="text-xs">Lote #{row.lotId}</p>}</Td>
+                        </Tr>
+                      ))}
+                    </Tbody>
+                  </Table>
+                </div>
+              )}
+              <WasteHelp context="inventory" className="mt-4" />
+            </FormSection>
+          ) : null}
 
-      {/* El fallo se ramifica ANTES de mirar la longitud de la lista: una tabla
-          vacia con "no hay insumos" es una respuesta que nadie dio. */}
-      {branchesError ? (
-        <LoadError
-          title="No pudimos cargar las cocinas"
-          message={branchesError}
-          onRetry={() => void reloadBranches()}
-          className="mt-5"
-        />
-      ) : error && !data ? (
-        <LoadError
-          title="No pudimos cargar el inventario"
-          message={error}
-          onRetry={refresh}
-          className="mt-5"
-        />
-      ) : tab === 'transfers' ? (
-        <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
-          <Card className="border-line bg-white p-5 shadow-e1">
-            <h2 className="text-lg font-black text-ink">Transferir stock entre sucursales</h2>
-            <p className="mt-1 text-sm leading-6 text-ink-muted">La salida se descuenta al despachar y la entrada se registra al recibir. Cada etapa queda en el libro de movimientos.</p>
-            <div className="mt-4 grid gap-3">
-              <Select label="Sucursal de origen" value={transferForm.sourceBranchId} onChange={(event) => setTransferForm((current) => ({ ...current, sourceBranchId: event.target.value }))}>
-                <SelectOption value="" disabled>Selecciona origen</SelectOption>{branches.map((branch) => <SelectOption key={branch.id} value={branch.id}>{branch.name}</SelectOption>)}
-              </Select>
-              <Select label="Sucursal de destino" value={transferForm.destinationBranchId} onChange={(event) => setTransferForm((current) => ({ ...current, destinationBranchId: event.target.value }))}>
-                <SelectOption value="" disabled>Selecciona destino</SelectOption>{branches.map((branch) => <SelectOption key={branch.id} value={branch.id}>{branch.name}</SelectOption>)}
-              </Select>
-              <Select label="Insumo" value={transferForm.inventoryItemId} onChange={(event) => setTransferForm((current) => ({ ...current, inventoryItemId: event.target.value }))}>
-                <SelectOption value="" disabled>Selecciona insumo</SelectOption>{stock.map((row) => <SelectOption key={row.inventoryItemId} value={row.inventoryItemId}>{row.name} · {row.unit}</SelectOption>)}
-              </Select>
-              <Input label="Cantidad" type="number" min="0.01" step="0.01" value={transferForm.quantity} onChange={(event) => setTransferForm((current) => ({ ...current, quantity: event.target.value }))} />
-              <Input label="Nota" value={transferForm.notes} onChange={(event) => setTransferForm((current) => ({ ...current, notes: event.target.value }))} placeholder="Motivo o referencia" />
-              <Button disabled={!canManage || governanceLoading} isLoading={governanceLoading} onClick={() => void submitTransfer()}>Solicitar transferencia</Button>
+          {canManage && !branchesError && (
+            <div hidden={currentTab !== 'management'}>
+              <FormSection title="Gestión de insumos" icon={Settings2} density="compact" headingLevel={2}>
+                {!branchId && <p className="mb-3 text-sm text-ink-muted">Selecciona una sucursal para registrar, habilitar o producir existencias.</p>}
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" leftIcon={<Plus aria-hidden="true" className="size-4" />} disabled={!branchId} onClick={() => setCreateOpen(true)}>Nuevo insumo</Button>
+                  <Button size="sm" variant="outline" disabled={!branchId} onClick={openMaster}>Maestro de insumos</Button>
+                  <StockProduction key={branchId ?? 'all'} branchId={branchId} stock={stock} onSaved={refresh} initialOutputId={Number(searchParams.get('producir')) || 0} />
+                </div>
+              </FormSection>
             </div>
-          </Card>
-          <Card className="overflow-hidden border-line bg-white shadow-e1">
-            <div className="flex items-center justify-between border-b border-line p-5"><div><h2 className="text-lg font-black text-ink">Transferencias recientes</h2><p className="mt-1 text-sm text-ink-muted">El stock en tránsito no aparece como disponible en ninguna sucursal.</p></div><Button size="sm" variant="outline" onClick={() => void loadGovernance()}>Actualizar</Button></div>
-            {governanceLoading ? <p className="p-8 text-center text-sm text-ink-muted">Cargando transferencias…</p> : transfers.length === 0 ? <p className="p-8 text-center text-sm text-ink-muted">Todavía no hay transferencias.</p> : <div className="divide-y divide-line">{transfers.map((transfer) => <div key={transfer.id} className="p-5"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-bold text-ink">{transfer.transferNumber}</p><p className="mt-1 text-sm text-ink-muted">{transfer.sourceBranch?.name ?? 'Origen'} → {transfer.destinationBranch?.name ?? 'Destino'}</p></div><Badge variant={transfer.status === 'RECEIVED' ? 'success' : transfer.status === 'CANCELLED' ? 'danger' : 'warning'}>{transfer.status === 'IN_TRANSIT' ? 'En tránsito' : transfer.status === 'REQUESTED' ? 'Solicitada' : transfer.status === 'APPROVED' ? 'Aprobada' : transfer.status === 'RECEIVED' ? 'Recibida' : 'Cancelada'}</Badge></div><p className="mt-2 text-xs text-ink-muted">{transfer.items.map((line) => `${line.item?.name ?? `#${line.inventoryItemId}`} · ${formatQuantity(line.quantityRequested)} ${line.item?.unit ?? ''}`).join(' · ')}</p><div className="mt-3 flex flex-wrap gap-2">{canManage && transfer.status === 'REQUESTED' && <Button size="sm" variant="outline" onClick={() => void adminApi.transitionInventoryTransfer(transfer.id, 'approve').then(loadGovernance).catch((cause) => toast.error(getApiErrorMessage(cause)))}>Aprobar</Button>}{canManage && ['REQUESTED', 'APPROVED'].includes(transfer.status) && <Button size="sm" variant="outline" onClick={() => void adminApi.transitionInventoryTransfer(transfer.id, 'ship').then(loadGovernance).catch((cause) => toast.error(getApiErrorMessage(cause)))}>Despachar</Button>}{canManage && transfer.status === 'IN_TRANSIT' && <Button size="sm" onClick={() => void adminApi.transitionInventoryTransfer(transfer.id, 'receive').then(loadGovernance).catch((cause) => toast.error(getApiErrorMessage(cause)))}>Recibir</Button>}</div></div>)}</div>}
-          </Card>
+          )}
         </div>
-      ) : tab === 'counts' ? (
-        <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
-          <Card className="border-line bg-white p-5 shadow-e1"><h2 className="text-lg font-black text-ink">Nuevo conteo físico</h2><p className="mt-1 text-sm leading-6 text-ink-muted">Se toma una fotografía del saldo actual. Si cambia mientras cuentas, el sistema exigirá iniciar otro conteo.</p><div className="mt-4 grid gap-3"><Input label="Nombre del conteo" value={countName} onChange={(event) => setCountName(event.target.value)} />{branchId === null && <Select label="Sucursal" value={transferForm.sourceBranchId} onChange={(event) => setTransferForm((current) => ({ ...current, sourceBranchId: event.target.value }))}><SelectOption value="" disabled>Selecciona sucursal</SelectOption>{branches.map((branch) => <SelectOption key={branch.id} value={branch.id}>{branch.name}</SelectOption>)}</Select>}<Button disabled={!canManage || governanceLoading} onClick={() => void startCount()}>Iniciar conteo</Button></div></Card>
-          <div className="grid gap-4">{governanceLoading ? <Card className="p-8 text-center text-sm text-ink-muted">Cargando conteos…</Card> : counts.length === 0 ? <Card className="p-8 text-center text-sm text-ink-muted">Todavía no hay sesiones de conteo.</Card> : counts.map((count) => <Card key={count.id} className="border-line bg-white p-5 shadow-e1"><div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-black text-ink">{count.name}</h3><p className="mt-1 text-sm text-ink-muted">{count.branch?.name ?? 'Sucursal'} · {new Date(count.startedAt).toLocaleString('es-PE')}</p></div><Badge variant={count.status === 'APPROVED' ? 'success' : count.status === 'CANCELLED' ? 'danger' : 'warning'}>{count.status === 'OPEN' ? 'Abierto' : count.status === 'SUBMITTED' ? 'Pendiente de aprobación' : count.status === 'APPROVED' ? 'Aprobado' : 'Cancelado'}</Badge></div>{count.status === 'OPEN' && <div className="mt-4 grid gap-2">{count.items.map((item) => <div key={item.id} className="grid grid-cols-[minmax(0,1fr)_110px] items-center gap-3 rounded-lg border border-line p-3"><div><p className="text-sm font-bold text-ink">{item.item?.name ?? `Insumo #${item.inventoryItemId}`}</p><p className="text-xs text-ink-muted">Sistema: {formatQuantity(item.expectedOnHand)} {item.item?.unit ?? ''}</p></div><input aria-label={`Conteo de ${item.item?.name ?? item.inventoryItemId}`} type="number" min="0" step="0.01" defaultValue={item.countedOnHand ?? ''} className="rounded-lg border border-line px-3 py-2 text-right text-sm" onBlur={(event) => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= 0) void adminApi.updateInventoryCountItem(count.id, item.id, value).then((updated) => setCounts((rows) => rows.map((row) => row.id === updated.id ? updated : row))).catch((cause) => toast.error(getApiErrorMessage(cause))); }} /></div>)}</div>}<div className="mt-4 flex flex-wrap gap-2">{canManage && count.status === 'OPEN' && <Button size="sm" onClick={() => void adminApi.transitionInventoryCount(count.id, 'submit').then((updated) => setCounts((rows) => rows.map((row) => row.id === updated.id ? updated : row))).catch((cause) => toast.error(getApiErrorMessage(cause)))}>Enviar a aprobación</Button>}{canManage && count.status === 'SUBMITTED' && <Button size="sm" onClick={() => void adminApi.transitionInventoryCount(count.id, 'approve').then((updated) => setCounts((rows) => rows.map((row) => row.id === updated.id ? updated : row))).catch((cause) => toast.error(getApiErrorMessage(cause)))}>Aprobar y ajustar</Button>}</div></Card>)}</div>
-        </div>
-      ) : tab === 'history' ? (
-        <Card className="mt-5 overflow-hidden border-line bg-white shadow-e1">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line p-5">
-            <div><h2 className="text-lg font-black text-ink">Libro de movimientos</h2><p className="mt-1 text-sm text-ink-muted">{branchId === null ? 'Movimientos consolidados de todas las sucursales.' : 'Últimos movimientos de esta cocina.'} Reservar o liberar cambia el disponible sin sacar stock; consumir, mermar o recibir cambia la cantidad registrada. Cada registro conserva el saldo posterior, motivo y responsable cuando corresponde.</p></div>
-            <Button size="sm" variant="outline" disabled={!movements.length} onClick={exportMovements}>Exportar CSV</Button>
-            <div className="flex flex-wrap items-center gap-2"><label className="text-xs font-bold text-ink-muted">Insumo<select className="ml-2 rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink" value={historyItemId ?? ''} onChange={(event) => setHistoryItemId(event.target.value ? Number(event.target.value) : null)}><option value="">Todos</option>{stock.map((row) => <option key={row.inventoryItemId} value={row.inventoryItemId}>{row.name}</option>)}</select></label><label className="text-xs font-bold text-ink-muted">Tipo<select className="ml-2 rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink" value={historyType} onChange={(event) => setHistoryType(event.target.value)}><option value="">Todos</option><option value="PURCHASE">Entradas</option><option value="WASTE">Mermas</option><option value="ADJUSTMENT">Ajustes</option><option value="RESERVE">Reservas</option><option value="RELEASE">Liberaciones</option><option value="CONSUME">Consumos</option><option value="TRANSFER_OUT">Transferencias salida</option><option value="TRANSFER_IN">Transferencias entrada</option></select></label><label className="text-xs font-bold text-ink-muted">Desde<input type="date" className="ml-2 rounded-lg border border-line px-2 py-2 text-sm text-ink" value={historyFrom} onChange={(event) => setHistoryFrom(event.target.value)} /></label><label className="text-xs font-bold text-ink-muted">Hasta<input type="date" className="ml-2 rounded-lg border border-line px-2 py-2 text-sm text-ink" value={historyTo} onChange={(event) => setHistoryTo(event.target.value)} /></label></div>
-          </div>
-          {movementError ? <LoadError className="m-5" title="No pudimos cargar los movimientos" message={movementError} onRetry={() => void loadMovements()} /> : movementLoading ? <p className="p-8 text-center text-sm text-ink-muted">Cargando movimientos…</p> : movements.length === 0 ? <div className="px-6 py-14 text-center"><History className="mx-auto size-9 text-brand-300" /><p className="mt-3 font-bold text-ink">Todavía no hay movimientos</p><p className="mt-1 text-sm text-ink-muted">Al registrar stock inicial, compras, reservas o consumo aparecerán aquí.</p></div> : <div className="overflow-x-auto"><table className="w-full min-w-[740px] text-left text-sm"><thead className="bg-surface-muted text-xs font-bold uppercase tracking-wide text-ink-muted"><tr><th className="px-5 py-3">Fecha y operación</th><th className="px-5 py-3">Insumo</th><th className="px-5 py-3 text-right">Movimiento</th><th className="px-5 py-3 text-right">Saldo posterior</th><th className="px-5 py-3">Motivo / referencia</th></tr></thead><tbody>{movements.map((row) => <tr key={row.id} className="border-t border-line"><td className="px-5 py-4"><p className="font-bold text-ink">{movementLabels[row.type]}</p><p className="mt-1 text-xs text-ink-muted">{new Date(row.createdAt).toLocaleString('es-PE')}</p><p className="mt-1 text-xs text-ink-muted">{row.actorName ? `Responsable: ${row.actorName}` : row.type === 'RESERVE' || row.type === 'RELEASE' ? 'Automático por pedido' : 'Responsable no registrado'}</p></td><td className="px-5 py-4 font-medium text-ink">{row.itemName}</td><td className="px-5 py-4 text-right font-bold tabular-nums">{row.type === 'RESERVE' ? 'Reserva +' : row.type === 'RELEASE' ? 'Liberación −' : row.type === 'PURCHASE' || row.type === 'ADJUSTMENT' && row.quantity > 0 ? '+' : '−'}{formatQuantity(Math.abs(row.quantity))} {row.unit}</td><td className="px-5 py-4 text-right tabular-nums"><strong>{formatQuantity(row.onHandAfter)} {row.unit}</strong><span className="block text-xs text-ink-muted">{formatQuantity(row.reservedAfter)} reservados</span></td><td className="px-5 py-4 text-ink-muted">{row.reason || (row.purchaseOrderId ? `Compra #${row.purchaseOrderId}` : row.orderId ? `Pedido #${row.orderId}` : 'Movimiento del sistema')}{row.lotId && <span className="block text-xs">Lote #{row.lotId}</span>}</td></tr>)}</tbody></table></div>}
-        </Card>
-      ) : stock.length === 0 ? (
-        <Card className="mt-5 border-dashed border-brand-200 bg-white px-6 py-14 text-center shadow-e1"><span className="mx-auto grid size-16 place-items-center rounded-2xl bg-brand-50 text-brand-700"><PackagePlus className="size-8" /></span><h2 className="mt-5 text-xl font-black text-ink">Empieza por tu primer insumo</h2><p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-ink-muted">Registra ingredientes y materiales con su unidad, costo y stock mínimo. Después crea una orden de compra para recibir lotes con trazabilidad.</p><div className="mt-6 flex flex-wrap justify-center gap-2">{canManage && <Button onClick={() => setCreateOpen(true)} leftIcon={<Plus className="size-4" />}>Crear primer insumo</Button>}{canProcure && <Link to={ROUTES.adminProcurement} className="inline-flex items-center rounded-lg border border-line px-4 py-2 text-sm font-bold text-ink hover:bg-surface-muted">Ir a compras</Link>}</div></Card>
-      ) : (
-      <div className="mt-5">
-        <div className="hidden md:block">
-        <Table className="min-w-[950px]" caption="Stock por insumo de la cocina seleccionada">
-          <Thead>
-            <Tr>
-              <Th>Insumo</Th>
-              <Th align="right">Registrado</Th>
-              <Th align="right">Reservado</Th>
-              <Th align="right">Disponible</Th>
-              <Th align="right">Costo / valor</Th>
-              <Th>Estado y cobertura</Th>
-              <Th align="right"><span className="sr-only">Acciones</span></Th>
-            </Tr>
-          </Thead>
-
-          <Tbody>
-            {pagedStock.map((row) => (
-              <Tr
-                key={row.inventoryItemId}
-                className={cn(
-                  row.stockStatus === 'OUT' && 'bg-red-50',
-                  row.stockStatus === 'CRITICAL' && 'bg-red-50/60',
-                  row.stockStatus === 'LOW' && 'bg-amber-50/50',
-                )}
-              >
-                <Td>
-                  <div className="flex items-start gap-3">
-                    <span className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-lg bg-brand-50 text-brand-600">{row.imageUrl ? <img src={row.imageUrl} alt="" className="size-full object-cover" /> : <Package className="size-5" />}</span>
-                    <div className="min-w-0"><p className="font-bold text-ink">{row.name}</p>
-                      <p className="mt-0.5 text-xs text-ink-muted">{row.code} · {row.unit}</p>
-                      <p className="mt-1 text-[10px] font-semibold text-ink-muted">{row.itemType === 'FINISHED_PRODUCT' ? 'Producto terminado' : 'Insumo de elaboración'}</p><p className={cn('mt-1 text-[11px] font-semibold', row.allergens === null ? 'text-amber-800' : 'text-brand-700')}>{row.allergens === null ? 'Alérgenos pendientes' : row.allergens.length ? `${row.allergens.length} alérgeno(s) registrados` : 'Alérgenos revisados: ninguno'}</p>
-                      {row.usedInCake && <p className="mt-0.5 text-[11px] text-ink-muted">Usado en tortas</p>}
-                      {row.allergens === null && canManage && <button type="button" className="mt-1 text-xs font-bold text-brand-700 underline" onClick={() => openEdit(row)}>Clasificar alérgenos</button>}
-                      {row.impactedOptions.length > 0 && <p className="mt-0.5 max-w-56 text-[11px] text-ink-muted">Impacta: {row.impactedOptions.join(', ')}</p>}
-                      {row.isLow && row.suggestedSubstitutes.length > 0 && <p className="mt-1 max-w-56 text-[11px] font-semibold text-brand-700">Alternativas: {row.suggestedSubstitutes.join(', ')}</p>}
-                    </div>
-                  </div>
-                </Td>
-                <Td align="right" className="text-ink-muted">
-                  {formatQuantity(row.onHand)} {row.unit}
-                </Td>
-                <Td align="right" className="text-ink-muted">{formatQuantity(row.reserved)}</Td>
-                <Td
-                  align="right"
-                  className={cn(
-                    'font-semibold',
-                    row.isLow ? 'text-red-600' : 'text-ink',
-                  )}
-                >
-                  {formatQuantity(row.available)}
-                </Td>
-                <Td align="right"><p className="font-semibold tabular-nums">S/ {row.stockValue.toFixed(2)}</p><p className="whitespace-nowrap text-xs text-ink-muted">{row.averageUnitCost > 0 ? 'Prom.' : row.unitCost > 0 ? 'Ref.' : 'Sin costo'} {row.averageUnitCost > 0 || row.unitCost > 0 ? `S/ ${(row.averageUnitCost > 0 ? row.averageUnitCost : row.unitCost).toFixed(4)} / ${row.unit}` : ''}</p></Td>
-                <Td>
-                  <div className="flex items-center justify-between gap-2">
-                    <Badge variant={STOCK_STATUS[row.stockStatus].badge}>{STOCK_STATUS[row.stockStatus].label}</Badge>
-                    <span className="text-[11px] text-ink-muted">
-                      {row.daysRemaining === null ? 'Sin consumo reciente' : `≈ ${formatQuantity(row.daysRemaining)} días`}
-                    </span>
-                  </div>
-                  <div className="mt-2 h-1.5 overflow-hidden rounded-pill bg-surface-muted">
-                    <div
-                      className={cn('h-full rounded-pill', STOCK_STATUS[row.stockStatus].bar)}
-                      style={{ width: `${Math.min(100, row.targetLevel > 0 ? Math.max(3, (Math.max(0, row.available) / row.targetLevel) * 100) : 100)}%` }}
-                    />
-                  </div>
-                  <p className="mt-1 text-[11px] text-ink-muted">Mín. {formatQuantity(row.minLevel)} · objetivo {formatQuantity(row.targetLevel)} {row.unit}</p>
-                </Td>
-                <Td align="right">
-                  <div className="flex items-center justify-end gap-1 whitespace-nowrap">
-                    {row.isLow && canProcure && branchId
-                      ? <Link to={purchaseLink(row)} className="rounded-lg bg-brand-700 px-3 py-2 text-xs font-bold text-white hover:bg-brand-800">Preparar compra</Link>
-                      : canManage && branchId
-                        ? <Button size="sm" variant="outline" onClick={() => openMovement(row)}>Movimiento</Button>
-                        : <Button size="sm" variant="outline" onClick={() => showHistory(row)}>Historial</Button>}
-                    {(canManage || row.isLow && canProcure) && <Button size="sm" variant="ghost" aria-label={`Más acciones para ${row.name}`} onClick={(event) => { setActionRow(row); setActionAnchor(event.currentTarget); }}><MoreHorizontal className="size-4" /></Button>}
-                  </div>
-                </Td>
-              </Tr>
-            ))}
-            {visibleStock.length === 0 && (
-              <Tr>
-                {/* La fila vacía ocupa también la columna de acciones. */}
-                <Td colSpan={7} align="center" className="py-10 text-ink-muted">
-                  No hay insumos que coincidan con los filtros. <button type="button" className="font-bold text-brand-700 underline" onClick={() => { setStockQuery(''); setFilter('ALL'); }}>Limpiar filtros</button>
-                </Td>
-              </Tr>
-            )}
-          </Tbody>
-        </Table>
-        </div>
-
-        <div className="grid gap-3 md:hidden" aria-label="Stock por insumo de la cocina seleccionada">
-          {pagedStock.map((row) => (
-            <Card key={row.inventoryItemId} className={cn('p-4', row.isLow && 'border-red-200 bg-red-50/45')}>
-              <div className="flex min-w-0 items-start justify-between gap-3">
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-lg bg-brand-50 text-brand-600">{row.imageUrl ? <img src={row.imageUrl} alt="" className="size-full object-cover" /> : <Package className="size-5" />}</span>
-                  <div className="min-w-0"><p className="font-bold text-ink">{row.name}</p>
-                    <p className="mt-0.5 text-xs text-ink-muted">{row.code} · {row.unit}</p>
-                    <p className="mt-1 text-[10px] font-semibold text-ink-muted">{row.itemType === 'FINISHED_PRODUCT' ? 'Producto terminado' : 'Insumo de elaboración'}</p><p className={cn('mt-1 text-[11px] font-semibold', row.allergens === null ? 'text-amber-800' : 'text-brand-700')}>{row.allergens === null ? 'Alérgenos pendientes' : row.allergens.length ? `${row.allergens.length} alérgeno(s) registrados` : 'Alérgenos revisados: ninguno'}</p>
-                    {row.usedInCake && <p className="mt-0.5 text-[11px] text-ink-muted">Usado en tortas</p>}
-                  </div>
-                </div>
-                <Badge variant={STOCK_STATUS[row.stockStatus].badge}>{STOCK_STATUS[row.stockStatus].label}</Badge>
-              </div>
-
-              <div className="mt-4 grid grid-cols-3 divide-x divide-line rounded-card border border-line bg-white py-3 text-center">
-                <div className="px-2"><p className="text-[10px] font-bold uppercase tracking-wide text-ink-muted">Registrado</p><p className="mt-1 font-extrabold text-ink">{formatQuantity(row.onHand)}</p></div>
-                <div className="px-2"><p className="text-[10px] font-bold uppercase tracking-wide text-ink-muted">Reservado</p><p className="mt-1 font-extrabold text-ink">{formatQuantity(row.reserved)}</p></div>
-                <div className="px-2"><p className="text-[10px] font-bold uppercase tracking-wide text-ink-muted">Disponible</p><p className={cn('mt-1 font-extrabold', row.isLow ? 'text-red-600' : 'text-brand-700')}>{formatQuantity(row.available)}</p></div>
-              </div>
-
-              <div className="mt-3 rounded-card bg-surface-muted p-3">
-                <div className="flex items-center justify-between gap-3 text-xs">
-                  <span className="text-ink-muted">Cobertura estimada</span>
-                  <b className={row.stockStatus === 'HEALTHY' ? 'text-brand-700' : 'text-red-700'}>{row.daysRemaining === null ? 'Sin consumo reciente' : `≈ ${formatQuantity(row.daysRemaining)} días`}</b>
-                </div>
-                <div className="mt-2 h-1.5 overflow-hidden rounded-pill bg-white">
-                  <div className={cn('h-full rounded-pill', STOCK_STATUS[row.stockStatus].bar)} style={{ width: `${Math.min(100, row.targetLevel > 0 ? Math.max(3, (Math.max(0, row.available) / row.targetLevel) * 100) : 100)}%` }} />
-                </div>
-                <p className="mt-2 text-[11px] text-ink-muted">Mínimo {formatQuantity(row.minLevel)} · objetivo {formatQuantity(row.targetLevel)} {row.unit}</p>
-              </div>
-              {row.impactedOptions.length > 0 && <p className="mt-2 text-xs leading-relaxed text-ink-muted"><b className="text-ink">Impacta:</b> {row.impactedOptions.join(', ')}</p>}
-              {row.isLow && row.suggestedSubstitutes.length > 0 && <p className="mt-2 text-xs font-semibold leading-relaxed text-brand-700">Alternativas: {row.suggestedSubstitutes.join(', ')}</p>}
-              {row.isLow && <p className="mt-3 rounded-field bg-red-100 px-3 py-2 text-xs font-bold text-red-800">Compra sugerida: {formatQuantity(row.suggestedPurchase)} {row.unit}. Revísala antes de pedir.</p>}
-              <p className="mt-3 text-xs text-ink-muted">Valor estimado: <strong>S/ {row.stockValue.toFixed(2)}</strong> · {row.averageUnitCost > 0 ? 'costo prom.' : 'costo ref.'} S/ {(row.averageUnitCost > 0 ? row.averageUnitCost : row.unitCost).toFixed(4)} / {row.unit}</p>
-              <div className="mt-4 flex flex-wrap gap-2">
-                {canManage && branchId && <Button size="sm" variant="outline" onClick={() => openMovement(row)}>Movimiento</Button>}
-                {canManage && branchId && <Button size="sm" variant="ghost" onClick={() => openEdit(row)}>Editar</Button>}
-                <Button size="sm" variant="ghost" onClick={() => { setHistoryItemId(row.inventoryItemId); setTab('history'); }}>Historial</Button>
-                {canManage && branchId && <Button size="sm" variant="ghost" className="text-red-700" onClick={() => void archiveItem(row)}>Archivar</Button>}
-                {row.isLow && canProcure && branchId && <Link to={purchaseLink(row)} className="rounded-lg bg-brand-700 px-3 py-2 text-xs font-bold text-white">Preparar compra</Link>}
-              </div>
-            </Card>
-          ))}
-          {visibleStock.length === 0 && <Card className="border-dashed p-8 text-center text-sm text-ink-muted">No hay insumos que coincidan con los filtros. <button type="button" className="font-bold text-brand-700 underline" onClick={() => { setStockQuery(''); setFilter('ALL'); }}>Limpiar filtros</button></Card>}
-        </div>
-
-        {visibleStock.length > 0 && inventoryTotalPages > 1 && (
-          <div className="mt-5 flex flex-col items-center justify-between gap-3 rounded-card border border-line bg-white p-4 shadow-e1 sm:flex-row">
-            <p className="text-xs text-ink-muted">Mostrando {inventoryStart}–{inventoryEnd} de {visibleStock.length} insumos</p>
-            <Pagination page={inventoryPage} totalPages={inventoryTotalPages} onChange={setInventoryPage} />
-          </div>
-        )}
-      </div>
-      )}
+      </ResponsiveSectionNav>
 
       <Menu anchorEl={actionAnchor} open={Boolean(actionAnchor)} onClose={closeActions}>
         {canManage && branchId && <MenuItem onClick={() => { if (actionRow) openMovement(actionRow); closeActions(); }}>Registrar movimiento</MenuItem>}
@@ -938,111 +1299,137 @@ const InventoryPage = () => {
         isOpen={selected !== null}
         onClose={() => { if (!isSaving) closeModal(); }}
         title={`Movimiento de ${selected?.name ?? ''}`}
-        description="Registra un conteo, una merma o una entrada excepcional en la cocina seleccionada."
+        description="Actualiza las existencias de este artículo. Revisa el resultado antes de guardar."
         icon={RefreshCw}
         eyebrow="Control de existencias"
-        tone={selected?.isLow ? 'danger' : 'brand'}
+        maxWidth="lg"
+        fullScreenAt="md"
         disableBackdropClose
-        headerAside={selected && (
-          <div className="hidden items-center gap-3 rounded-card border border-white/70 bg-white/75 px-3 py-2 shadow-e1 backdrop-blur-sm sm:flex">
-            <div className="text-right">
-              <p className="text-[10px] font-bold uppercase tracking-[.08em] text-ink-muted">Disponible ahora</p>
-              <p className={cn('text-lg font-black leading-tight', selected.isLow ? 'text-red-700' : 'text-brand-800')}>
-                {formatQuantity(selected.available)} <span className="text-xs font-bold">{selected.unit}</span>
-              </p>
-            </div>
-            <Badge variant={STOCK_STATUS[selected.stockStatus].badge}>{STOCK_STATUS[selected.stockStatus].label}</Badge>
-          </div>
-        )}
         actions={
           <>
             <Button variant="outline" disabled={isSaving} onClick={closeModal}>Cancelar</Button>
-            <Button isLoading={isSaving} disabled={!canSubmitMovement} onClick={() => void handleSave()}>Registrar movimiento</Button>
+            <Button isLoading={isSaving} disabled={!canSubmitMovement || isSaving} onClick={() => void handleSave()}>{movementAction}</Button>
           </>
         }
       >
-        <div className="grid gap-4">
-          <div className="grid grid-cols-3 divide-x divide-line rounded-card border border-line bg-surface-muted/55 py-3 text-center">
-            <div className="px-2"><p className="text-[10px] font-bold uppercase tracking-wide text-ink-muted">Registrado</p><b className="mt-1 block text-sm text-ink">{formatQuantity(selected?.onHand ?? 0)} {selected?.unit}</b></div>
-            <div className="px-2"><p className="text-[10px] font-bold uppercase tracking-wide text-ink-muted">Reservado</p><b className="mt-1 block text-sm text-ink">{formatQuantity(selected?.reserved ?? 0)} {selected?.unit}</b></div>
-            <div className="px-2"><p className="text-[10px] font-bold uppercase tracking-wide text-ink-muted">Disponible</p><b className="mt-1 block text-sm text-ink">{formatQuantity(selected?.available ?? 0)} {selected?.unit}</b></div>
-          </div>
-          <p className="text-xs leading-5 text-ink-muted">Estas cifras son las que Misky Challay tiene guardadas para esta cocina, antes de hacer un nuevo conteo. Disponible = registrado − reservado.</p>
-          <EffectNote>
-            {type === 'ADJUSTMENT' && <>El insumo ya existe en Inventario. Aquí corriges su cantidad: el sistema tiene registrados <strong>{formatQuantity(selected?.onHand ?? 0)} {selected?.unit}</strong>, pero todavía no sabe cuánto encontraste al contar. Escribe abajo el total real; guardará solo la diferencia. Por ejemplo, si marca 3.5 kg y encuentras 3 kg, descontará 0.5 kg. Si falta stock, descontará de los lotes existentes; si sobra, lo sumará sin crear compra ni lote. Las reservas se mantienen.</>}
-            {type === 'WASTE' && <>Resta unidades dañadas o vencidas solo del stock disponible. Conserva las reservas y registra la pérdida en el historial; los lotes existentes se descuentan por orden de salida.</>}
-            {type === 'PURCHASE' && <>Suma una entrada excepcional al stock y la valora con el costo de referencia. No crea proveedor, orden de compra ni lote. Para una compra trazable, usa <Link className="font-bold underline" to={ROUTES.adminProcurement}>Compras y proveedores</Link>.</>}
-          </EffectNote>
-            <Select
-              id="type"
-              label="Tipo"
-              value={type}
-              hint={MOVEMENTS.find((movement) => movement.value === type)?.hint}
-              onChange={(event) => {
-                setType(event.target.value as MovementType);
-                // La cifra cambia de significado (cantidad vs. stock contado):
-                // arrastrarla seria pedir un error de inventario.
-                setAmount('');
-              }}
-            >
-              {MOVEMENTS.map((movement) => (
-                <SelectOption key={movement.value} value={movement.value}>
-                  {movement.label}
-                </SelectOption>
-              ))}
-            </Select>
-
-          {type === 'ADJUSTMENT' ? (
-            <div className="grid gap-2">
-              <Input
-                label={`Cantidad contada en cocina (${selected?.unit ?? ''})`}
-                type="number"
-                min="0"
-                step="0.01"
-                value={amount}
-                onChange={(event) => setAmount(event.target.value)}
-                placeholder={selected ? formatQuantity(selected.onHand) : '0'}
-                hint="Escribe el total que acabas de contar, no cuánto falta o sobra. Si coincide con lo registrado, no se guarda ningún ajuste."
-              />
-
+        <Box className="grid min-w-0 gap-6" sx={{
+          '&& .MuiOutlinedInput-root:not(.MuiInputBase-multiline)': { minHeight: 52 },
+          '&& input.MuiInputBase-input': { py: '14px', fontSize: 16 },
+          '& .MuiInputBase-inputMultiline': { fontSize: 16 },
+          '& .MuiFormHelperText-root': { fontSize: 13, lineHeight: 1.6, mt: 1 },
+          '& .MuiFormControlLabel-root': { minWidth: 0, borderRadius: 'var(--radius-card)', p: 1.5 },
+          '& .MuiFormControlLabel-root .MuiTypography-body2': { fontSize: '14px !important' },
+          '& .MuiFormControlLabel-root .MuiTypography-caption': { fontSize: '13px !important', lineHeight: 1.6 },
+        }}>
+          <section aria-label="Existencias actuales" className="min-w-0 rounded-card border border-line bg-surface-muted/60 p-4 sm:p-5">
+            <div className="mb-4 flex min-w-0 items-start gap-2 text-sm text-ink-muted">
+              <Store className="mt-0.5 size-4 shrink-0 text-brand-700" aria-hidden="true" />
+              <p className="min-w-0 break-words">Sucursal: <strong className="text-ink">{createBranchName}</strong></p>
             </div>
-          ) : (
-            <Input
-              label={`${type === 'WASTE' ? 'Cantidad perdida' : 'Cantidad que ingresa manualmente'} (${selected?.unit ?? ''})`}
-              type="number"
-              min="0"
-              step="0.01"
-              value={amount}
-              onChange={(event) => setAmount(event.target.value)}
-              placeholder="0.5"
-            />
-          )}
+            <dl className="grid min-w-0 grid-cols-3 gap-2 sm:gap-4">
+              {[
+                { label: 'Registrado', value: selected?.onHand ?? 0 },
+                { label: 'Reservado', value: selected?.reserved ?? 0 },
+                { label: 'Disponible', value: selected?.available ?? 0 },
+              ].map(({ label, value }) => (
+                <div key={label} className="min-w-0 rounded-field bg-white p-2.5 sm:px-4 sm:py-3">
+                  <dt className="text-[12px] font-semibold text-ink-muted sm:text-[14px]">{label}</dt>
+                  <dd className="mt-1 break-words text-heading-xs font-extrabold tabular-nums text-ink sm:text-2xl">{formatQuantity(value)} <span className="text-[12px] font-medium text-ink-muted sm:text-[14px]">{selected?.unit}</span></dd>
+                </div>
+              ))}
+            </dl>
+          </section>
 
-          <Input
-            label="Motivo"
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-            maxLength={255}
-            hint="Obligatorio: explica qué ocurrió. Quedará en el historial junto con el responsable."
-            placeholder={type === 'ADJUSTMENT' ? 'Conteo físico del cierre' : type === 'WASTE' ? 'Insumo vencido o dañado' : 'Entrada excepcional de insumo'}
+          <RadioGroup
+            name="inventory-movement-type"
+            label="¿Qué necesitas registrar?"
+            value={type}
+            row
+            disabled={isSaving}
+            onChange={(value) => {
+              setType(value as MovementType);
+              // Contar el total y registrar una entrada o salida son cantidades distintas.
+              setAmount('');
+            }}
+            options={MOVEMENTS.map((movement) => ({ value: movement.value, label: movement.label, description: movement.hint }))}
           />
 
-          {movementAssessment.state === 'invalid' && <p role="alert" className="rounded-card border border-red-200 bg-red-50 px-3 py-2 text-sm font-semibold text-red-800">{movementAssessment.message}</p>}
-          {movementAssessment.state === 'valid' && selected && (
-            <div role="status" className={cn('rounded-card border p-4', movementAssessment.effect < 0 ? 'border-amber-200 bg-amber-50/70' : 'border-brand-200 bg-brand-50/70')}>
-              <p className="text-xs font-black uppercase tracking-wide text-ink-muted">Así quedará el inventario al guardar</p>
-              <p className="mt-1 text-sm text-ink-muted">{type === 'ADJUSTMENT' ? 'Diferencia del conteo' : type === 'WASTE' ? 'Merma registrada' : 'Entrada registrada'}: <strong className="text-ink">{movementAssessment.effect > 0 ? '+' : '−'}{formatQuantity(Math.abs(movementAssessment.effect))} {selected.unit}</strong></p>
-              <div className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
-                <div className="rounded-lg bg-white p-3"><p className="text-xs text-ink-muted">Cantidad registrada</p><b className="tabular-nums">{formatQuantity(selected.onHand)} → {formatQuantity(movementAssessment.nextOnHand)} {selected.unit}</b></div>
-                <div className="rounded-lg bg-white p-3"><p className="text-xs text-ink-muted">Reservado</p><b className="tabular-nums">{formatQuantity(selected.reserved)} {selected.unit}</b><span className="block text-xs text-ink-muted">Sin cambios</span></div>
-                <div className="rounded-lg bg-white p-3"><p className="text-xs text-ink-muted">Disponible</p><b className="tabular-nums">{formatQuantity(selected.available)} → {formatQuantity(movementAssessment.nextAvailable)} {selected.unit}</b></div>
+          <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+            <section aria-labelledby="movement-data-title" className="grid min-w-0 gap-5">
+              <div>
+                <h3 id="movement-data-title" className="text-heading-xs font-extrabold text-ink">Datos del movimiento</h3>
+                <p className="mt-1 text-sm leading-6 text-ink-muted">Indica la cantidad y deja una explicación para el historial.</p>
               </div>
-              {movementAssessment.nextAvailable <= selected.minLevel && <p className="mt-3 text-xs font-semibold text-amber-900">El disponible quedará en el mínimo o por debajo. El sistema mostrará una alerta de reposición.</p>}
-              {selected.impactedOptions.length > 0 && <p className="mt-2 text-xs text-ink-muted">Opciones que usan este insumo: {selected.impactedOptions.join(', ')}. Su disponibilidad se recalculará.</p>}
-            </div>
-          )}
+              <Input
+                id="inventory-movement-amount"
+                label={type === 'ADJUSTMENT' ? 'Total contado en cocina' : type === 'WASTE' ? 'Cantidad perdida' : 'Cantidad que ingresa'}
+                shrinkLabel
+                type="number"
+                min={type === 'ADJUSTMENT' ? '0' : '0.01'}
+                step="0.01"
+                value={amount}
+                disabled={isSaving}
+                required
+                onChange={(event) => setAmount(event.target.value)}
+                placeholder="Escribe la cantidad"
+                endAdornment={selected?.unit}
+                error={movementAssessment.state === 'invalid' ? movementAssessment.message : undefined}
+                hint={type === 'ADJUSTMENT' ? 'Escribe cuántas existencias encontraste en total. Calcularemos cuánto falta o sobra.' : type === 'WASTE' ? 'La merma es la cantidad que se perdió, no un porcentaje. Al guardar se descontará de las existencias disponibles.' : 'Escribe solo la cantidad nueva que estás ingresando. Se sumará al stock.'}
+              />
+              {type === 'WASTE' && <WasteHelp context="inventory" />}
+              <div className="min-w-0">
+                <Textarea
+                  id="inventory-movement-reason"
+                  label="Motivo del movimiento"
+                  shrinkLabel
+                  rows={3}
+                  value={reason}
+                  disabled={isSaving}
+                  required
+                  minLength={3}
+                  maxLength={255}
+                  onChange={(event) => setReason(event.target.value)}
+                  error={reason.length > 0 && reason.trim().length < 3 ? 'Escribe un motivo de al menos 3 caracteres.' : undefined}
+                  hint="Explica qué ocurrió. Se guardará con tu usuario para poder revisar el cambio después."
+                  placeholder={type === 'ADJUSTMENT' ? 'Ej.: diferencia encontrada en el conteo de cierre.' : type === 'WASTE' ? 'Ej.: unidades dañadas durante el almacenamiento.' : 'Ej.: ingreso excepcional autorizado por el encargado.'}
+                />
+                <p className="mt-1 text-right text-xs tabular-nums text-ink-muted">{reason.length}/255 caracteres</p>
+              </div>
+            </section>
 
-        </div>
+            <section aria-labelledby="movement-preview-title" className="min-w-0 rounded-card border border-line bg-surface-muted/60 p-4 sm:p-5">
+              <div className="flex items-start gap-2.5">
+                <Info className="mt-1 size-5 shrink-0 text-brand-700" aria-hidden="true" />
+                <div>
+                  <h3 id="movement-preview-title" className="text-heading-xs font-extrabold text-ink">Así quedará el inventario</h3>
+                  <p className="mt-1 text-sm leading-6 text-ink-muted">Revisa el efecto antes de guardar.</p>
+                </div>
+              </div>
+              <div role="status" aria-live="polite" className="mt-4 min-w-0">
+                {movementAssessment.state === 'valid' && selected ? <>
+                  <p className={cn('rounded-field border px-3 py-2.5 text-sm font-bold', movementAssessment.effect < 0 ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-brand-200 bg-brand-50 text-brand-900')}>
+                    Se {movementAssessment.effect < 0 ? 'restarán' : 'sumarán'} {formatQuantity(Math.abs(movementAssessment.effect))} {selected.unit}
+                  </p>
+                  <dl className="mt-4 grid gap-3 text-sm">
+                    <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-2 border-b border-line pb-3"><dt className="text-ink-muted">Registrado</dt><dd className="break-words font-bold tabular-nums text-ink">{formatQuantity(selected.onHand)} → {formatQuantity(movementAssessment.nextOnHand)} {selected.unit}</dd></div>
+                    <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-2 border-b border-line pb-3"><dt className="text-ink-muted">Reservado</dt><dd className="break-words font-bold tabular-nums text-ink">{formatQuantity(selected.reserved)} {selected.unit} <span className="font-normal text-ink-muted">· se mantiene</span></dd></div>
+                    <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-2"><dt className="font-bold text-ink">Disponible</dt><dd className="break-words text-heading-xs font-extrabold tabular-nums text-brand-800">{formatQuantity(selected.available)} → {formatQuantity(movementAssessment.nextAvailable)} {selected.unit}</dd></div>
+                  </dl>
+                  {movementAssessment.nextAvailable <= selected.minLevel && <p className="mt-4 rounded-field bg-amber-50 p-3 text-sm leading-6 text-amber-900">El disponible quedará en el mínimo o por debajo. Aparecerá una alerta para revisar la reposición.</p>}
+                  {selected.impactedOptions.length > 0 && <p className="mt-3 text-sm leading-6 text-ink-muted">Se recalculará la disponibilidad de: {selected.impactedOptions.join(', ')}.</p>}
+                </> : (
+                  <p className="rounded-field border border-dashed border-brand-200 bg-white p-4 text-sm leading-6 text-ink-muted">{movementAssessment.state === 'invalid' ? 'Corrige la cantidad para calcular el resultado.' : 'Escribe la cantidad para ver cuánto cambiará el stock y cuántas existencias quedarán disponibles.'}</p>
+                )}
+              </div>
+              <div className="mt-5 border-t border-line pt-4 text-sm leading-6 text-ink-muted">
+                <p className="mb-1 font-bold text-ink">{type === 'ADJUSTMENT' ? 'Cómo funciona el conteo' : type === 'WASTE' ? 'Cuándo registrar una merma' : 'Cuándo usar una entrada manual'}</p>
+                {type === 'ADJUSTMENT' && <p>Compara lo que contaste con el saldo registrado y guarda la diferencia. Si ambas cantidades coinciden, el stock ya está correcto.</p>}
+                {type === 'WASTE' && <p>Descuenta existencias que ya no puedes utilizar o vender. Las cantidades reservadas para pedidos se conservan.</p>}
+                {type === 'PURCHASE' && <p>Registra un ingreso excepcional con el costo de referencia del artículo. Para recibir una compra con proveedor y lote, usa <Link className="font-semibold text-brand-700 underline" to={ROUTES.adminProcurement}>Compras y proveedores</Link>.</p>}
+              </div>
+            </section>
+          </div>
+        </Box>
       </Modal>
 
       <Modal
@@ -1057,7 +1444,7 @@ const InventoryPage = () => {
         actions={<><Button variant="ghost" className="mr-auto text-red-700" disabled={isSaving} leftIcon={<Archive className="size-4" />} onClick={() => { if (editing) void archiveItem(editing); }}>Archivar</Button><Button variant="outline" disabled={isSaving} onClick={() => setEditing(null)}>Cancelar</Button><Button isLoading={isSaving} onClick={() => void saveEdit()}>Guardar cambios</Button></>}
       >
         <div className="grid min-w-0 grid-cols-1 gap-6">
-          <EffectNote>El nombre, imagen, unidad, alérgenos, costo de referencia y mínimo se comparten entre cocinas. Guardar no cambia las existencias ni reescribe compras o movimientos anteriores. Si cambias el mínimo, se recalculan las alertas; la unidad solo puede cambiarse antes de usar este insumo. Si cambias los alérgenos, se recalculan los productos que usan este artículo.</EffectNote>
+          <EffectNote>El nombre, imagen, unidad, costo de referencia y mÃ­nimo se comparten entre cocinas. Guardar no cambia las existencias ni reescribe compras o movimientos anteriores. Si cambias el mÃ­nimo, se recalculan las alertas; la unidad solo puede cambiarse antes de usar este insumo.</EffectNote>
           <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
             <Input label="Nombre del insumo" value={editForm.name} onChange={(event) => setEditForm((current) => ({ ...current, name: event.target.value }))} />
             <div className="rounded-lg border border-line bg-surface-muted px-4 py-3 text-xs text-ink-muted">Código interno <strong className="mt-1 block font-mono text-sm text-ink">{editing?.code}</strong></div>
@@ -1076,7 +1463,6 @@ const InventoryPage = () => {
           </div>
           <p className="-mt-3 text-xs text-ink-muted">Puedes cambiarla solo si el insumo no tiene movimientos, compras ni recetas. El sistema no convierte cantidades existentes.</p>
           <MediaPicker value={editForm.imageUrl} altText={editForm.name} category="ingredients" imagePurpose="ingredient" subjectName={editForm.name} label="Imagen del insumo · opcional" hint="Ayuda a identificarlo en Inventario. Para mostrar una foto al cliente al personalizar, elige una imagen en la opción correspondiente del Constructor." onChange={(image) => setEditForm((current) => ({ ...current, imageUrl: image.url }))} />
-          <AllergenFields value={editForm.allergens} options={allergenOptions} onChange={(allergens) => setEditForm((current) => ({ ...current, allergens }))} />
           <div className="border-t border-line pt-5">
             <h3 className="text-sm font-black text-ink">Control y costo</h3>
             <p className="mb-4 mt-1 text-xs text-ink-muted">El costo de referencia se usa en futuras entradas; los lotes ya recibidos conservan su costo.</p>
@@ -1088,55 +1474,15 @@ const InventoryPage = () => {
         </div>
       </Modal>
 
-      <Modal
-        isOpen={createOpen}
-        onClose={() => setCreateOpen(false)}
-        title="Nuevo insumo"
-        description="Añade un ingrediente o material para controlar stock, costos y compras."
-        icon={PackagePlus}
-        eyebrow="Maestro de inventario"
-        maxWidth="md"
-        disableBackdropClose
-        actions={
-          <>
-            <Button variant="outline" disabled={isSaving} onClick={() => setCreateOpen(false)}>Cancelar</Button>
-            <Button isLoading={isSaving} onClick={() => void handleCreate()}>Crear insumo</Button>
-          </>
-        }
-      >
-        <div className="grid min-w-0 grid-cols-1 gap-6">
-          <EffectNote>Creará un insumo con código automático para todo el negocio y lo habilitará en esta cocina. Si anotas saldo inicial, se registrará como entrada en el historial. Otras cocinas podrán habilitar el mismo insumo desde el maestro.</EffectNote>
-          <div className={cn('grid min-w-0 grid-cols-1 gap-4', createCustomUnit ? 'sm:grid-cols-2' : 'sm:grid-cols-[minmax(0,1fr)_220px]')}>
-            <Input className={createCustomUnit ? 'sm:col-span-2' : undefined} label="Nombre del insumo" placeholder="Ej. Harina de trigo" value={newItem.name} onChange={(event) => setNewItem((item) => ({ ...item, name: event.target.value }))} hint="Usa el nombre con el que lo identifica tu equipo." />
-            <InventoryUnitField
-              value={newItem.unit}
-              custom={createCustomUnit}
-              onSelect={(value) => {
-                setCreateCustomUnit(value === 'other');
-                setNewItem((item) => ({ ...item, unit: value === 'other' ? '' : value }));
-              }}
-            />
-            {createCustomUnit && <Input label="Especifica la unidad" maxLength={10} value={newItem.unit} onChange={(event) => setNewItem((item) => ({ ...item, unit: event.target.value }))} hint="Ej. caja o paquete. Máximo 10 caracteres." required />}
-          </div>
-          <div className="flex items-start gap-3 rounded-lg border border-brand-100 bg-brand-50 px-4 py-3 text-sm">
-            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-white text-brand-700"><Package className="size-4" /></span>
-            <div className="min-w-0"><p className="font-bold text-ink">Código interno automático</p><p className="mt-0.5 text-xs leading-5 text-ink-muted">Se asignará al guardar y podrás verlo en la lista. Es único y no necesitas escribirlo.</p></div>
-          </div>
-          <MediaPicker value={newItem.imageUrl} altText={newItem.name} category="ingredients" imagePurpose="ingredient" subjectName={newItem.name} label="Imagen del insumo · opcional" hint="Puedes subir, elegir o generar una imagen con IA. Es para identificar el insumo; la imagen pública de cada opción se configura en Constructor." onChange={(image) => setNewItem((current) => ({ ...current, imageUrl: image.url }))} />
-          <Select label="Tipo de artículo" value={newItem.itemType} onChange={(event) => setNewItem((current) => ({ ...current, itemType: event.target.value as 'INGREDIENT' | 'FINISHED_PRODUCT' }))} hint="Para vender productos preparados, registra sus unidades listas para venta como Producto terminado."><SelectOption value="INGREDIENT">Insumo de elaboración</SelectOption><SelectOption value="FINISHED_PRODUCT">Producto terminado</SelectOption></Select>
-          <AllergenFields value={newItem.allergens} options={allergenOptions} onChange={(allergens) => setNewItem((current) => ({ ...current, allergens }))} />
-          <div className="border-t border-line pt-5">
-            <h3 className="text-sm font-black text-ink">Valores iniciales</h3>
-            <p className="mb-4 mt-1 text-xs text-ink-muted">El costo y el mínimo ayudan a valorar el almacén y detectar faltantes. Si aún no tienes stock, deja el saldo inicial en cero.</p>
-            <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-3">
-              <Input label={`Costo (S/ por ${newItem.unit || 'unidad'})`} type="number" min="0" step="0.0001" value={newItem.unitCost} onChange={(event) => setNewItem((item) => ({ ...item, unitCost: event.target.value }))} hint="Valor de referencia; no registra un gasto." />
-              <Input label={`Mínimo (${newItem.unit || 'unidad'})`} type="number" min="0" step="0.01" value={newItem.minLevel} onChange={(event) => setNewItem((item) => ({ ...item, minLevel: event.target.value }))} hint="Si el disponible baja hasta este nivel, aparece una alerta." />
-              <Input label={`Saldo inicial (${newItem.unit || 'unidad'})`} type="number" min="0" step="0.01" value={newItem.initialStock} onChange={(event) => setNewItem((item) => ({ ...item, initialStock: event.target.value }))} hint="Solo lo que ya contaste en cocina; crea entrada inicial sin proveedor ni lote." />
-            </div>
-          </div>
-          <p className="text-xs leading-5 text-ink-muted">Las compras nuevas se registran en <strong>Compras y proveedores</strong> para conservar proveedor, lote y costo real.</p>
-        </div>
-      </Modal>
+      {canManage && <InventoryItemCreateModal
+        isOpen={createOpen} branchId={branchId} branches={branches}
+        draft={newItem} onDraftChange={setNewItem} onClose={() => setCreateOpen(false)}
+        onCreated={item => {
+          toast.success(`${item.itemType === 'FINISHED_PRODUCT' ? 'Producto terminado' : 'Insumo'} creado con código ${item.code}`);
+          setCreateOpen(false); setNewItem(createInventoryItemDraft()); refresh();
+          if (tab === 'history') void loadMovements();
+        }}
+      />}
 
       {/*
         El insumo es unico para todo el negocio y el stock es por cocina: sin esta
@@ -1170,16 +1516,18 @@ const InventoryPage = () => {
             {showArchived ? 'No hay insumos archivados en esta cocina.' : 'Todavía no hay insumos activos en el negocio.'}
           </p>
         ) : (
-          <ul className="grid gap-2">
+          <ul className="grid grid-cols-1 gap-2">
             {visibleMasterItems.map((item) => (
               <li
                 key={item.inventoryItemId}
                 className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line px-3 py-2"
               >
-                <div className="flex min-w-0 items-center gap-3">
+                <div className="flex min-w-0 max-w-full items-center gap-3">
                   <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-lg bg-brand-50 text-brand-600">{item.imageUrl ? <img src={item.imageUrl} alt="" className="size-full object-cover" /> : <Package className="size-5" />}</span>
-                  <div className="min-w-0"><p className="truncate text-sm font-semibold text-ink">{item.name}</p>
-                    <p className="text-xs text-ink-muted">{item.code} · {item.unit}</p></div>
+                  <div className="min-w-0 wrap-anywhere">
+                    <p className="text-sm font-semibold text-ink">{item.name}</p>
+                    <p className="text-xs text-ink-muted">{item.code} · {item.unit}</p>
+                  </div>
                 </div>
 
                 {!item.isActive ? (

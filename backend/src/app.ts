@@ -32,6 +32,7 @@ export const createApp = (): Application => {
 
   // El webhook de pagos necesita el body crudo para validar la firma (RN-015).
   app.use(`${env.API_PREFIX}/payments/webhooks`, express.raw({ type: '*/*' }));
+  app.use(`${env.API_PREFIX}/platform-billing/webhook`, express.raw({ type: 'application/json' }));
   app.use(`${env.API_PREFIX}/communications/webhook`, express.raw({ type: 'application/json', limit: '2mb' }));
   // Las imagenes del panel llegan ya recortadas y optimizadas en WebP desde el navegador.
   app.use(express.json({ limit: '8mb' }));

@@ -54,6 +54,13 @@ test('conserva un artículo utilizado por un diseño especial aunque tenga stock
   assert.equal(spies.destroyItem.mock.callCount(), 0);
 });
 
+test('conserva artículos usados por recetas de producción y corte', async () => {
+  const spies = mockDeletionDependencies();
+  mock.method(sequelize, 'query', async (sql: string) => sql.includes('stock_production_recipes') ? [{ id: 1 }] : []);
+  await assert.rejects(() => inventoryService.deleteArchivedItem({ branchId: 3, inventoryItemId: 17 }), /producción o corte/);
+  assert.equal(spies.destroyItem.mock.callCount(), 0);
+});
+
 test('no borra el insumo global si otra cocina aún tiene stock', async () => {
   const spies = mockDeletionDependencies({ otherBranchStock: 2 });
   await assert.rejects(

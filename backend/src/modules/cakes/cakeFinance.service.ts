@@ -1,7 +1,7 @@
 import { Op, type Transaction } from 'sequelize';
 import {
   BranchInventory, CakeCommission, CakeCommissionSettlement, CakeDesignQuote, CakeFinanceEntry, CakeOrderCostSnapshot, CakeProductProfile,
-  InventoryItem, InventoryMovement, Order, OrderItem, Payment, PurchaseOrder, sequelize,
+  InventoryItem, InventoryMovement, Order, OrderItem, Payment, PurchaseOrder, PlatformBillingAccount, PlatformCommissionMovement, PlatformCommissionPayment, sequelize,
 } from '@database/models';
 import { PAYMENT_STATUS } from '@config/constants';
 import { CAKE_FINANCE_KIND } from '@database/models/cakeFinanceEntry.model';
@@ -170,13 +170,17 @@ export const cakeFinanceService = {
   },
 
   async platformSummary(from?: string, to?: string) {
-    const [commissions, settlements, expenses] = await Promise.all([
+    const [commissions, settlements, expenses, monthlyPayments, movements, account] = await Promise.all([
       CakeCommission.findAll({ include: [{ model: Order, as: 'order', required: true, where: from || to ? { placedAt: dateFilter(from, to) } : undefined, attributes: [] }] }),
-      CakeCommissionSettlement.findAll({ where: from || to ? { createdAt: dateFilter(from, to) } : undefined }),
+      CakeCommissionSettlement.findAll({ where: { monthlyPaymentId: null, monthlyStatementId: null, ...(from || to ? { createdAt: dateFilter(from, to) } : {}) } }),
       CakeFinanceEntry.findAll({ where: { kind: CAKE_FINANCE_KIND.PLATFORM_EXPENSE, ...(from || to ? { occurredAt: dateFilter(from, to) } : {}) } }),
+      PlatformCommissionPayment.findAll({ where: { status: 'SUCCEEDED', ...(from || to ? { paidAt: dateFilter(from, to) } : {}) } }),
+      PlatformCommissionMovement.findAll({ where: { kind: { [Op.ne]: 'PREVIOUS_PAYMENT' }, ...(from || to ? { occurredAt: dateFilter(from, to) } : {}) } }),
+      PlatformBillingAccount.findByPk(1, { attributes: ['initializedAt'] }),
     ]);
-    const earned = round2(commissions.reduce((sum, row) => sum + amount(row.commissionAmount), 0));
-    const received = round2(settlements.reduce((sum, row) => sum + amount(row.amount), 0));
+    const earned = round2((account?.initializedAt ? movements : commissions).reduce((sum, row) => sum + amount(row.commissionAmount), 0));
+    // Credits and order allocations settle debt but are not new cash receipts.
+    const received = round2([...settlements, ...monthlyPayments].reduce((sum, row) => sum + amount(row.amount), 0));
     const operatingExpenses = round2(expenses.reduce((sum, row) => sum + amount(row.amount), 0));
     return { earned, received, operatingExpenses, contribution: round2(earned - operatingExpenses) };
   },

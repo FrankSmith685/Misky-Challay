@@ -25,8 +25,8 @@ NewsletterSubscription.init({
   source: { type: DataTypes.ENUM('WEB', 'MOBILE'), allowNull: false, defaultValue: 'WEB' },
   subscribedAt: { type: DataTypes.DATE, allowNull: true },
   unsubscribedAt: { type: DataTypes.DATE, allowNull: true },
-  createdAt: DataTypes.DATE,
-  updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false },
+  updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, {
   sequelize,
   modelName: 'NewsletterSubscription',

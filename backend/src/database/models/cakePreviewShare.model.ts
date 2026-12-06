@@ -35,7 +35,7 @@ CakePreviewShare.init({
   token: { type: DataTypes.STRING(32), primaryKey: true },
   snapshotJson: { type: DataTypes.JSON, allowNull: false },
   expiresAt: { type: DataTypes.DATE, allowNull: false },
-  createdAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'CakePreviewShare', tableName: 'cake_preview_shares', timestamps: true, updatedAt: false,
   indexes: [{ name: 'idx_cake_preview_shares_expiry', fields: ['expires_at'] }],
 });

@@ -76,7 +76,10 @@ export const geoController = {
   slots: asyncHandler(async (req: Request, res: Response) => {
     const branchId = Number(req.query.branchId);
     const days = req.query.days ? Number(req.query.days) : undefined;
-    const slots = await geoService.listSlots(branchId, new Date(), days, req.query.vehicleType === 'CAR' ? 'CAR' : undefined);
-    return ok(res, slots);
+    const vehicleType = req.query.vehicleType === 'CAR' ? 'CAR' as const : undefined;
+    if (req.query.includeMeta) {
+      return ok(res, await geoService.listSlotsWithMeta(branchId, new Date(), days, vehicleType));
+    }
+    return ok(res, await geoService.listSlots(branchId, new Date(), days, vehicleType));
   }),
 };

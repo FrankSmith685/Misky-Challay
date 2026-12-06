@@ -11,6 +11,7 @@ import {
   OrderItemCustomization,
   OrderItemReference,
   Payment,
+  Product,
   User,
   sequelize,
 } from '@database/models';
@@ -36,7 +37,9 @@ import { ordersService } from '@modules/orders/orders.service';
 import { inventoryService } from './inventory.service';
 import { cakeProductionService } from '@modules/cakes/cakeProduction.service';
 import { kitchenReleaseAtForTasks } from './kitchenSchedule';
+import { kitchenProductionFlow, loadKitchenProductionFlow } from './kitchenProductionFlow';
 import { publishKitchenEvent } from './kitchenEvents';
+import { isReadyStockOnlyOrder } from '@modules/orders/readyStock.logic';
 import { kitchenPushService } from './kitchenPush.service';
 import { sendMobilePushToStaff } from '@modules/notifications/mobilePush.service';
 
@@ -89,11 +92,68 @@ export const kitchenReleaseAt = (
   prepMinutes: number,
 ): Date => new Date(scheduledAt.getTime() - Math.max(0, prepMinutes) * 60_000);
 
+/**
+ * Un pedido solo puede saltarse la preparacion cuando todas sus lineas son
+ * productos terminados disponibles en existencias. Las lineas de experiencias,
+ * productos eliminados o mezclas desconocidas se mantienen en el flujo normal:
+ * es preferible pedir una accion operativa antes que entregar algo sin control.
+ */
+/**
+ * Promueve una comanda antigua que quedo en cola antes de activar el flujo
+ * automatico de productos preparados. Es idempotente y solo toca pedidos
+ * confirmados, puros de READY_STOCK y fuera de Salon.
+ */
+const promoteReadyStockTicket = async (
+  order: Order,
+  ticket: KitchenTicket,
+  transaction: Transaction,
+): Promise<boolean> => {
+  if (ticket.status !== TICKET_STATUS.QUEUED || order.status !== ORDER_STATUS.CONFIRMED || order.deliveryType === DELIVERY_TYPE.DINE_IN) return false;
+  if (!await isReadyStockOnlyOrder(order.id, transaction)) return false;
+
+  const { shortages } = await inventoryService.reserveForOrder(order, transaction);
+  if (shortages.length > 0) return false;
+
+  await inventoryService.consumeForOrder(order, null, transaction);
+  const now = new Date();
+  ticket.status = TICKET_STATUS.READY;
+  ticket.targetAt = now;
+  ticket.readyAt = now;
+  ticket.prepMinutesActual = 0;
+  ticket.priority = 1;
+  ticket.notes = 'Producto preparado validado y descontado de existencias automaticamente';
+  await ticket.save({ transaction });
+  await KitchenTicketEvent.create({
+    ticketId: ticket.id,
+    fromStatus: TICKET_STATUS.QUEUED,
+    toStatus: TICKET_STATUS.READY,
+    actorId: null,
+    comment: 'Comanda antigua actualizada automaticamente: producto preparado listo',
+  }, { transaction });
+  await ordersService.changeStatus(order, ORDER_STATUS.READY, {
+    source: 'KITCHEN_AUTO',
+    comment: 'Producto preparado disponible; existencias descontadas automaticamente',
+    transaction,
+  });
+  transaction.afterCommit(() => {
+    publishKitchenEvent({
+      type: 'TICKET_UPDATED',
+      branchId: ticket.branchId,
+      ticketId: ticket.id,
+      orderNumber: order.orderNumber,
+      status: ticket.status,
+    });
+  });
+  return true;
+};
+
 export const operationsService = {
   /**
    * Se llama cuando el webhook confirma el pago (RN-014 -> RN-016).
-   * Crea el ticket y reserva los insumos. Si algo falta, el ticket lo avisa:
-   * el pedido ya esta pagado, asi que la cocina decide (sustituir o escalar a soporte).
+   * Crea el ticket y reserva los insumos. Un pedido puro de productos preparados
+   * se descuenta y queda READY sin pasar por la cola de preparacion. Si algo falta,
+   * el ticket lo avisa: el pedido ya esta pagado, asi que la cocina decide
+   * (sustituir o escalar a soporte).
    */
   async openTicketForOrder(
     order: Order,
@@ -104,7 +164,10 @@ export const operationsService = {
       where: { orderId: order.id },
       transaction,
     });
-    if (existing) return existing;
+    if (existing) {
+      await promoteReadyStockTicket(order, existing, transaction);
+      return existing;
+    }
 
     const branch = await Branch.findByPk(order.branchId, { transaction });
     const prepMinutes = branch?.prepMinutes ?? 20;
@@ -131,20 +194,30 @@ export const operationsService = {
       order.scheduledAt ?? new Date(Date.now() + prepMinutes * 60 * 1000);
 
     const { shortages } = await inventoryService.reserveForOrder(order, transaction);
+    // Un producto preparado ya esta terminado. Solo se automatiza cuando el
+    // pedido es homogeneo y no corresponde a una comanda de mesa: una mesa
+    // puede ampliarse mientras sigue abierta y necesita conservar su ticket.
+    const readyStockOnly = order.deliveryType !== DELIVERY_TYPE.DINE_IN
+      && await isReadyStockOnlyOrder(order.id, transaction);
+    const autoReady = readyStockOnly && shortages.length === 0;
+    const now = new Date();
+    if (autoReady) await inventoryService.consumeForOrder(order, null, transaction);
 
     const ticket = await KitchenTicket.create(
       {
         orderId: order.id,
         branchId: order.branchId,
-        status: TICKET_STATUS.QUEUED,
+        status: autoReady ? TICKET_STATUS.READY : TICKET_STATUS.QUEUED,
         priority: shortages.length > 0 ? 2 : 1,
-        targetAt,
+        targetAt: autoReady ? now : targetAt,
+        readyAt: autoReady ? now : null,
+        prepMinutesActual: autoReady ? 0 : null,
         notes:
           shortages.length > 0
             ? `FALTANTES: ${shortages
                 .map((shortage) => `${shortage.item} (faltan ${shortage.missing}${shortage.unit})`)
                 .join(', ')}`
-            : null,
+            : autoReady ? 'Producto preparado validado y descontado de existencias automaticamente' : null,
       },
       { transaction },
     );
@@ -153,12 +226,25 @@ export const operationsService = {
       {
         ticketId: ticket.id,
         fromStatus: null,
-        toStatus: TICKET_STATUS.QUEUED,
+        toStatus: ticket.status,
         actorId: null,
-        comment: 'Ticket creado tras confirmarse el pago',
+        comment: autoReady
+          ? 'Producto preparado listo automaticamente tras confirmarse el pago'
+          : 'Ticket creado tras confirmarse el pago',
       },
       { transaction },
     );
+
+    if (autoReady) {
+      // El pedido se conserva en READY para que Reparto, Recojo o Salon hagan
+      // el handoff correspondiente. No se marca DELIVERED: eso requiere una
+      // entrega fisica y sigue siendo una accion humana.
+      await ordersService.changeStatus(order, ORDER_STATUS.READY, {
+        source: 'KITCHEN_AUTO',
+        comment: 'Producto preparado disponible; existencias descontadas automaticamente',
+        transaction,
+      });
+    }
 
     // Se publica SOLO tras confirmar la transaccion: una pantalla nunca debe
     // anunciar un ticket que finalmente hizo rollback por stock o pago.
@@ -171,15 +257,19 @@ export const operationsService = {
         status: ticket.status,
       });
       void kitchenPushService.notifyBranch(order.branchId, {
-        title: `Nuevo pedido ${order.orderNumber}`,
-        body: 'La cocina tiene una nueva comanda esperando aceptación.',
+        title: autoReady ? `Pedido listo ${order.orderNumber}` : `Nuevo pedido ${order.orderNumber}`,
+        body: autoReady
+          ? 'Producto preparado listo para Reparto, Recojo o Salon; no requiere preparacion en Cocina.'
+          : 'La cocina tiene una nueva comanda esperando aceptacion.',
         tag: `kitchen-ticket-${ticket.id}`,
       }).catch((error) => logger.error('Fallo el aviso push de nueva comanda', error));
       void sendMobilePushToStaff({
         branchId: order.branchId,
         permission: PERMISSIONS.KITCHEN_READ,
-        title: `Nuevo pedido ${order.orderNumber}`,
-        body: 'Hay una nueva comanda esperando aceptación en Cocina.',
+        title: autoReady ? `Pedido listo ${order.orderNumber}` : `Nuevo pedido ${order.orderNumber}`,
+        body: autoReady
+          ? 'Producto preparado listo para el siguiente equipo; no requiere preparacion en Cocina.'
+          : 'Hay una nueva comanda esperando aceptacion en Cocina.',
         actionUrl: `/staff/kitchen?branchId=${order.branchId}`,
         channel: PUSH_CHANNEL.KITCHEN_OPERATIONS,
         template: PUSH_TEMPLATE.KITCHEN_OPERATION,
@@ -193,6 +283,31 @@ export const operationsService = {
     }
 
     return ticket;
+  },
+
+  /**
+   * Revisa tickets QUEUED de pedidos antiguos para aplicar el mismo automatismo
+   * que usan las nuevas confirmaciones de pago.
+   */
+  async autoReadyQueuedStockOrders(limit = 100): Promise<number> {
+    const candidates = await KitchenTicket.findAll({
+      where: { status: TICKET_STATUS.QUEUED },
+      include: [{ model: Order, as: 'order', required: true, where: { status: ORDER_STATUS.CONFIRMED, deliveryType: { [Op.ne]: DELIVERY_TYPE.DINE_IN } } }],
+      order: [['id', 'ASC']],
+      limit,
+    });
+    let promoted = 0;
+    for (const candidate of candidates) {
+      const changed = await sequelize.transaction(async (transaction) => {
+        const ticket = await KitchenTicket.findByPk(candidate.id, { transaction, lock: transaction.LOCK.UPDATE });
+        if (!ticket) return false;
+        const order = await Order.findByPk(ticket.orderId, { transaction, lock: transaction.LOCK.UPDATE });
+        if (!order) return false;
+        return promoteReadyStockTicket(order, ticket, transaction);
+      });
+      if (changed) promoted += 1;
+    }
+    return promoted;
   },
 
   /** Cola de cocina: primero lo mas urgente, luego por hora comprometida. */
@@ -233,6 +348,10 @@ export const operationsService = {
       list.push(task);
       tasksByOrder.set(task.orderId, list);
     }
+    const productIds = [...new Set(tickets.flatMap(ticket => (ticket.order?.items ?? []).map(item => item.productId)).filter((id): id is number => id != null))];
+    const productionProducts = productionTasks.length && productIds.length
+      ? await Product.findAll({ where: { id: { [Op.in]: productIds } }, attributes: ['id', 'family', 'preparationMode'] })
+      : [];
     const pendingCash = orderIds.length > 0
       ? await Payment.findAll({
           where: {
@@ -261,6 +380,7 @@ export const operationsService = {
         assignedName: ticket.assignedTo ? assignedNames.get(ticket.assignedTo) ?? null : null,
         pausedFromStatus: ticket.pausedFromStatus,
         incidentReason: ticket.incidentReason,
+        ...kitchenProductionFlow(order?.items ?? [], tasksByOrder.get(ticket.orderId) ?? [], productionProducts),
         productionTasks: (tasksByOrder.get(ticket.orderId) ?? []).map((task) => ({
           station: task.station,
           workDate: task.workDate,
@@ -288,10 +408,9 @@ export const operationsService = {
                 description: item.descriptionSnapshot,
                 specialInstructions: item.specialInstructions,
                 designImages: orderDesignImages(item),
-                // Seguridad alimentaria: los alergenos se congelan al comprar
                 // (checkout) y ya viajaban en la fila, pero esta proyeccion no los
                 // mapeaba, asi que la cocina preparaba el plato SIN VERLOS.
-                allergens: item.allergenSnapshotJson ?? [],
+
                 customizations: (item.customizations ?? []).map((customization) => ({
                   group: customization.groupNameSnapshot,
                   option: customization.optionNameSnapshot,
@@ -376,7 +495,7 @@ export const operationsService = {
             specialInstructions: item.specialInstructions,
             designImages: orderDesignImages(item),
             themeSnapshotJson: item.themeSnapshotJson,
-            allergens: item.allergenSnapshotJson ?? [],
+
             customizations: (item.customizations ?? []).map((customization) => ({
               group: customization.groupNameSnapshot,
               option: customization.optionNameSnapshot,
@@ -467,9 +586,19 @@ export const operationsService = {
       scope?.(ticket.branchId);
       const current: TicketStatus = ticket.status;
       const allowed = TICKET_FLOW[current] ?? [];
-      if (!allowed.includes(next)) throw ApiError.unprocessable(`No se puede pasar el ticket de ${current} a ${next}`);
       const order = await Order.findByPk(ticket.orderId, { transaction, lock: transaction.LOCK.UPDATE });
       if (!order) throw ApiError.notFound('El pedido del ticket no existe');
+      const production = (current === TICKET_STATUS.ACCEPTED && next === TICKET_STATUS.READY) || next === TICKET_STATUS.PREPARING
+        ? await loadKitchenProductionFlow(order.id, transaction) : null;
+      const productionHandoff = current === TICKET_STATUS.ACCEPTED && next === TICKET_STATUS.READY
+        && production?.productionOnly === true && production.productionReady;
+      if (current === TICKET_STATUS.ACCEPTED && next === TICKET_STATUS.READY && production?.productionOnly && !production.productionReady) {
+        throw ApiError.conflict('Completa Producción y Calidad antes de marcar el pedido como listo');
+      }
+      if (!allowed.includes(next) && !productionHandoff) throw ApiError.unprocessable(`No se puede pasar el ticket de ${current} a ${next}`);
+      if (next === TICKET_STATUS.PREPARING && production?.productionOnly) {
+        throw ApiError.conflict('Esta torta se elabora en Producción. Revisa sus etapas y márcala lista al completar Calidad');
+      }
       if (next === TICKET_STATUS.DISPATCHED && order.deliveryType !== DELIVERY_TYPE.PICKUP) {
         throw ApiError.unprocessable(order.deliveryType === DELIVERY_TYPE.DELIVERY ? 'El retiro lo confirma Reparto cuando recibe el pedido' : 'La salida de cocina se cierra desde Salon al servir y cobrar la mesa');
       }
@@ -481,7 +610,7 @@ export const operationsService = {
         await cakeProductionService.assertQualityComplete(order.id, transaction);
         ticket.readyAt = now;
         const reference = ticket.startedAt ?? ticket.acceptedAt ?? ticket.createdAt;
-        ticket.prepMinutesActual = Math.round((now.getTime() - reference.getTime()) / 60000);
+        ticket.prepMinutesActual = productionHandoff ? null : Math.round((now.getTime() - reference.getTime()) / 60000);
       }
       if (next === TICKET_STATUS.ON_HOLD) {
         ticket.pausedFromStatus = current;
@@ -500,7 +629,7 @@ export const operationsService = {
           fromStatus: current,
           toStatus: next,
           actorId,
-          comment: comment ?? null,
+          comment: comment ?? (productionHandoff ? 'Producción y Calidad completas; pedido revisado y listo para entregar' : null),
         },
         { transaction },
       );
@@ -529,6 +658,7 @@ export const operationsService = {
         await ordersService.changeStatus(order, nextOrderStatus as never, {
           actorId,
           source: 'KITCHEN',
+          comment: productionHandoff ? 'Producción completada; revisión final de Cocina' : undefined,
           transaction,
         });
       }

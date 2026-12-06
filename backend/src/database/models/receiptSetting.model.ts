@@ -50,6 +50,7 @@ ReceiptSetting.init(
     sequelize,
     modelName: 'ReceiptSetting',
     tableName: 'receipt_settings',
+    indexes: [{ name: 'idx_receipt_settings_version', fields: ['version'] }],
   },
 );
 

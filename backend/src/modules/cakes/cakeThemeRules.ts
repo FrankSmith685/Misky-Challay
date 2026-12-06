@@ -15,25 +15,24 @@ export interface ThemeSelection {
 export const themeMaterials = async (rule: CakeThemeRule, transaction?: Transaction) => {
   const ids = rule.materials.map((line) => line.inventoryItemId);
   const items = ids.length ? await InventoryItem.findAll({ where: { id: ids, isActive: true }, transaction }) : [];
-  if (new Set(ids).size !== ids.length || items.length !== ids.length || items.some((item) => item.allergens === null)) {
-    throw ApiError.unprocessable('Revisa los materiales y alérgenos de este diseño antes de ofrecerlo');
+  if (new Set(ids).size !== ids.length || items.length !== ids.length) {
+    throw ApiError.unprocessable('Revisa los materiales de este diseño antes de ofrecerlo');
   }
-  return [...new Set(items.flatMap((item) => item.allergens ?? []))].sort();
 };
 
 export const loadThemeForProduct = async (themeId: number, themeVersion: number | undefined, productId: number, transaction?: Transaction) => {
   const theme = await CakeTheme.findByPk(themeId, { transaction });
   const [product, profile] = await Promise.all([Product.findByPk(productId, { transaction }), CakeProductProfile.findByPk(productId, { transaction })]);
-  if (!theme?.isActive || theme.productId !== productId || !product || product.family !== 'CAKE' || product.status !== 'ACTIVE' || !product.allergensReviewedAt || !profile?.isActive || profile.saleMode !== 'SEMI_CUSTOM') {
+  if (!theme?.isActive || theme.productId !== productId || !product || product.family !== 'CAKE' || product.status !== 'ACTIVE' || !profile?.isActive || profile.saleMode !== 'SEMI_CUSTOM') {
     throw ApiError.unprocessable('Este diseño ya no está disponible para la torta elegida');
   }
   if (!themeVersion || theme.version !== themeVersion) throw ApiError.conflict('El diseño se actualizó. Vuelve a abrir su ficha para revisar los cambios');
   return { theme, minLeadHours: Math.max(theme.minLeadHours, profile.minLeadHours) };
 };
 
-export const snapshotTheme = (theme: CakeTheme, rule?: CakeThemeRule, allergens: string[] = []): CakeThemeSnapshot => ({
+export const snapshotTheme = (theme: CakeTheme, rule?: CakeThemeRule): CakeThemeSnapshot => ({
   id: theme.id, version: theme.version, name: theme.name, slug: theme.slug, theme: theme.theme, imageUrl: theme.imageUrlsJson[0] ?? null,
-  priceDelta: Number(rule?.priceDelta ?? 0), materials: rule?.materials.map((line) => ({ ...line })) ?? [], effort: { ...rule?.effort }, allergens,
+  priceDelta: Number(rule?.priceDelta ?? 0), materials: rule?.materials.map((line) => ({ ...line })) ?? [], effort: { ...rule?.effort },
 });
 
 /** Se ejecuta también en checkout: nunca recibe precios ni cantidades del navegador. */
@@ -52,6 +51,6 @@ export const resolveCakeTheme = async (input: ThemeSelection, transaction?: Tran
     const options = await CustomizationOption.findAll({ where: { id: [...new Set(input.selections.map((entry) => entry.optionId))] }, attributes: ['id', 'groupId'], transaction });
     if (options.some((option) => rule.hiddenGroupIds?.includes(option.groupId))) throw ApiError.unprocessable('Este diseño ya incluye uno de los acabados elegidos');
   }
-  const allergens = await themeMaterials(rule, transaction);
-  return { theme, rule, minLeadHours, snapshot: snapshotTheme(theme, rule, allergens) };
+  await themeMaterials(rule, transaction);
+  return { theme, rule, minLeadHours, snapshot: snapshotTheme(theme, rule) };
 };

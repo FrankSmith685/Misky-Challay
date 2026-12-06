@@ -22,7 +22,6 @@ export interface CakeThemeSnapshot {
   priceDelta: number;
   materials: ThemeMaterial[];
   effort: CakeEffort;
-  allergens: string[];
 }
 
 /** Modelos visuales vinculados a una receta base; no duplican productos ni stock. */
@@ -47,7 +46,7 @@ export class CakeTheme extends Model<InferAttributes<CakeTheme>, InferCreationAt
 }
 CakeTheme.init({
   id: { type: DataTypes.BIGINT.UNSIGNED, autoIncrement: true, primaryKey: true },
-  productId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false },
+  productId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false, references: { model: 'products', key: 'id' }, onDelete: 'CASCADE' },
   name: { type: DataTypes.STRING(120), allowNull: false },
   slug: { type: DataTypes.STRING(150), unique: true, allowNull: false },
   theme: { type: DataTypes.STRING(80), allowNull: false },
@@ -61,5 +60,6 @@ CakeTheme.init({
   isActive: { type: DataTypes.BOOLEAN, defaultValue: false, allowNull: false },
   sortOrder: { type: DataTypes.INTEGER.UNSIGNED, defaultValue: 0, allowNull: false },
   version: { type: DataTypes.INTEGER.UNSIGNED, defaultValue: 1, allowNull: false },
-  createdAt: DataTypes.DATE, updatedAt: DataTypes.DATE,
-}, { sequelize, modelName: 'CakeTheme', tableName: 'cake_themes' });
+  createdAt: { type: DataTypes.DATE, allowNull: false }, updatedAt: { type: DataTypes.DATE, allowNull: false },
+}, { sequelize, modelName: 'CakeTheme', tableName: 'cake_themes',
+    indexes: [{ name: 'product_id', fields: ['product_id'] }] });

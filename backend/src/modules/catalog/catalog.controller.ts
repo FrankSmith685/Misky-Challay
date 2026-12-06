@@ -3,16 +3,10 @@ import { ok } from '@shared/http/ApiResponse';
 import { asyncHandler } from '@shared/utils/asyncHandler';
 import { catalogService, type CatalogFilters } from './catalog.service';
 
-/** Modulo CATALOG (M04): categorias, productos, alergenos y filtros. */
 export const catalogController = {
   categories: asyncHandler(async (_req: Request, res: Response) => {
     const categories = await catalogService.listCategories();
     return ok(res, categories);
-  }),
-
-  allergens: asyncHandler(async (_req: Request, res: Response) => {
-    const allergens = await catalogService.listAllergens();
-    return ok(res, allergens);
   }),
 
   dietaryTags: asyncHandler(async (_req: Request, res: Response) => {

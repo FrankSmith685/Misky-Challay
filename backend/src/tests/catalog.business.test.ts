@@ -3,6 +3,7 @@ import { afterEach, mock, test } from 'node:test';
 import { Product, ProductVariant, CakeProductProfile } from '@database/models';
 import { catalogService } from '../modules/catalog/catalog.service';
 import { listProductsSchema } from '../modules/catalog/catalog.validation';
+import { catalogAdminService } from '../modules/admin/catalogAdmin.service';
 
 afterEach(() => mock.restoreAll());
 
@@ -91,3 +92,23 @@ test('la ficha del proyecto especial sigue disponible para configurar la cotizac
   assert.equal(detail.id, 3);
   assert.equal(detail.cakeSaleMode, 'ADVANCED');
 });
+
+for (const [saleMode, managed] of [['SEMI_CUSTOM', true], ['SEMI_CUSTOM', false], ['STANDARD', true], ['ADVANCED', false]] as const) {
+  test(`${saleMode}, opciones de catálogo ${managed}: listado, ficha y administración conservan la forma de compra`, async () => {
+    const row = product(52, saleMode);
+    row.catalogOptionsManaged = managed;
+    row.type = saleMode === 'STANDARD' ? 'FIXED' : 'CUSTOMIZABLE';
+    mock.method(Product, 'findAll', async () => [row]);
+    mock.method(Product, 'findOne', async () => row);
+    const [listed] = await catalogService.listProducts({});
+    const detail = await catalogService.getProductBySlug(row.slug);
+    const [admin] = await catalogAdminService.listProducts({});
+    for (const result of [listed, detail, admin]) {
+      assert.equal(result.catalogOptionsManaged, managed);
+      assert.equal(result.type, row.type);
+    }
+    assert.equal(listed.cakeSaleMode, saleMode);
+    assert.equal(detail.cakeSaleMode, saleMode);
+    assert.equal(admin.cakeProfile?.saleMode, saleMode);
+  });
+}

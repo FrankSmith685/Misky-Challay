@@ -27,8 +27,8 @@ ProductReview.init({
   comment: { type: DataTypes.STRING(800), allowNull: true },
   status: { type: DataTypes.ENUM(...Object.values(REVIEW_STATUS)), allowNull: false, defaultValue: REVIEW_STATUS.PUBLISHED },
   verifiedPurchase: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
-  createdAt: DataTypes.DATE,
-  updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false },
+  updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, {
   sequelize,
   modelName: 'ProductReview',

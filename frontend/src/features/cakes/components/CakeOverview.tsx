@@ -1,9 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Search } from 'lucide-react';
+import { Menu, MenuItem } from '@mui/material';
+import { BookOpen, ExternalLink, MoreHorizontal, PackageCheck, Settings2 } from 'lucide-react';
 import { Badge } from '@components/ui/Badge';
 import { Button } from '@components/ui/Button';
 import { Card } from '@components/ui/Card';
+import { EmptyState } from '@components/common/EmptyState';
+import { ListToolbar, ListToolbarFilterGroup, ListToolbarSelect } from '@components/ui/ListToolbar';
+import { Table, Tbody, Td, Th, Thead, Tr } from '@components/ui/Table';
+import { formatCurrency } from '@lib/format';
+import { productHref } from '@features/catalog/pastry';
 import { Pagination } from '@components/ui/Pagination';
 import { ROUTES } from '@constants/routes';
 import type { CakeConfiguration } from '../cakes.service';
@@ -13,25 +19,65 @@ type VisibilityFilter = 'all' | 'visible' | 'pending';
 type ModeFilter = 'all' | CakeConfiguration['profile']['saleMode'];
 type SortOrder = 'name' | 'nameDesc' | 'pending';
 
-const PAGE_SIZE = 10;
+type PreparationFilter = 'all' | CakeConfiguration['product']['preparationMode'];
 const MODE_LABELS: Record<CakeConfiguration['profile']['saleMode'], string> = {
   STANDARD: 'Sin personalización', SEMI_CUSTOM: 'Personalizable', ADVANCED: 'Diseño especial',
 };
 
 const isVisible = (entry: CakeConfiguration) => entry.product.status === 'ACTIVE'
-  && entry.profile.isActive && Boolean(entry.product.allergensReviewedAt);
-
-const pendingSteps = (entry: CakeConfiguration) => [
-  ...(entry.product.status !== 'ACTIVE'
-    ? [entry.product.status === 'DRAFT' ? 'Activar el producto en Catálogo.' : 'Volver a activar el producto en Catálogo.']
-    : []),
-  ...(!entry.product.allergensReviewedAt
-    ? ['Clasificar en Inventario los insumos de las recetas y opciones; los alérgenos se calculan automáticamente.']
-    : []),
-  ...(!entry.profile.isActive ? ['Activar el perfil y guardar las reglas en Recetas y tiempos.'] : []),
-];
+  && entry.profile.isActive;
 
 const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('es');
+
+
+const ProductActions = ({ entry, canEditRules, canOpenCatalog, onRecipes }: {
+  entry: CakeConfiguration;
+  canEditRules: boolean;
+  canOpenCatalog: boolean;
+  onRecipes: (productId: number, panel?: 'recipe' | 'timings') => void;
+}) => {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const ready = entry.product.preparationMode === 'READY_STOCK';
+  const hasMenu = canEditRules || canOpenCatalog || isVisible(entry);
+  return <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+    {canEditRules && <Button size="sm" variant="outline" leftIcon={ready ? <PackageCheck className="size-4" /> : <BookOpen className="size-4" />} onClick={() => onRecipes(entry.product.id, 'recipe')}>{ready ? 'Existencias' : 'Receta'}</Button>}
+    {hasMenu && <>
+      <Button size="sm" variant="ghost" aria-label={`Más acciones de ${entry.product.name}`} aria-haspopup="menu" aria-expanded={Boolean(anchor)} onClick={(event) => setAnchor(event.currentTarget)}><MoreHorizontal className="size-5" /></Button>
+      <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)} slotProps={{ list: { 'aria-label': `Acciones de ${entry.product.name}` } }}>
+        {canEditRules && <MenuItem onClick={() => { setAnchor(null); onRecipes(entry.product.id, 'timings'); }}><Settings2 className="mr-2 size-4" />Tiempos y reglas</MenuItem>}
+        {canEditRules && entry.profile.saleMode === 'SEMI_CUSTOM' && <MenuItem component={Link} to={`${ROUTES.adminBuilder}?productId=${entry.product.id}`} onClick={() => setAnchor(null)}>Opciones de personalización</MenuItem>}
+        {canOpenCatalog && <MenuItem component={Link} to={`${ROUTES.adminCatalog}?producto=${entry.product.id}`} onClick={() => setAnchor(null)}>Ficha en Catálogo</MenuItem>}
+        {isVisible(entry) && <MenuItem component={Link} to={productHref({ ...entry.product, cakeSaleMode: entry.profile.saleMode })} onClick={() => setAnchor(null)}><ExternalLink className="mr-2 size-4" />Ver en la web</MenuItem>}
+      </Menu>
+    </>}
+  </div>;
+};
+
+const Publication = ({ entry }: { entry: CakeConfiguration }) => (
+  <div className="space-y-1.5">
+    <Badge variant={isVisible(entry) ? 'success' : 'warning'}>{isVisible(entry) ? 'Visible en la web' : 'Pendiente'}</Badge>
+    <p className="text-xs text-ink-muted">{entry.product.status === 'DRAFT' ? 'Borrador' : entry.product.status === 'INACTIVE' ? 'Producto inactivo' : entry.profile.isActive ? 'Perfil activo' : 'Perfil inactivo'}</p>
+    {!entry.profile.isActive && entry.product.status !== 'ACTIVE' && <p className="text-xs text-amber-800">Perfil inactivo</p>}
+  </div>
+);
+
+const Preparation = ({ entry }: { entry: CakeConfiguration }) => (
+  <div className="space-y-1.5">
+    <p className="font-semibold text-ink">{entry.product.preparationMode === 'READY_STOCK' ? 'Producto preparado' : 'Por encargo'}</p>
+    <p className="text-xs text-ink-muted">{entry.product.preparationMode === 'READY_STOCK' ? 'Venta según existencias' : `${entry.profile.minLeadHours} h de anticipación`}</p>
+    <p className="text-xs text-ink-muted">{MODE_LABELS[entry.profile.saleMode]}</p>
+  </div>
+);
+
+const Presentations = ({ entry }: { entry: CakeConfiguration }) => {
+  const active = entry.variants.filter((variant) => variant.isActive);
+  const price = active.length ? Math.min(...active.map((variant) => Number(variant.basePrice))) : null;
+  return <div className="space-y-1.5">
+    <p className="font-bold tabular-nums text-ink">{price === null ? 'Sin presentación activa' : `${active.length > 1 ? 'Desde ' : ''}${formatCurrency(price)}`}</p>
+    <p className="text-xs text-ink-muted">{entry.variants.length} {entry.variants.length === 1 ? 'presentación' : 'presentaciones'} · {active.length} {active.length === 1 ? 'activa' : 'activas'}</p>
+    {entry.options.length > 0 && <p className="text-xs text-ink-muted">{entry.options.length} opciones de personalización</p>}
+  </div>;
+};
 
 export const CakeOverview = ({ config, canCreate, canEditRules, canOpenCatalog, onCreated, onRecipes }: {
   config: CakeConfiguration[];
@@ -45,6 +91,8 @@ export const CakeOverview = ({ config, canCreate, canEditRules, canOpenCatalog, 
   const [visibility, setVisibility] = useState<VisibilityFilter>('all');
   const [mode, setMode] = useState<ModeFilter>('all');
   const [sortOrder, setSortOrder] = useState<SortOrder>('name');
+  const [preparation, setPreparation] = useState<PreparationFilter>('all');
+  const [pageSize, setPageSize] = useState(10);
   const [page, setPage] = useState(1);
   const listTopRef = useRef<HTMLDivElement>(null);
   const visibleCount = config.filter(isVisible).length;
@@ -53,6 +101,7 @@ export const CakeOverview = ({ config, canCreate, canEditRules, canOpenCatalog, 
     return config.filter((entry) => {
       if (visibility === 'visible' && !isVisible(entry)) return false;
       if (visibility === 'pending' && isVisible(entry)) return false;
+      if (preparation !== 'all' && entry.product.preparationMode !== preparation) return false;
       if (mode !== 'all' && entry.profile.saleMode !== mode) return false;
       return !term || normalize(`${entry.product.name} ${entry.product.slug} ${entry.product.category?.name ?? ''}`).includes(term);
     }).sort((a, b) => {
@@ -60,91 +109,73 @@ export const CakeOverview = ({ config, canCreate, canEditRules, canOpenCatalog, 
       const byName = a.product.name.localeCompare(b.product.name, 'es', { sensitivity: 'base' });
       return sortOrder === 'nameDesc' ? -byName : byName;
     });
-  }, [config, mode, query, sortOrder, visibility]);
-  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  }, [config, mode, preparation, query, sortOrder, visibility]);
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, pageCount);
-  const start = (currentPage - 1) * PAGE_SIZE;
-  const pageItems = filtered.slice(start, start + PAGE_SIZE);
-  const updateQuery = (value: string) => { setQuery(value); setPage(1); };
-  const updateVisibility = (value: VisibilityFilter) => { setVisibility(value); setPage(1); };
-  const updateMode = (value: ModeFilter) => { setMode(value); setPage(1); };
-  const changePage = (next: number) => { setPage(next); listTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
-
-  useEffect(() => {
-    if (page > pageCount) setPage(pageCount);
-  }, [page, pageCount]);
+  const start = (currentPage - 1) * pageSize;
+  const pageItems = filtered.slice(start, start + pageSize);
+  const reset = () => { setQuery(''); setVisibility('all'); setMode('all'); setPreparation('all'); setSortOrder('name'); setPage(1); };
+  const hasFilters = Boolean(query || visibility !== 'all' || mode !== 'all' || preparation !== 'all' || sortOrder !== 'name');
+  const changePage = (value: number) => { setPage(value); listTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  const actions = (entry: CakeConfiguration) => <ProductActions entry={entry} canEditRules={canEditRules} canOpenCatalog={canOpenCatalog} onRecipes={onRecipes} />;
+  const empty = <EmptyState variant="inset" icon={PackageCheck} title={config.length ? 'No hay productos con estos filtros' : 'Todavía no hay productos configurados'} description={config.length ? 'Prueba otro nombre o limpia los filtros para ver todos los productos.' : 'Crea un producto en Catálogo o completa una torta para configurar su preparación.'} action={hasFilters ? <Button variant="outline" onClick={reset}>Limpiar filtros</Button> : undefined} />;
 
   return (
-    <section className="space-y-5">
-      {canCreate && <><div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-white p-4"><p className="text-sm text-ink-muted">Para postres, turrones y bocaditos, crea el producto en Catálogo y configura aquí su receta y preparación.</p><Button component={Link} to={ROUTES.adminCatalog} variant="outline" size="sm">Abrir Catálogo</Button></div><CakeCreator onCreated={onCreated} /></>}
+    <section className="min-w-0 space-y-5" aria-label="Productos y preparación">
+      {canCreate && <CakeCreator onCreated={onCreated} />}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-xl font-black text-ink">Productos configurados</h2>
-          <p className="mt-1 text-sm text-ink-muted">Busca un producto, completa lo pendiente y publícala desde Catálogo.</p>
+          <p className="mt-1 text-sm text-ink-muted">Revisa cómo se vende y prepara cada producto. La publicación se gestiona en Catálogo.</p>
         </div>
         {canOpenCatalog && <Button className="w-full sm:w-auto" size="sm" variant="outline" component={Link} to={ROUTES.adminCatalog}>Abrir Catálogo</Button>}
       </div>
-      <div className="grid gap-3 sm:grid-cols-3" role="group" aria-label="Resumen de tortas">
-        <Card shadow="none" className="border-line p-4 sm:p-5"><p className="text-xs font-bold uppercase tracking-wide text-ink-muted">Perfiles creados</p><p className="mt-1 text-2xl font-black text-ink">{config.length}</p><p className="mt-1 text-xs text-ink-muted">Tortas con reglas de producción.</p></Card>
-        <Card shadow="none" className="border-green-200 bg-green-50/50 p-4 sm:p-5"><p className="text-xs font-bold uppercase tracking-wide text-green-800">Visibles en la web</p><p className="mt-1 text-2xl font-black text-green-900">{visibleCount}</p><p className="mt-1 text-xs text-green-800/80">Pueden recibir pedidos segón su disponibilidad.</p></Card>
+      <div className="grid gap-3 sm:grid-cols-3" role="group" aria-label="Resumen de productos">
+        <Card shadow="none" className="border-line p-4 sm:p-5"><p className="text-xs font-bold uppercase tracking-wide text-ink-muted">Productos configurados</p><p className="mt-1 text-2xl font-black text-ink">{config.length}</p><p className="mt-1 text-xs text-ink-muted">Con perfil y reglas de preparación.</p></Card>
+        <Card shadow="none" className="border-green-200 bg-green-50/50 p-4 sm:p-5"><p className="text-xs font-bold uppercase tracking-wide text-green-800">Visibles en la web</p><p className="mt-1 text-2xl font-black text-green-900">{visibleCount}</p><p className="mt-1 text-xs text-green-800/80">La venta depende de su disponibilidad.</p></Card>
         <Card shadow="none" className="border-amber-200 bg-amber-50/50 p-4 sm:p-5"><p className="text-xs font-bold uppercase tracking-wide text-amber-800">Pendientes</p><p className="mt-1 text-2xl font-black text-amber-900">{config.length - visibleCount}</p><p className="mt-1 text-xs text-amber-800/80">Revisa lo que falta antes de publicar.</p></Card>
       </div>
-      <div ref={listTopRef}><Card className="overflow-hidden p-0">
-        <div className="grid gap-3 border-b border-line bg-surface-muted/30 p-4 sm:grid-cols-2 sm:p-5 xl:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]">
-          <label className="block text-xs font-bold text-ink-muted">
-            Buscar producto
-            <span className="relative mt-1 block">
-              <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-muted" />
-              <input type="search" value={query} onChange={(event) => updateQuery(event.target.value)} placeholder="Nombre, categoría o enlace" className="h-10 w-full rounded-lg border border-line bg-white pl-9 pr-3 text-sm font-normal text-ink" />
-            </span>
-          </label>
-          <label className="block text-xs font-bold text-ink-muted">Publicación
-            <select value={visibility} onChange={(event) => updateVisibility(event.target.value as VisibilityFilter)} className="mt-1 h-10 w-full rounded-lg border border-line bg-white px-3 text-sm font-normal text-ink">
-              <option value="all">Todas</option><option value="visible">Visibles en la web</option><option value="pending">Pendientes</option>
-            </select>
-          </label>
-          <label className="block text-xs font-bold text-ink-muted">Modo de venta
-            <select value={mode} onChange={(event) => updateMode(event.target.value as ModeFilter)} className="mt-1 h-10 w-full rounded-lg border border-line bg-white px-3 text-sm font-normal text-ink">
-              <option value="all">Todos</option>{Object.entries(MODE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-          </label>
-          <label className="block text-xs font-bold text-ink-muted">Ordenar
-            <select value={sortOrder} onChange={(event) => { setSortOrder(event.target.value as SortOrder); setPage(1); }} className="mt-1 h-10 w-full rounded-lg border border-line bg-white px-3 text-sm font-normal text-ink">
-              <option value="name">Nombre: A a Z</option><option value="nameDesc">Nombre: Z a A</option><option value="pending">Pendientes primero</option>
-            </select>
-          </label>
-        </div>
-        {config.length === 0 ? (
-          <div className="p-8 text-center"><p className="font-bold">Todavía no hay perfiles de torta.</p><p className="mt-1 text-sm text-ink-muted">Crea un borrador arriba para comenzar.</p></div>
-        ) : filtered.length === 0 ? (
-          <div className="p-8 text-center"><p className="font-bold">No hay productos con estos filtros.</p><p className="mt-1 text-sm text-ink-muted">Prueba otro nombre o cambia los filtros.</p><Button size="sm" variant="outline" className="mt-3" onClick={() => { updateQuery(''); updateVisibility('all'); updateMode('all'); }}>Limpiar filtros</Button></div>
-        ) : (
-          <ul className="divide-y divide-line" aria-label="Productos configurados">
-            {pageItems.map((entry) => {
-              const visible = isVisible(entry);
-              const steps = pendingSteps(entry);
-              return <li key={entry.product.id} className="p-4 transition-colors hover:bg-surface-muted/50 sm:p-5">
-                <div className="grid gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)] xl:items-start">
-                  <div className="min-w-0"><h3 className="truncate text-base font-black text-ink" title={entry.product.name}>{entry.product.name}</h3><p className="mt-1 truncate text-xs text-ink-muted">{entry.product.category?.name ?? 'Sin categoría'} · {entry.product.slug}</p></div>
-                  <div><Badge variant={visible ? 'success' : 'warning'}>{visible ? 'Visible en la web' : 'Pendiente de publicación'}</Badge><p className="mt-1 text-xs text-ink-muted">{entry.product.status === 'DRAFT' ? 'Borrador' : entry.product.status === 'INACTIVE' ? 'Producto inactivo' : entry.profile.isActive ? 'Perfil activo' : 'Perfil inactivo'}</p></div>
-                  <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs"><div><dt className="text-ink-muted">Modo</dt><dd className="font-semibold text-ink">{MODE_LABELS[entry.profile.saleMode]}</dd></div><div><dt className="text-ink-muted">Anticipación</dt><dd className="font-semibold text-ink">{entry.profile.minLeadHours} h</dd></div><div><dt className="text-ink-muted">Presentaciones</dt><dd className="font-semibold text-ink">{entry.variants.length}</dd></div><div><dt className="text-ink-muted">Opciones</dt><dd className="font-semibold text-ink">{entry.options.length}</dd></div></dl>
-                </div>
-                {!visible && <details className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900"><summary className="cursor-pointer font-bold">Qué falta para publicarlo ({steps.length})</summary><ul className="mt-2 list-disc space-y-1 pl-5">{steps.map((step) => <li key={step}>{step}</li>)}</ul></details>}
-                <div className="mt-4 flex flex-col gap-2 border-t border-line pt-4 sm:flex-row sm:flex-wrap">
-                  {canEditRules && <><Button className="w-full sm:w-auto" size="sm" variant="outline" onClick={() => onRecipes(entry.product.id, 'recipe')}>Receta e insumos</Button><Button className="w-full sm:w-auto" size="sm" variant="outline" onClick={() => onRecipes(entry.product.id, 'timings')}>Tiempos y reglas</Button></>}
-                  {canEditRules && entry.profile.saleMode === 'SEMI_CUSTOM' && <Button className="w-full sm:w-auto" size="sm" variant="outline" component={Link} to={`${ROUTES.adminBuilder}?productId=${entry.product.id}`}>Opciones</Button>}
-                  {canOpenCatalog && <Button className="w-full sm:w-auto" size="sm" variant="outline" component={Link} to={`${ROUTES.adminCatalog}?producto=${entry.product.id}`}>Ficha en Catálogo</Button>}
-                  {visible && <Button className="w-full sm:w-auto" size="sm" variant="ghost" component={Link} to={ROUTES.cake(entry.product.slug)}>Ver en la web</Button>}
-                </div>
-              </li>;
-            })}
-          </ul>
-        )}
-        {filtered.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-surface-muted/50 px-4 py-3 text-xs text-ink-muted sm:px-5">
-          <p aria-live="polite">Mostrando {start + 1}–{Math.min(start + PAGE_SIZE, filtered.length)} de {filtered.length} tortas{filtered.length !== config.length ? ` (${config.length} en total)` : ''}</p>
-          <Pagination page={currentPage} totalPages={pageCount} onChange={changePage} />
-        </div>}
-      </Card></div>
+      <div ref={listTopRef} className="scroll-mt-5">
+        <ListToolbar
+          ariaLabel="Buscar y filtrar productos y preparación"
+          search={{ label: 'Buscar producto', placeholder: 'Nombre, categoría o enlace', value: query, onChange: (value) => { setQuery(value); setPage(1); } }}
+          results={filtered.length ? `Mostrando ${start + 1}–${Math.min(start + pageSize, filtered.length)} de ${filtered.length} productos` : 'No hay productos con estos filtros'}
+          hint={hasFilters ? `${config.length} productos configurados en total. Combina los filtros para encontrar lo que necesitas.` : 'Combina publicación, preparación y modo de venta para encontrar lo que necesitas.'}
+          onReset={hasFilters ? reset : undefined}
+          filters={<>
+            <ListToolbarFilterGroup<VisibilityFilter> label="Publicación" ariaLabel="Filtrar productos por publicación" value={visibility} onChange={(value) => { setVisibility(value); setPage(1); }} options={[{ value: 'all', label: 'Todos' }, { value: 'visible', label: 'Visibles en la web' }, { value: 'pending', label: 'Pendientes' }]} />
+            <ListToolbarFilterGroup<PreparationFilter> label="Preparación" ariaLabel="Filtrar productos por preparación" value={preparation} onChange={(value) => { setPreparation(value); setPage(1); }} options={[{ value: 'all', label: 'Todas' }, { value: 'MADE_TO_ORDER', label: 'Por encargo' }, { value: 'READY_STOCK', label: 'Producto preparado' }]} />
+            <ListToolbarFilterGroup<ModeFilter> label="Modo de venta" ariaLabel="Filtrar productos por modo de venta" value={mode} onChange={(value) => { setMode(value); setPage(1); }} options={[{ value: 'all', label: 'Todos' }, ...Object.entries(MODE_LABELS).map(([value, label]) => ({ value: value as ModeFilter, label }))]} />
+          </>}
+        >
+          <ListToolbarSelect<SortOrder> label="Ordenar por" value={sortOrder} onChange={(value) => { setSortOrder(value as SortOrder); setPage(1); }} options={[{ value: 'name', label: 'Nombre: A a Z' }, { value: 'nameDesc', label: 'Nombre: Z a A' }, { value: 'pending', label: 'Pendientes primero' }]} />
+          <ListToolbarSelect<number> label="Por página" ariaLabel="Productos por página" className="sm:max-w-40 sm:flex-[1_1_8rem]" value={pageSize} onChange={(value) => { setPageSize(Number(value)); setPage(1); }} options={[10, 25, 50].map((value) => ({ value, label: `${value} productos` }))} />
+        </ListToolbar>
+      </div>
+      <div className="hidden lg:block">
+        <Table caption="Productos configurados y su preparación" className="min-w-[920px]">
+          <Thead><Tr><Th>Producto</Th><Th>Publicación</Th><Th>Venta y preparación</Th><Th>Presentaciones y precio</Th><Th align="right">Acciones</Th></Tr></Thead>
+          <Tbody>
+            {pageItems.map((entry) => <Tr key={entry.product.id}>
+              <Td className="min-w-52 max-w-80 align-top"><div className="flex gap-3"><span className="grid size-10 shrink-0 place-items-center rounded-card bg-brand-50 text-brand-700"><PackageCheck className="size-5" /></span><div className="min-w-0"><p className="break-words font-bold leading-6 text-ink">{entry.product.name}</p><p className="mt-1 text-xs text-ink-muted">{entry.product.category?.name ?? 'Sin categoría'}</p><p className="mt-1 break-all text-label text-ink-muted">{entry.product.slug}</p></div></div></Td>
+              <Td className="align-top"><Publication entry={entry} /></Td>
+              <Td className="align-top"><Preparation entry={entry} /></Td>
+              <Td className="align-top"><Presentations entry={entry} /></Td>
+              <Td className="align-top">{actions(entry)}</Td>
+            </Tr>)}
+            {!pageItems.length && <Tr><Td colSpan={5}>{empty}</Td></Tr>}
+          </Tbody>
+        </Table>
+      </div>
+      <div className="space-y-3 lg:hidden" aria-label="Productos configurados">
+        {pageItems.map((entry) => <Card key={entry.product.id} className="min-w-0 p-4 sm:p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0 flex-1 basis-40"><h3 className="break-words font-bold leading-6 text-ink">{entry.product.name}</h3><p className="mt-1 text-xs text-ink-muted">{entry.product.category?.name ?? 'Sin categoría'}</p></div><Publication entry={entry} /></div>
+          <dl className="mt-4 grid gap-4 border-t border-line pt-4 sm:grid-cols-2"><div><dt className="mb-2 text-xs font-semibold text-ink-muted">Venta y preparación</dt><dd><Preparation entry={entry} /></dd></div><div><dt className="mb-2 text-xs font-semibold text-ink-muted">Presentaciones y precio</dt><dd><Presentations entry={entry} /></dd></div></dl>
+          <div className="mt-4 border-t border-line pt-3">{actions(entry)}</div>
+        </Card>)}
+        {!pageItems.length && empty}
+      </div>
+      {pageCount > 1 && <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface p-4"><p className="text-sm text-ink-muted">Página {currentPage} de {pageCount}</p><Pagination page={currentPage} totalPages={pageCount} onChange={changePage} /></div>}
     </section>
   );
 };

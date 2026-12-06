@@ -12,7 +12,7 @@ import { adminApi } from '../services/admin.service';
 import type { AdminOrderDetail, CustomerContactRecord } from '../types';
 
 const labels = { WHATSAPP: 'WhatsApp', EMAIL: 'Correo', PHONE: 'Llamada', IN_PERSON: 'En persona' };
-export function OrderCustomerContact({ order, onRecorded }: { order: AdminOrderDetail; onRecorded: () => Promise<void> }) {
+export function OrderCustomerContact({ order, prepared = false, onRecorded }: { order: AdminOrderDetail; prepared?: boolean; onRecorded: () => Promise<void> }) {
   const { can } = usePermissions();
   const [editing, setEditing] = useState(false);
   const [channel, setChannel] = useState<CustomerContactRecord['channel']>('WHATSAPP');
@@ -23,7 +23,7 @@ export function OrderCustomerContact({ order, onRecorded }: { order: AdminOrderD
   const pending = order.status === 'PENDING_PAYMENT';
   const delivered = order.status === 'DELIVERED';
   const closed = ['DELIVERED', 'CANCELLED', 'REFUNDED'].includes(order.status);
-  const message = delivered ? `Hola ${order.contactName ?? ''}, somos Misky Challay. Tu pedido ${order.orderNumber} fue entregado. Gracias por confiar en nosotros. Esperamos que disfrutes tu celebración.` : `Hola ${order.contactName ?? ''}, somos Misky Challay. Recibimos tu pedido ${order.orderNumber}.${pending ? ' El pago está pendiente de confirmación.' : ''} Quisiéramos coordinar contigo el diseño, las imágenes de referencia y la entrega o el recojo.`;
+  const message = delivered ? `Hola ${order.contactName ?? ''}, somos Misky Challay. Tu pedido ${order.orderNumber} fue entregado. Gracias por confiar en nosotros. Esperamos que disfrutes tu celebración.` : prepared ? `Hola ${order.contactName ?? ''}, somos Misky Challay. Tu pedido ${order.orderNumber} está listo. Coordinemos la entrega o el recojo.` : `Hola ${order.contactName ?? ''}, somos Misky Challay. Recibimos tu pedido ${order.orderNumber}.${pending ? ' El pago está pendiente de confirmación.' : ''} Quisiéramos coordinar contigo el diseño, las imágenes de referencia y la entrega o el recojo.`;
   const whatsapp = whatsappLink(order.contactPhone, message);
   const record = async () => {
     if (saving) return;
@@ -33,7 +33,7 @@ export function OrderCustomerContact({ order, onRecorded }: { order: AdminOrderD
     finally { setSaving(false); }
   };
   return <section className="grid gap-3 rounded-card border border-brand-200 bg-brand-50/40 p-3" aria-label="Coordinación con el cliente">
-    <div><h4 className="font-bold">{contact ? 'Contacto inicial registrado' : closed ? 'Atención al cliente' : 'Contacto inicial pendiente'}</h4><p className="mt-1 text-xs leading-5 text-ink-muted">{contact ? `${labels[contact.channel]} · ${formatDate(contact.contactedAt)}` : closed ? 'Mantén el contacto para atender cualquier consulta sobre este pedido.' : 'Contacta al cliente desde el inicio para revisar el diseño, las referencias y la entrega o el recojo.'}</p>{contact?.note && <p className="mt-2 whitespace-pre-wrap text-xs">{contact.note}</p>}</div>
+    <div><h4 className="font-bold">{contact ? 'Contacto inicial registrado' : closed ? 'Atención al cliente' : 'Contacto inicial pendiente'}</h4><p className="mt-1 text-xs leading-5 text-ink-muted">{contact ? `${labels[contact.channel]} · ${formatDate(contact.contactedAt)}` : closed ? 'Mantén el contacto para atender cualquier consulta sobre este pedido.' : prepared ? 'Coordina la entrega o el recojo; este producto no necesita revisión de diseño.' : 'Contacta al cliente desde el inicio para revisar el diseño, las referencias y la entrega o el recojo.'}</p>{contact?.note && <p className="mt-2 whitespace-pre-wrap text-xs">{contact.note}</p>}</div>
     <div className="flex flex-wrap gap-2">
       {whatsapp && <a href={whatsapp} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-field border border-line bg-white px-3 text-xs font-semibold text-brand-700"><MessageCircle className="size-4" /> Contactar por WhatsApp</a>}
       {order.customerEmail && <a href={`mailto:${order.customerEmail}?subject=${encodeURIComponent(`Coordinación del pedido ${order.orderNumber}`)}&body=${encodeURIComponent(message)}`} className="inline-flex min-h-11 items-center gap-2 rounded-field border border-line bg-white px-3 text-xs font-semibold text-brand-700"><Mail className="size-4" /> Escribir correo</a>}

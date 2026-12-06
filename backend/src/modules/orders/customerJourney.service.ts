@@ -19,6 +19,16 @@ import { checkoutService, resolveDestination } from '@modules/checkout/checkout.
 import { cakeProductionService } from '@modules/cakes/cakeProduction.service';
 import { splitTaxFromGross } from '@shared/utils/tax';
 import type { BranchScopeCheck } from '@shared/utils/scope';
+import { ORDER_STATUS, type OrderStatus } from '@config/constants';
+
+const GIFT_SHAREABLE_STATUSES: OrderStatus[] = [
+  ORDER_STATUS.CONFIRMED,
+  ORDER_STATUS.PREPARING,
+  ORDER_STATUS.READY,
+  ORDER_STATUS.OUT_FOR_DELIVERY,
+  ORDER_STATUS.DELIVERED,
+];
+export const canShareGift = (status: OrderStatus): boolean => GIFT_SHAREABLE_STATUSES.includes(status);
 
 const phone = z
   .string()
@@ -239,7 +249,17 @@ export const customerJourneyService = {
           }))
           .filter((item) => item.instructions),
       },
-      gift: order.giftJson,
+      status: order.status,
+      gift: order.giftJson
+        ? {
+            recipientName: order.giftJson.recipientName,
+            hidePrices: order.giftJson.hidePrices,
+            message: order.giftJson.message,
+            ...(canShareGift(order.status) && order.giftJson.token
+              ? { token: order.giftJson.token }
+              : {}),
+          }
+        : undefined,
     };
   },
   async create(number: string, userId: number, raw: z.infer<typeof createCaseSchema>) {

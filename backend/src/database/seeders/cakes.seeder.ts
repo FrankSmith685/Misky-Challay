@@ -25,7 +25,7 @@ const CAKES: Array<{
   {
     slug: 'torta-a-tu-gusto', name: 'Torta a tu gusto',
     description: 'Elige ocasión, bizcocho, relleno, cobertura y decoración. Precio inicial de demostración.',
-    mode: 'SEMI_CUSTOM', type: 'CUSTOMIZABLE', lead: 72, image: '/images/cakes/custom.png',
+    mode: 'SEMI_CUSTOM', type: 'CUSTOMIZABLE', lead: 24, image: '/images/cakes/custom.png',
     variants: [
       { sku: 'DF-PERSONAL-12', name: '12 porciones', price: 180, servings: 12, effort: { BAKING: 55, COOLING: 35, FILLING: 45, DECORATING: 55, QA: 20, DISPATCH: 10 } },
       { sku: 'DF-PERSONAL-24', name: '24 porciones', price: 260, servings: 24, effort: { BAKING: 80, COOLING: 50, FILLING: 70, DECORATING: 85, QA: 25, DISPATCH: 15 } },
@@ -120,7 +120,7 @@ export const seedCakes = async (): Promise<void> => {
     const [item] = await InventoryItem.findOrCreate({ where: { code: material.code }, defaults: { code: material.code, name: material.name, unit: material.unit, minLevel: 0 } });
     materialIds.set(material.code, item.id);
   }
-  const [category] = await Category.findOrCreate({ where: { slug: 'tortas' }, defaults: { slug: 'tortas', name: 'Tortas', sortOrder: 1, isActive: true } });
+  const [category] = await Category.findOrCreate({ where: { slug: 'tortas' }, defaults: { slug: 'tortas', name: 'Tortas', family: 'CAKE', sortOrder: 1, isActive: true } });
   for (const cake of CAKES) {
     const [product] = await Product.findOrCreate({ where: { slug: cake.slug }, defaults: {
       categoryId: category.id, type: cake.type === 'FIXED' ? PRODUCT_TYPE.FIXED : PRODUCT_TYPE.CUSTOMIZABLE,

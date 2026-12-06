@@ -127,6 +127,49 @@ export class StripeProvider implements PaymentProvider {
     }
   }
 
+  /**
+   * Recupera el estado de una Checkout Session cuando el webhook todavía no
+   * llegó. Stripe puede entregar el evento con retraso o mientras el endpoint
+   * público cambia (por ejemplo, durante las pruebas con ngrok); en ese caso
+   * el cliente no debe volver a pagar ni abrir otra sesión.
+   */
+  async lookupCheckout(providerReference: string): Promise<WebhookOutcome> {
+    const session = await this.stripe.checkout.sessions.retrieve(providerReference);
+    const paymentStatus = session.payment_status ?? 'unknown';
+    const sessionStatus = session.status ?? 'unknown';
+    const eventId = `reconcile:${session.id}:${sessionStatus}:${paymentStatus}`;
+
+    if (paymentStatus === 'paid') {
+      return {
+        kind: 'PAID',
+        eventId,
+        eventType: 'checkout.session.completed',
+        providerReference: session.id,
+        method: session.payment_method_types?.[0],
+        amount: session.amount_total === null ? undefined : (session.amount_total ?? undefined) / 100,
+        currency: session.currency ?? undefined,
+      };
+    }
+
+    if (sessionStatus === 'expired') {
+      return {
+        kind: 'FAILED',
+        eventId,
+        eventType: 'checkout.session.expired',
+        providerReference: session.id,
+        reason: 'checkout.session.expired',
+      };
+    }
+
+    // Una sesión abierta/completa pero aún no pagada puede completarse más
+    // adelante con un método diferido; no se marca como fallida aquí.
+    return {
+      kind: 'IGNORED',
+      eventId,
+      eventType: `checkout.session.${sessionStatus}`,
+    };
+  }
+
   async refund(input: RefundInput): Promise<RefundResult> {
     const session = await this.stripe.checkout.sessions.retrieve(input.providerReference);
     const paymentIntentId =

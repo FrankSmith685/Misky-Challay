@@ -1,16 +1,20 @@
+import { Table, Tbody, Td, Th, Thead, Tr } from '@components/ui/Table';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AlertTriangle, BookText, Download, Inbox, RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, BookText, CalendarDays, Clock3, Download, Inbox, RefreshCw, ShieldCheck } from 'lucide-react';
 import toast from '@components/mui/MuiToast';
 import { Card } from '@components/ui/Card';
 import { Button } from '@components/ui/Button';
+import { FormGrid, FormSection } from '@components/ui/FormSection';
+import { Input } from '@components/ui/Input';
 import { Modal } from '@components/ui/Modal';
+import { ResponsiveSectionNav } from '@components/ui/ResponsiveSectionNav';
 import { Textarea } from '@components/ui/Textarea';
 import { Select, SelectOption } from '@components/ui/Select';
 import { Pagination } from '@components/ui/Pagination';
-import { FilterPills } from '@components/ui/FilterPills';
-import { PageLoader } from '@components/common/PageLoader';
-import { PageHeader } from '@components/common/PageHeader';
+import { ListToolbar, ListToolbarFilterGroup } from '@components/ui/ListToolbar';
+import { ModuleLoader } from '@components/common/PageLoader';
+import { AdminPageHeader } from '@features/admin/components/AdminPageHeader';
 import { EmptyState } from '@components/common/EmptyState';
 import { LoadError } from '@components/common/LoadError';
 import {
@@ -21,6 +25,7 @@ import {
 import { getApiErrorMessage } from '@services/api/client';
 import { formatCurrency, formatDate } from '@lib/format';
 import { useDebounce } from '@hooks/useDebounce';
+import { usePermissions } from '@hooks/usePermissions';
 import {
   complaintsAdminApi,
   type ComplaintDetail,
@@ -42,6 +47,7 @@ const isFilterValue = (value: string): value is FilterValue =>
   ['', 'RECEIVED', 'IN_PROGRESS', 'RESOLVED', 'overdue'].includes(value);
 
 const AdminComplaintsPage = () => {
+  const { isSuperAdmin } = usePermissions();
   /*
    * Los filtros viven en la URL, no en el estado local.
    *
@@ -51,8 +57,11 @@ const AdminComplaintsPage = () => {
    * ahora es un boton, tampoco tendria adonde llevar.
    */
   const [params, setParams] = useSearchParams();
+  const latestParams = useRef(params);
+  useEffect(() => { latestParams.current = params; }, [params]);
   const rawFilter = params.get('estado') ?? '';
   const filter: FilterValue = isFilterValue(rawFilter) ? rawFilter : '';
+  const section = params.get('seccion') === 'calendario' ? 'calendar' : filter === 'overdue' ? 'overdue' : 'inbox';
   const search = params.get('q') ?? '';
   const page = Math.max(1, Number(params.get('pagina')) || 1);
   const debouncedSearch = useDebounce(search, 400);
@@ -61,7 +70,6 @@ const AdminComplaintsPage = () => {
   const [meta, setMeta] = useState<PaginationMeta | null>(null);
   const [summary, setSummary] = useState<ComplaintSummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   // Token de secuencia: cada carga se numera y solo la ULTIMA lanzada puede escribir
@@ -100,7 +108,6 @@ const AdminComplaintsPage = () => {
     } finally {
       if (id === requestId.current) {
         setIsLoading(false);
-        setHasLoadedOnce(true);
       }
     }
   }, [query, page]);
@@ -111,23 +118,28 @@ const AdminComplaintsPage = () => {
 
   /** Escribe un filtro en la URL. Cambiar de filtro o buscar vuelve a la primera pagina. */
   const patchParams = (changes: Record<string, string>, resetPage = true) => {
-    setParams(
-      (current) => {
-        const next = new URLSearchParams(current);
-        Object.entries(changes).forEach(([key, value]) => {
-          if (value) next.set(key, value);
-          else next.delete(key);
-        });
-        if (resetPage) next.delete('pagina');
-        return next;
-      },
-      { replace: true },
-    );
+    const next = new URLSearchParams(latestParams.current);
+    Object.entries(changes).forEach(([key, value]) => {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    });
+    if (resetPage) next.delete('pagina');
+    latestParams.current = next;
+    setParams(next, { replace: true });
   };
 
   const changeFilter = (value: FilterValue) => patchParams({ estado: value });
   const changeSearch = (value: string) => patchParams({ q: value });
   const changePage = (value: number) => patchParams({ pagina: String(value) }, false);
+  const changeSection = (value: string) => {
+    if (value === section) return;
+    if (value === 'calendar') {
+      patchParams({ seccion: 'calendario' }, false);
+      return;
+    }
+    const nextFilter = value === 'overdue' ? 'overdue' : filter === 'overdue' ? '' : filter;
+    patchParams({ seccion: '', estado: nextFilter }, nextFilter !== filter);
+  };
 
   const exportCsv = async () => {
     setIsExporting(true);
@@ -165,17 +177,47 @@ const AdminComplaintsPage = () => {
   const [holidays, setHolidays] = useState<Array<{ holidayDate: string; label: string; isActive: boolean; source: 'NATIONAL' | 'CUSTOM' }>>([]);
   const [holidayDate, setHolidayDate] = useState('');
   const [holidayLabel, setHolidayLabel] = useState('');
+  const [calendarError, setCalendarError] = useState<string | null>(null);
+  const [isLoadingCalendar, setIsLoadingCalendar] = useState(true);
+  const [isSavingHoliday, setIsSavingHoliday] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const calendarRequestId = useRef(0);
+
+  const loadCalendar = useCallback(async () => {
+    const id = ++calendarRequestId.current;
+    setIsLoadingCalendar(true);
+    try {
+      const days = await complaintsAdminApi.holidays();
+      if (id !== calendarRequestId.current) return;
+      setHolidays(days);
+      setCalendarError(null);
+    } catch (error) {
+      if (id === calendarRequestId.current) setCalendarError(getApiErrorMessage(error));
+    } finally {
+      if (id === calendarRequestId.current) setIsLoadingCalendar(false);
+    }
+  }, []);
 
   useEffect(() => {
     void complaintsAdminApi.assignees().then(setAssignees).catch(() => undefined);
-    void complaintsAdminApi.holidays().then(setHolidays).catch(() => undefined);
-  }, []);
+    void loadCalendar();
+  }, [loadCalendar]);
 
   const saveHoliday = async () => {
+    if (isSavingHoliday) return;
     if (!holidayDate || holidayLabel.trim().length < 3) { toast.error('Indica fecha y nombre del feriado'); return; }
-    try { await complaintsAdminApi.saveHoliday({ holidayDate, label: holidayLabel.trim(), isActive: true, reason: 'Actualización del calendario legal por superadmin' }); setHolidays(await complaintsAdminApi.holidays()); setHolidayDate(''); setHolidayLabel(''); toast.success('Calendario legal actualizado'); }
-    catch (error) { toast.error(getApiErrorMessage(error)); }
+    setIsSavingHoliday(true);
+    try {
+      await complaintsAdminApi.saveHoliday({ holidayDate, label: holidayLabel.trim(), isActive: true, reason: 'Actualización del calendario legal por superadmin' });
+      setHolidayDate('');
+      setHolidayLabel('');
+      toast.success('Calendario legal actualizado');
+      await loadCalendar();
+    } catch (error) {
+      toast.error(getApiErrorMessage(error));
+    } finally {
+      setIsSavingHoliday(false);
+    }
   };
 
   const openDetail = async (id: number) => {
@@ -272,20 +314,24 @@ const AdminComplaintsPage = () => {
     { value: 'RECEIVED', label: 'Recibidos', count: summary?.received },
     { value: 'IN_PROGRESS', label: 'En proceso', count: summary?.inProgress },
     { value: 'RESOLVED', label: 'Atendidos', count: summary?.resolved },
-    { value: 'overdue', label: 'Vencidos', count: summary?.overdue },
   ];
 
   const overdueTotal = summary?.overdue ?? 0;
+  const sections = [
+    { items: [
+      { value: 'inbox', label: 'Bandeja', icon: Inbox },
+      { value: 'overdue', label: 'Vencidos', icon: Clock3,
+        status: overdueTotal ? { label: String(overdueTotal), variant: 'danger' as const } : undefined },
+    ] },
+    { label: 'Configuración', items: [{ value: 'calendar', label: 'Calendario de atención', icon: CalendarDays }] },
+  ];
+  const activeHolidays = holidays.filter((day) => day.isActive);
+  const hasListFilters = Boolean(search || (section === 'inbox' && filter));
 
-  // Solo en la PRIMERA carga se ocupa toda la pantalla: en recargas (filtro, pagina)
-  // se conserva la barra de filtros para no dejar al usuario sin controles.
-  if (!hasLoadedOnce) return <PageLoader />;
-
-  const list = loadError ? (
-    <LoadError className="mt-4" message={loadError} onRetry={() => void load()} />
+  const list = isLoading ? <ModuleLoader /> : loadError ? (
+    <LoadError message={loadError} onRetry={() => void load()} />
   ) : rows.length === 0 ? (
     <EmptyState
-      className="mt-4"
       icon={Inbox}
       title="No hay reclamos"
       description="No encontramos reclamos con los filtros seleccionados."
@@ -293,15 +339,16 @@ const AdminComplaintsPage = () => {
   ) : null;
 
   return (
-    <div>
-      <PageHeader
+    <div className="grid min-w-0 gap-3 sm:gap-4">
+      <AdminPageHeader
+        className="mb-0"
         eyebrow="Administración"
         icon={BookText}
         title="Libro de Reclamaciones"
         description="Atiende cada reclamo dentro del plazo legal. El consumidor recibe tu respuesta por correo."
         action={
           <>
-            <Button
+            {section !== 'calendar' && <Button
               variant="outline"
               size="sm"
               isLoading={isExporting}
@@ -309,153 +356,198 @@ const AdminComplaintsPage = () => {
               onClick={() => void exportCsv()}
             >
               Exportar CSV
-            </Button>
-            <Button variant="outline" size="sm" isLoading={isLoading} leftIcon={<RefreshCw className="size-4" />} onClick={() => void load()}>
+            </Button>}
+            <Button variant="outline" size="sm" isLoading={section === 'calendar' ? isLoadingCalendar : isLoading} disabled={section === 'calendar' && isSavingHoliday} leftIcon={<RefreshCw className="size-4" />} onClick={() => void (section === 'calendar' ? loadCalendar() : load())}>
               Actualizar
             </Button>
           </>
         }
       />
 
-      {overdueTotal > 0 && filter !== 'overdue' && (
-        // El aviso es un BOTON: antes anunciaba los vencidos y no llevaba a ellos,
-        // asi que la unica forma de encontrarlos era recorrer pagina por pagina
-        // mirando las fechas en rojo.
-        <button
-          type="button"
-          onClick={() => changeFilter('overdue')}
-          className="mt-4 flex min-h-11 w-full items-center gap-2 rounded-card border border-red-200 bg-red-50 px-4 py-2.5 text-left text-sm font-medium text-red-700 transition-colors hover:bg-red-100"
-        >
-          {overdueTotal === 1
-            ? 'Hay 1 reclamo con el plazo de respuesta vencido.'
-            : `Hay ${overdueTotal} reclamos con el plazo de respuesta vencido.`}
-          <span className="ml-auto shrink-0 font-bold underline">Ver los vencidos</span>
-        </button>
-      )}
-
-      {summary && (
-        <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
-          <Metric label="Vence en 3 días" value={summary.dueSoon} tone={summary.dueSoon ? 'amber' : 'default'} />
-          <Metric label="Sin responsable" value={summary.unassigned} tone={summary.unassigned ? 'red' : 'default'} />
-          <Metric label="Escalados" value={summary.escalated} tone={summary.escalated ? 'amber' : 'default'} />
-          <Metric label="Reabiertos" value={summary.reopened} tone="default" />
-          <Metric label="Avisos fallidos" value={summary.notificationFailures} tone={summary.notificationFailures ? 'red' : 'default'} />
-        </div>
-      )}
-
-      <Card className="mt-4 p-4">
-        <div className="flex flex-wrap items-end gap-3">
-          <div><FieldLabel>Agregar excepción o feriado</FieldLabel><input type="date" value={holidayDate} onChange={(event) => setHolidayDate(event.target.value)} className="h-10 rounded-field border border-line bg-surface px-3 text-sm" /></div>
-          <input value={holidayLabel} onChange={(event) => setHolidayLabel(event.target.value)} placeholder="Nombre del día" className="h-10 flex-1 rounded-field border border-line bg-surface px-3 text-sm" />
-          <Button size="sm" variant="outline" onClick={() => void saveHoliday()}>Guardar calendario</Button>
-        </div>
-        <p className="mt-2 text-xs text-ink-muted">La fecha límite se calcula con lunes a viernes y estos feriados nacionales o excepciones. El calendario queda auditado.</p>
-        {holidays.filter((day) => day.isActive).slice(0, 8).map((day) => <span key={day.holidayDate} className="mr-2 mt-2 inline-block rounded-full bg-surface-muted px-2 py-1 text-xs text-ink-muted">{day.holidayDate} · {day.label}</span>)}
-      </Card>
-
-      <div className="mt-5 flex flex-col gap-3 rounded-card border border-line bg-surface p-3 shadow-e1 sm:flex-row sm:items-center">
-        <FilterPills
-          options={filters}
-          value={filter}
-          onChange={changeFilter}
-          ariaLabel="Filtrar reclamos por estado"
-        />
-
-        <div className="relative sm:ml-auto">
-          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-muted" />
-          <input
-            value={search}
-            onChange={(event) => changeSearch(event.target.value)}
-            placeholder="Código, nombre o documento"
-            aria-label="Buscar reclamos"
-            className="h-11 w-full rounded-field border border-line bg-surface-muted pl-9 pr-3 text-sm outline-none transition-colors focus:border-brand-500 focus:bg-surface sm:w-64"
-          />
-        </div>
-      </div>
-
-      {list ?? (
-        <>
-          {/* Escritorio: tabla */}
-          <div className="mt-4 hidden overflow-x-auto rounded-card border border-line bg-surface shadow-e1 md:block">
-            <table className="w-full min-w-[720px] text-sm">
-              <caption className="sr-only">
-                Reclamos del Libro de Reclamaciones con su estado y su plazo de respuesta
-              </caption>
-              <thead className="border-b border-line bg-surface-muted text-left text-xs uppercase tracking-wide text-ink-muted">
-                <tr>
-                  <th scope="col" className="p-3">Código</th>
-                  <th scope="col" className="p-3">Tipo</th>
-                  <th scope="col" className="p-3">Consumidor</th>
-                  <th scope="col" className="p-3">Estado</th>
-                  <th scope="col" className="p-3">Vence</th>
-                  <th scope="col" className="p-3"><span className="sr-only">Acciones</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row.id} className="border-b border-line last:border-0">
-                    <td className="p-3 font-medium text-brand-700">{row.code}</td>
-                    <td className="p-3 text-xs text-ink-muted">
-                      {TYPE_LABEL[row.type] ?? row.type}
-                      <span className="block text-[11px]">{row.itemType === 'SERVICIO' ? 'Servicio' : 'Producto'}</span>
-                    </td>
-                    <td className="p-3">
-                      <p className="text-ink">{row.consumerName}</p>
-                      <p className="text-xs text-ink-muted">{row.email}</p>
-                    </td>
-                    <td className="p-3"><ComplaintStatusBadge status={row.status} /></td>
-                    <td className={`p-3 text-xs ${isComplaintOverdue(row) ? 'font-semibold text-red-700' : 'text-ink-muted'}`}>
-                      {formatDate(row.dueAt)}
-                      {isComplaintOverdue(row) && <ComplaintOverdueBadge className="mt-1 flex w-fit" />}
-                    </td>
-                    <td className="p-3 text-right">
-                      <Button size="sm" variant="ghost" isLoading={loadingId === row.id} onClick={() => void openDetail(row.id)}>
-                        {row.status === 'RESOLVED' ? 'Ver' : 'Responder'}
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Móvil: tarjetas apiladas con la acción dentro */}
-          <div className="mt-4 grid gap-3 md:hidden">
-            {rows.map((row) => (
-              <Card key={row.id} className="p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="font-bold text-brand-700">{row.code}</p>
-                    <p className="mt-0.5 text-xs text-ink-muted">
-                      {TYPE_LABEL[row.type] ?? row.type} · {row.consumerName}
-                    </p>
+      <ResponsiveSectionNav
+        variant="sidebar"
+        label="Sección de reclamaciones"
+        navigationLabel="Secciones del Libro de Reclamaciones"
+        value={section}
+        groups={sections}
+        onChange={changeSection}
+      >
+        <div className="@container grid min-w-0 gap-3 sm:gap-4">
+          {section === 'calendar' ? (
+            <FormSection
+              title="Calendario de atención"
+              icon={CalendarDays}
+              density="compact"
+              headingLevel={2}
+              className="min-w-0"
+              description="Los feriados y las excepciones se toman en cuenta al calcular el plazo de respuesta."
+            >
+              {isSuperAdmin && (
+                <form className="mb-4 grid min-w-0 gap-3 border-b border-line pb-4" onSubmit={(event) => { event.preventDefault(); void saveHoliday(); }}>
+                  <FormGrid maxColumns={2}>
+                    <Input label="Agregar excepción o feriado" type="date" value={holidayDate} onChange={(event) => setHolidayDate(event.target.value)} disabled={isSavingHoliday} required />
+                    <Input label="Nombre del día" value={holidayLabel} onChange={(event) => setHolidayLabel(event.target.value)} disabled={isSavingHoliday} minLength={3} maxLength={120} required />
+                  </FormGrid>
+                  <div className="flex justify-end">
+                    <Button type="submit" size="sm" variant="outline" disabled={isLoadingCalendar} isLoading={isSavingHoliday}>Guardar calendario</Button>
                   </div>
-                  <ComplaintStatusBadge status={row.status} />
-                </div>
-                <div className="my-3 border-t border-line" />
-                <div className="flex items-end justify-between gap-3">
-                  <div>
-                    <p className="text-xs text-ink-muted">Vence</p>
-                    <p className={`mt-0.5 text-sm font-semibold ${isComplaintOverdue(row) ? 'text-red-700' : 'text-ink'}`}>
-                      {formatDate(row.dueAt)}
-                    </p>
-                    {isComplaintOverdue(row) && <ComplaintOverdueBadge className="mt-1" />}
-                  </div>
-                  <Button size="sm" variant="ghost" isLoading={loadingId === row.id} onClick={() => void openDetail(row.id)}>
-                    {row.status === 'RESOLVED' ? 'Ver' : 'Responder'}
-                  </Button>
-                </div>
-              </Card>
-            ))}
-          </div>
-        </>
-      )}
+                </form>
+              )}
+              {isLoadingCalendar ? (
+                <ModuleLoader />
+              ) : calendarError ? (
+                <LoadError message={calendarError} onRetry={() => void loadCalendar()} />
+              ) : activeHolidays.length ? (
+                <ul aria-label="Feriados y excepciones vigentes" className="grid gap-2 @min-[600px]:grid-cols-2">
+                  {activeHolidays.map((day) => (
+                    <li key={day.holidayDate} className="grid min-w-0 gap-0.5 rounded-field bg-surface-muted px-3 py-2 text-sm @min-[400px]:grid-cols-[auto_1fr] @min-[400px]:gap-x-3">
+                      <time dateTime={day.holidayDate} className="text-xs font-semibold text-ink-muted">{day.holidayDate}</time>
+                      <span className="min-w-0 wrap-anywhere">{day.label}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="text-sm text-ink-muted">No hay feriados ni excepciones registrados.</p>}
+            </FormSection>
+          ) : (
+            <>
+              {overdueTotal > 0 && section === 'inbox' && (
+                // El aviso es un BOTON: antes anunciaba los vencidos y no llevaba a ellos,
+                // asi que la unica forma de encontrarlos era recorrer pagina por pagina
+                // mirando las fechas en rojo.
+                <button
+                  type="button"
+                  onClick={() => changeSection('overdue')}
+                  className="flex min-h-11 w-full items-center gap-2 rounded-card border border-red-200 bg-red-50 px-4 py-2.5 text-left text-sm font-medium text-red-700 transition-colors hover:bg-red-100"
+                >
+                  {overdueTotal === 1
+                    ? 'Hay 1 reclamo con el plazo de respuesta vencido.'
+                    : `Hay ${overdueTotal} reclamos con el plazo de respuesta vencido.`}
+                  <span className="ml-auto shrink-0 font-bold underline">Ver los vencidos</span>
+                </button>
+              )}
 
-      {meta && meta.totalPages > 1 && !loadError && (
-        <div className="mt-5 flex justify-center">
-          <Pagination page={meta.page} totalPages={meta.totalPages} onChange={changePage} />
+              {summary && section === 'inbox' && (
+                <div className="grid grid-cols-2 gap-3 @min-[520px]:grid-cols-3 @min-[760px]:grid-cols-5">
+                  <Metric label="Vence en 3 días" value={summary.dueSoon} tone={summary.dueSoon ? 'amber' : 'default'} />
+                  <Metric label="Sin responsable" value={summary.unassigned} tone={summary.unassigned ? 'red' : 'default'} />
+                  <Metric label="Escalados" value={summary.escalated} tone={summary.escalated ? 'amber' : 'default'} />
+                  <Metric label="Reabiertos" value={summary.reopened} tone="default" />
+                  <Metric label="Avisos fallidos" value={summary.notificationFailures} tone={summary.notificationFailures ? 'red' : 'default'} />
+                </div>
+              )}
+              <FormSection
+                title={section === 'overdue' ? 'Reclamos vencidos' : 'Bandeja de reclamos'}
+                icon={section === 'overdue' ? Clock3 : Inbox}
+                density="compact"
+                headingLevel={2}
+                className="min-w-0"
+              >
+                <div className="@container grid min-w-0 gap-3">
+                  <ListToolbar
+                    className="border-0 bg-transparent p-0 shadow-none sm:p-0"
+                    ariaLabel="Buscar y filtrar reclamos"
+                    search={{ label: 'Buscar reclamos', placeholder: 'Código, nombre o documento', value: search, onChange: changeSearch, wrapPlaceholder: true }}
+                    onReset={hasListFilters ? () => patchParams({ estado: section === 'overdue' ? 'overdue' : '', q: '' }) : undefined}
+                    filters={
+                      section === 'inbox' && <ListToolbarFilterGroup
+                        label="Estado del reclamo"
+                        options={filters}
+                        value={filter}
+                        onChange={changeFilter}
+                        ariaLabel="Filtrar reclamos por estado"
+                      />
+                    }
+                  />
+
+                  {list ?? (
+                    <>
+                      {/* Escritorio: tabla */}
+                      <div className="hidden overflow-x-auto rounded-card border border-line bg-surface @min-[760px]:block">
+                        <Table framed={false} className="w-full min-w-[720px] text-sm">
+                          <caption className="sr-only">
+                            Reclamos del Libro de Reclamaciones con su estado y su plazo de respuesta
+                          </caption>
+                          <Thead className="border-b border-line bg-surface-muted text-left text-xs uppercase tracking-wide text-ink-muted">
+                            <Tr>
+                              <Th scope="col" className="p-3">Código</Th>
+                              <Th scope="col" className="p-3">Tipo</Th>
+                              <Th scope="col" className="p-3">Consumidor</Th>
+                              <Th scope="col" className="p-3">Estado</Th>
+                              <Th scope="col" className="p-3">Vence</Th>
+                              <Th scope="col" className="p-3"><span className="sr-only">Acciones</span></Th>
+                            </Tr>
+                          </Thead>
+                          <Tbody>
+                            {rows.map((row) => (
+                              <Tr key={row.id} className="border-b border-line last:border-0">
+                                <Td className="p-3 font-medium text-brand-700">{row.code}</Td>
+                                <Td className="p-3 text-xs text-ink-muted">
+                                  {TYPE_LABEL[row.type] ?? row.type}
+                                  <span className="block text-label">{row.itemType === 'SERVICIO' ? 'Servicio' : 'Producto'}</span>
+                                </Td>
+                                <Td className="p-3">
+                                  <p className="text-ink">{row.consumerName}</p>
+                                  <p className="text-xs text-ink-muted">{row.email}</p>
+                                </Td>
+                                <Td className="p-3"><ComplaintStatusBadge status={row.status} /></Td>
+                                <Td className={`p-3 text-xs ${isComplaintOverdue(row) ? 'font-semibold text-red-700' : 'text-ink-muted'}`}>
+                                  {formatDate(row.dueAt)}
+                                  {isComplaintOverdue(row) && <ComplaintOverdueBadge className="mt-1 flex w-fit" />}
+                                </Td>
+                                <Td className="p-3 text-right">
+                                  <Button size="sm" variant="ghost" isLoading={loadingId === row.id} onClick={() => void openDetail(row.id)}>
+                                    {row.status === 'RESOLVED' ? 'Ver' : 'Responder'}
+                                  </Button>
+                                </Td>
+                              </Tr>
+                            ))}
+                          </Tbody>
+                        </Table>
+                      </div>
+
+                      {/* Móvil: tarjetas apiladas con la acción dentro */}
+                      <div className="grid gap-3 @min-[760px]:hidden">
+                        {rows.map((row) => (
+                          <Card key={row.id} className="p-4">
+                            <div className="flex items-start justify-between gap-3">
+                              <div>
+                                <p className="font-bold text-brand-700">{row.code}</p>
+                                <p className="mt-0.5 text-xs text-ink-muted">
+                                  {TYPE_LABEL[row.type] ?? row.type} · {row.consumerName}
+                                </p>
+                              </div>
+                              <ComplaintStatusBadge status={row.status} />
+                            </div>
+                            <div className="my-3 border-t border-line" />
+                            <div className="flex items-end justify-between gap-3">
+                              <div>
+                                <p className="text-xs text-ink-muted">Vence</p>
+                                <p className={`mt-0.5 text-sm font-semibold ${isComplaintOverdue(row) ? 'text-red-700' : 'text-ink'}`}>
+                                  {formatDate(row.dueAt)}
+                                </p>
+                                {isComplaintOverdue(row) && <ComplaintOverdueBadge className="mt-1" />}
+                              </div>
+                              <Button size="sm" variant="ghost" isLoading={loadingId === row.id} onClick={() => void openDetail(row.id)}>
+                                {row.status === 'RESOLVED' ? 'Ver' : 'Responder'}
+                              </Button>
+                            </div>
+                          </Card>
+                        ))}
+                      </div>
+                    </>
+                  )}
+
+                  {meta && meta.totalPages > 1 && !isLoading && !loadError && (
+                    <div className="flex justify-center">
+                      <Pagination page={meta.page} totalPages={meta.totalPages} onChange={changePage} />
+                    </div>
+                  )}
+                </div>
+              </FormSection>
+            </>
+          )}
         </div>
-      )}
+      </ResponsiveSectionNav>
 
       <Modal
         isOpen={selected !== null}

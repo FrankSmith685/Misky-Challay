@@ -6,15 +6,17 @@ import {
 } from '@database/models';
 import { ORDER_STATUS, PERMISSIONS, USER_STATUS } from '@config/constants';
 import { CAKE_STATIONS, type CakeEffort, type CakeStation } from '@database/models/cakeProduction.model';
+import { assortmentFor, assertPreparedSelections } from '@modules/catalog/productChoices';
 import { ApiError } from '@shared/errors/ApiError';
 import { inventoryService } from '@modules/operations/inventory.service';
 import { resolveCakeCustomServings } from './cakeCustomServings';
 import { resolveCakeTheme } from './cakeThemeRules';
+import { qualityChecklistComplete } from './qualityChecklist';
 
 export interface CakeSelection { optionId: number; quantity: number }
 export interface CakeLine { productId: number; variantId: number; quantity: number; requestedServings?: number; selections?: CakeSelection[]; designQuoteId?: number; themeId?: number; themeVersion?: number }
-export interface CakeCapacityNeed { station: CakeStation; workDate: string; minutes: number }
-const DEFAULT_CAPACITY: Record<CakeStation, number> = { DESIGN: 120, BAKING: 180, COOLING: 180, FILLING: 180, DECORATING: 180, QA: 90, DISPATCH: 90 };
+export interface CakeCapacityNeed { station: CakeStation; workDate: string; minutes: number; productIds?: number[] }
+export const DEFAULT_CAPACITY: Record<CakeStation, number> = { DESIGN: 120, BAKING: 180, COOLING: 180, FILLING: 180, DECORATING: 180, QA: 90, DISPATCH: 90 };
 
 export const dayInLima = (date: Date): string => {
   const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
@@ -33,6 +35,9 @@ export const asEffort = (value: CakeEffort): CakeEffort => {
   }
   return result;
 };
+
+export const cakeLeadHoursForEffort = (effort: CakeEffort, offsets: Partial<Record<CakeStation, number>>): number =>
+  Math.max(0, ...CAKE_STATIONS.map((station) => (effort[station] ?? 0) > 0 ? (offsets[station] ?? 0) * 24 : 0));
 
 const dateForOffset = (deliveryAt: Date, daysBefore: number): string =>
   dayInLima(new Date(deliveryAt.getTime() - daysBefore * 24 * 60 * 60_000));
@@ -66,7 +71,13 @@ export const cakeProductionService = {
     }
     const product = await Product.findByPk(line.productId);
     if (product?.preparationMode === 'READY_STOCK') {
-      if (profile.saleMode !== 'STANDARD' || line.requestedServings != null || line.selections?.length) throw ApiError.unprocessable('Este producto se vende preparado, sin personalización');
+      const assortment = product.type === 'CUSTOMIZABLE' ? await assortmentFor(product.id, line.variantId) : null;
+      const catalogChoices = product.type === 'CUSTOMIZABLE' && product.catalogOptionsManaged;
+      if (line.requestedServings != null || !assortment && (profile.saleMode !== 'STANDARD' && !catalogChoices || line.selections?.length)) throw ApiError.unprocessable('Este producto se vende preparado, sin personalización');
+      if (assortment) {
+        if (!assortment.ready) throw ApiError.unprocessable('La composición de este surtido aún no está configurada');
+        await assertPreparedSelections(product.id, line.variantId, line.selections ?? []);
+      }
       return [];
     }
     const minLeadHours = Math.max(profile.minLeadHours, theme?.minLeadHours ?? 0);
@@ -97,16 +108,27 @@ export const cakeProductionService = {
     if (!Object.values(effort).some((value) => value > 0)) {
       throw ApiError.unprocessable('La receta de produccion de esta torta aun no esta configurada');
     }
+    const preparationLeadHours = cakeLeadHoursForEffort(effort, profile.stationOffsetsJson);
+    if (preparationLeadHours > minLeadHours && deliveryAt.getTime() < Date.now() + preparationLeadHours * 60 * 60_000) {
+      throw ApiError.unprocessable(`Las opciones elegidas requieren al menos ${preparationLeadHours} horas de anticipación`);
+    }
     return needsFromEffort(effort, profile.stationOffsetsJson, deliveryAt, line.quantity);
   },
 
   async estimateOrder(lines: CakeLine[], deliveryAt: Date): Promise<CakeCapacityNeed[]> {
     const grouped = new Map<string, CakeCapacityNeed>();
     for (const line of lines) {
-      for (const need of await cakeProductionService.estimateItem(line, deliveryAt)) {
+      const needs = await cakeProductionService.estimateItem(line, deliveryAt).catch((error: unknown) => {
+        if (error instanceof ApiError && error.statusCode < 500) {
+          throw new ApiError(error.statusCode, error.message, error.code, { productIds: [line.productId] });
+        }
+        throw error;
+      });
+      for (const need of needs) {
         const key = `${need.workDate}:${need.station}`;
         const current = grouped.get(key);
-        grouped.set(key, { ...need, minutes: need.minutes + (current?.minutes ?? 0) });
+        const productIds = [...new Set([...(current?.productIds ?? []), line.productId])];
+        grouped.set(key, { ...need, minutes: need.minutes + (current?.minutes ?? 0), productIds });
       }
     }
     return [...grouped.values()].sort((a, b) => `${a.workDate}:${a.station}`.localeCompare(`${b.workDate}:${b.station}`));
@@ -259,7 +281,7 @@ export const cakeProductionService = {
   },
 
   async listTasks(branchId: number, workDate?: string, assignedTo?: number) {
-    return CakeProductionTask.findAll({ where: { branchId, ...(workDate ? { workDate } : {}), ...(assignedTo ? { assignedTo } : {}) }, include: [{ model: Order, as: 'order', attributes: ['id', 'orderNumber', 'status', 'scheduledAt', 'contactName', 'notes', 'deliveryType'], required: true, where: { status: { [Op.notIn]: [ORDER_STATUS.PENDING_PAYMENT, ORDER_STATUS.CANCELLED, ORDER_STATUS.REFUNDED] } }, include: [{ model: OrderItem, as: 'items', where: { itemKind: 'PRODUCT' }, required: false, attributes: ['id', 'quantity', 'productNameSnapshot', 'variantNameSnapshot', 'requestedServings', 'descriptionSnapshot', 'specialInstructions', 'allergenSnapshotJson', 'themeSnapshotJson'], include: [{ model: OrderItemCustomization, as: 'customizations' }, { model: OrderItemReference, as: 'reference', attributes: ['id'] }, { model: OrderItemReference, as: 'designImages', attributes: ['id', 'kind', 'position'] }] }] }], attributes: { exclude: ['evidenceBytes'] }, order: [['workDate', 'ASC'], ['sequence', 'ASC'], ['id', 'ASC']] });
+    return CakeProductionTask.findAll({ where: { branchId, ...(workDate ? { workDate } : {}), ...(assignedTo ? { assignedTo } : {}) }, include: [{ model: Order, as: 'order', attributes: ['id', 'orderNumber', 'status', 'scheduledAt', 'contactName', 'notes', 'deliveryType'], required: true, where: { status: { [Op.notIn]: [ORDER_STATUS.PENDING_PAYMENT, ORDER_STATUS.CANCELLED, ORDER_STATUS.REFUNDED] } }, include: [{ model: OrderItem, as: 'items', where: { itemKind: 'PRODUCT' }, required: false, attributes: ['id', 'quantity', 'productNameSnapshot', 'variantNameSnapshot', 'requestedServings', 'descriptionSnapshot', 'specialInstructions',  'themeSnapshotJson'], include: [{ model: OrderItemCustomization, as: 'customizations' }, { model: OrderItemReference, as: 'reference', attributes: ['id'] }, { model: OrderItemReference, as: 'designImages', attributes: ['id', 'kind', 'position'] }] }] }], attributes: { exclude: ['evidenceBytes'] }, order: [['workDate', 'ASC'], ['sequence', 'ASC'], ['id', 'ASC']] });
   },
 
   async recordMaterials(taskId: number, branchId: number, actorId: number, consumed: Record<string, number>, waste: Record<string, number>, expectedMaterials?: { consumed: Record<string, number>; waste: Record<string, number> }) {
@@ -378,8 +400,7 @@ export const cakeProductionService = {
         if (task.status !== 'IN_PROGRESS') throw ApiError.conflict('Inicia la etapa antes de marcarla como terminada');
         if (task.station === 'QA') {
           const hasSpecialDesign = await CakeDesignQuote.count({ where: { orderId: task.orderId }, transaction }) > 0;
-          const required = ['size', 'message', 'colors', 'allergens', 'packaging', ...(hasSpecialDesign ? ['reference'] : [])];
-          if (!required.every((key) => task.checklistJson?.[key]) || !task.evidenceBytes) {
+          if (!qualityChecklistComplete(task.checklistJson, Boolean(task.evidenceBytes), hasSpecialDesign)) {
             throw ApiError.unprocessable('El control de calidad requiere checklist completo y foto final');
           }
         }

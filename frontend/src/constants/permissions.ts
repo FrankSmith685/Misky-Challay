@@ -18,7 +18,6 @@ export const PERM = {
   CATALOG_AVAILABILITY_WRITE: 'catalog.availability.write',
   CATALOG_CUSTOMIZATION_WRITE: 'catalog.customization.write',
 
-  ALLERGEN_WRITE: 'allergen.write',
   DIETARY_TAG_WRITE: 'dietary_tag.write',
 
   GEO_READ: 'geo.read',

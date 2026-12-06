@@ -47,8 +47,8 @@ CashSession.init(
     declaredCash: { type: DataTypes.DECIMAL(12, 2), allowNull: true },
     variance: { type: DataTypes.DECIMAL(12, 2), allowNull: true },
     closingNotes: { type: DataTypes.STRING(500), allowNull: true },
-    createdAt: DataTypes.DATE,
-    updatedAt: DataTypes.DATE,
+    createdAt: { type: DataTypes.DATE, allowNull: false },
+    updatedAt: { type: DataTypes.DATE, allowNull: false },
   },
   {
     sequelize,

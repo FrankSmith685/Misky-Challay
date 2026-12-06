@@ -3,7 +3,7 @@ import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { CakeSlice } from 'lucide-react';
 import { Button } from '@components/ui/Button';
 import { EmptyState } from '@components/common/EmptyState';
-import { PageLoader } from '@components/common/PageLoader';
+import { ModuleLoader } from '@components/common/PageLoader';
 import { ROUTES } from '@constants/routes';
 import { catalogApi } from '@features/catalog/services/catalog.service';
 import { getApiErrorMessage } from '@services/api/client';
@@ -44,7 +44,7 @@ const SpecialCakeRequestEntryPage = () => {
     };
   }, [requestedSlug, retry]);
 
-  if (loading) return <PageLoader />;
+  if (loading) return <ModuleLoader />;
   if (slug) {
     return <Navigate replace to={`${ROUTES.cake(slug)}?solicitud=especial`} state={{ specialCakeEntry: true }} />;
   }

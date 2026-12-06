@@ -1,5 +1,6 @@
-import { CakeProductProfile, ProductVariant, Recipe } from '@database/models';
+import { CakeProductProfile, Product, ProductVariant, Recipe } from '@database/models';
 import { ApiError } from '@shared/errors/ApiError';
+import { standardMaxServings } from './cakeSizeGuides';
 
 /** Same serving rule is used by pricing, inventory and production. */
 export const resolveCakeCustomServings = async (productId: number, variantId: number, requestedServings?: number | null) => {
@@ -7,13 +8,17 @@ export const resolveCakeCustomServings = async (productId: number, variantId: nu
   const profile = await CakeProductProfile.findByPk(productId);
   const rule = profile?.customServingsJson;
   const variant = await ProductVariant.findByPk(variantId);
+  const product = await Product.findByPk(productId);
   const base = Number(variant?.servingSize);
-  if (!profile?.isActive || profile.saleMode !== 'SEMI_CUSTOM' || !rule?.enabled
+  const standardMax = Number.isSafeInteger(base) ? standardMaxServings(rule?.sizeGuides, variantId, base) : 0;
+  if (!profile?.isActive || profile.saleMode === 'ADVANCED' || !rule?.enabled
+    || product?.family !== 'CAKE' || product.preparationMode !== 'MADE_TO_ORDER'
     || !variant?.isActive || variant.productId !== productId || rule.baseVariantId !== variantId
+    || variant.saleFormat && variant.saleFormat !== 'UNIT'
     || variant.servingUnit !== 'porciones' || !Number.isSafeInteger(base) || base < 1
-    || !Number.isSafeInteger(requestedServings) || requestedServings <= base
+    || !Number.isSafeInteger(requestedServings) || requestedServings <= standardMax
     || requestedServings < rule.minServings
-    || (rule.sizeGuides?.length && (rule.sizeGuides.find((guide) => guide.variantId === variantId)?.maxServings !== base || rule.minServings !== base + 1))
+    || (rule.sizeGuides?.length && rule.minServings !== standardMax + 1)
     || !Number.isFinite(rule.pricePerExtraServing) || rule.pricePerExtraServing <= 0) {
     throw ApiError.unprocessable('Estas porciones no tienen precio automatico. Solicita una cotizacion a medida.');
   }

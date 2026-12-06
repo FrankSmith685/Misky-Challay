@@ -31,7 +31,7 @@ AppEvent.init({
   availableAt: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
   lockedAt: { type: DataTypes.DATE, allowNull: true },
   error: { type: DataTypes.STRING(500), allowNull: true },
-  createdAt: DataTypes.DATE, updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false }, updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'AppEvent', tableName: 'app_events', indexes: [
   { name: 'idx_app_events_queue', fields: ['state', 'available_at'] }, { name: 'idx_app_events_retention', fields: ['created_at', 'id'] },
 ] });

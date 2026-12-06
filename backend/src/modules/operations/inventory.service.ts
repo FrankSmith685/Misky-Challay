@@ -1,8 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { ForeignKeyConstraintError, Op, QueryTypes, Transaction } from 'sequelize';
 import {
   BranchInventory,
-  Allergen,
+
   BranchOptionAvailability,
   CakeProductProfile,
   CakeDesignQuote,
@@ -23,6 +23,7 @@ import {
   OrderItemCustomization,
   Recipe,
   RecipeItem,
+  Product,
   ProductVariant,
   PurchaseOrder,
   PurchaseOrderItem,
@@ -35,11 +36,13 @@ import { INVENTORY_COUNT_STATUS } from '@database/models/inventoryCount.model';
 import { INVENTORY_LOT_STATUS } from '@database/models/procurement.model';
 import { logger } from '@config/logger';
 import { ApiError } from '@shared/errors/ApiError';
-import { refreshCakesUsingInventoryItem } from '@modules/catalog/cakeAllergens.service';
+
 import { zonedParts } from '@shared/utils/datetime';
 import { resolveCakeCustomServings } from '@modules/cakes/cakeCustomServings';
 import { resolveCakeTheme } from '@modules/cakes/cakeThemeRules';
 import type { BranchScopeCheck } from '@shared/utils/scope';
+import { StockProductionRecipe, StockProductionBatch, type ProductionLine } from '@database/models/stockProduction.model';
+import { productionPlan } from './stockProductionRules';
 
 /** Cuanto de cada insumo necesita un pedido. */
 export type Requirement = Map<number, number>;
@@ -50,14 +53,6 @@ const usedInCakeTheme = async (itemId: number, transaction?: Transaction): Promi
   (await CakeTheme.findAll({ attributes: ['variantRulesJson'], transaction })).some((theme) =>
     theme.variantRulesJson.some((rule) => rule.materials.some((material) => material.inventoryItemId === itemId)));
 const generatedItemCode = (): string => `INS-${randomUUID().replace(/-/g, '').slice(0, 16).toUpperCase()}`;
-
-const validateAllergens = async (codes: string[] | null | undefined): Promise<void> => {
-  if (codes === undefined || codes === null) return;
-  const known = new Set((await Allergen.findAll({ attributes: ['code'] })).map((row) => row.code));
-  if (new Set(codes).size !== codes.length || codes.some((code) => !known.has(code))) {
-    throw ApiError.badRequest('Selecciona alérgenos válidos y sin duplicados');
-  }
-};
 
 const validateItemImage = async (imageUrl: string | null | undefined, transaction?: Transaction): Promise<void> => {
   if (!imageUrl) return;
@@ -325,6 +320,85 @@ const syncOptionAvailability = async (
 };
 
 export const inventoryService = {
+  async productionRecipes(branchId: number) {
+    const [recipes, batches] = await Promise.all([
+      StockProductionRecipe.findAll({ order: [['id', 'ASC']] }),
+      StockProductionBatch.findAll({ where: { branchId }, order: [['id', 'DESC']], limit: 20 }),
+    ]);
+    return { recipes, batches };
+  },
+
+  async saveProductionRecipe(input: { outputInventoryItemId: number; yieldQuantity: number; items: ProductionLine[]; expectedVersion?: number }) {
+    if (!input.items.length || input.items.length > 100 || new Set(input.items.map(line => line.inventoryItemId)).size !== input.items.length
+      || input.items.some(line => line.inventoryItemId === input.outputInventoryItemId || !Number.isFinite(line.quantity) || line.quantity <= 0 || !Number.isFinite(line.wastePercent) || line.wastePercent < 0 || line.wastePercent > 100)) throw ApiError.unprocessable('Elige insumos distintos del producto que se elaborará y cantidades positivas');
+    return sequelize.transaction(async transaction => {
+      const output = await InventoryItem.findByPk(input.outputInventoryItemId, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!output?.isActive || output.itemType !== 'FINISHED_PRODUCT') throw ApiError.unprocessable('La producción debe generar un producto terminado activo');
+      const sources = await InventoryItem.findAll({ where: { id: { [Op.in]: input.items.map(line => line.inventoryItemId) }, isActive: true }, transaction });
+      if (sources.length !== input.items.length) throw ApiError.unprocessable('Uno de los insumos ya no está activo');
+      productionPlan({ yieldQuantity: input.yieldQuantity, itemsJson: input.items }, 1, output.unit, new Map(sources.map(item => [item.id, item.unit])));
+      const existing = await StockProductionRecipe.findOne({ where: { outputInventoryItemId: output.id }, transaction, lock: transaction.LOCK.UPDATE });
+      if (existing && input.expectedVersion !== existing.version || !existing && input.expectedVersion) throw ApiError.conflict('La receta cambió. Actualiza antes de guardarla');
+      if (existing) return existing.update({ yieldQuantity: input.yieldQuantity, itemsJson: input.items, version: existing.version + 1 }, { transaction });
+      return StockProductionRecipe.create({ outputInventoryItemId: output.id, yieldQuantity: input.yieldQuantity, itemsJson: input.items }, { transaction });
+    });
+  },
+
+  /** Una transacción consume ingredientes o piezas enteras y da entrada al resultado una sola vez. */
+  async produceStock(input: { branchId: number; outputInventoryItemId: number; expectedRecipeVersion: number; batchCount: number; actorId: number; idempotencyKey: string; reason: string; expiresAt?: string | null }) {
+    const requestHash = createHash('sha256').update(JSON.stringify({ outputInventoryItemId: input.outputInventoryItemId, expectedRecipeVersion: input.expectedRecipeVersion, batchCount: input.batchCount, reason: input.reason, expiresAt: input.expiresAt ?? null })).digest('hex');
+    await inventoryService.expireLots(input.branchId);
+    return sequelize.transaction(async transaction => {
+      if (!await Branch.findByPk(input.branchId, { transaction, lock: transaction.LOCK.UPDATE })) throw ApiError.notFound('Sucursal no encontrada');
+      const previous = await StockProductionBatch.findOne({ where: { branchId: input.branchId, idempotencyKey: input.idempotencyKey }, transaction });
+      if (previous) {
+        if (previous.requestHash !== requestHash) throw ApiError.conflict('Esta clave de producción ya se usó con otros datos');
+        return previous;
+      }
+      const recipe = await StockProductionRecipe.findOne({ where: { outputInventoryItemId: input.outputInventoryItemId }, transaction, lock: transaction.LOCK.UPDATE });
+      if (!recipe || recipe.version !== input.expectedRecipeVersion) throw ApiError.conflict('Actualiza la receta de producción antes de registrar el lote');
+      const ids = [...new Set([input.outputInventoryItemId, ...recipe.itemsJson.map(line => line.inventoryItemId)])].sort((a, b) => a - b);
+      const items = await InventoryItem.findAll({ where: { id: { [Op.in]: ids }, isActive: true }, transaction });
+      const output = items.find(item => item.id === input.outputInventoryItemId);
+      if (!output || output.itemType !== 'FINISHED_PRODUCT' || items.length !== ids.length) throw ApiError.unprocessable('Revisa los artículos de esta producción');
+      const plan = productionPlan(recipe, input.batchCount, output.unit, new Map(items.map(item => [item.id, item.unit])));
+      if (input.expiresAt && input.expiresAt < zonedParts(new Date()).isoDate) throw ApiError.unprocessable('El vencimiento no puede ser anterior a hoy');
+      const stocks = await BranchInventory.findAll({ where: { branchId: input.branchId, inventoryItemId: { [Op.in]: ids } }, order: [['inventoryItemId', 'ASC']], transaction, lock: transaction.LOCK.UPDATE });
+      let totalCost = 0;
+      for (const line of plan.items) {
+        const stock = stocks.find(entry => entry.inventoryItemId === line.inventoryItemId);
+        if (!stock || stock.available + 0.000001 < line.quantity) throw ApiError.unprocessable(`No alcanza ${items.find(item => item.id === line.inventoryItemId)?.name ?? 'un insumo'} para esta producción. Las reservas se respetan.`);
+      }
+      const batch = await StockProductionBatch.create({ branchId: input.branchId, outputInventoryItemId: output.id, recipeVersion: recipe.version, batchCount: input.batchCount, outputQuantity: plan.outputQuantity, itemsJson: plan.items, totalCost: 0, actorId: input.actorId, idempotencyKey: input.idempotencyKey, requestHash }, { transaction });
+      const reason = `Producción #${batch.id}: ${input.reason}`.slice(0, 255);
+      for (const line of plan.items) {
+        const stock = stocks.find(entry => entry.inventoryItemId === line.inventoryItemId)!;
+        const item = items.find(entry => entry.id === line.inventoryItemId)!;
+        const fallbackCost = Number(stock.averageUnitCost) || Number(item.unitCost);
+        const allocations = await allocateLots(input.branchId, line.inventoryItemId, line.quantity, transaction);
+        stock.onHand = round2(Number(stock.onHand) - line.quantity);
+        const cost = allocations.reduce((sum, allocation) => sum + allocation.quantity * (allocation.lotId ? allocation.unitCost : fallbackCost), 0);
+        totalCost += cost;
+        await recalculateAverageCost(stock, transaction);
+        await stock.save({ transaction });
+        await writeMovement(stock, MOVEMENT_TYPE.PRODUCTION_OUT, line.quantity, { actorId: input.actorId, reason, unitCost: cost / line.quantity, totalCost: round2(cost), idempotencyKey: `production:${batch.id}:out:${line.inventoryItemId}` }, transaction);
+        await syncOptionAvailability(input.branchId, line.inventoryItemId, transaction);
+      }
+      let outputStock = stocks.find(stock => stock.inventoryItemId === output.id);
+      if (!outputStock) [outputStock] = await BranchInventory.findOrCreate({ where: { branchId: input.branchId, inventoryItemId: output.id }, defaults: { branchId: input.branchId, inventoryItemId: output.id, onHand: 0, reserved: 0 }, transaction });
+      const unitCost = Math.round(totalCost / plan.outputQuantity * 10000) / 10000;
+      const lot = await InventoryLot.create({ branchId: input.branchId, inventoryItemId: output.id, lotCode: `PROD-${batch.id}`, quantityReceived: plan.outputQuantity, quantityAvailable: plan.outputQuantity, unitCost, receivedAt: new Date(), expiresAt: input.expiresAt ? new Date(`${input.expiresAt}T12:00:00-05:00`) : null, status: INVENTORY_LOT_STATUS.ACTIVE }, { transaction });
+      const oldValue = Number(outputStock.onHand) * Number(outputStock.averageUnitCost);
+      outputStock.onHand = round2(Number(outputStock.onHand) + plan.outputQuantity);
+      outputStock.averageUnitCost = Math.round((oldValue + totalCost) / Number(outputStock.onHand) * 10000) / 10000;
+      await outputStock.save({ transaction });
+      await writeMovement(outputStock, MOVEMENT_TYPE.PRODUCTION_IN, plan.outputQuantity, { actorId: input.actorId, reason, lotId: lot.id, unitCost, totalCost: round2(totalCost), idempotencyKey: `production:${batch.id}:in` }, transaction);
+      await output.save({ transaction });
+      await syncOptionAvailability(input.branchId, output.id, transaction);
+      await batch.update({ totalCost: round2(totalCost) }, { transaction });
+      return batch;
+    });
+  },
   calculateRequirements,
 
   /** Da de baja lotes vencidos una sola vez y registra su costo como merma. */
@@ -407,9 +481,17 @@ export const inventoryService = {
   ) {
     await inventoryService.expireLots(branchId);
     const requirements: Requirement = new Map();
+    const productsByRequirement = new Map<number, Set<number>>();
     for (const item of items) {
+      const requireForItem = (inventoryItemId: number, quantity: number) => {
+        if (quantity <= 0) return;
+        addRequirement(requirements, inventoryItemId, quantity);
+        const products = productsByRequirement.get(inventoryItemId) ?? new Set<number>();
+        products.add(item.productId);
+        productsByRequirement.set(inventoryItemId, products);
+      };
       const theme = await resolveCakeTheme(item);
-      for (const material of theme?.rule.materials ?? []) addRequirement(requirements, material.inventoryItemId, round2(material.quantity * item.quantity));
+      for (const material of theme?.rule.materials ?? []) requireForItem(material.inventoryItemId, round2(material.quantity * item.quantity));
       const quote = item.designQuoteId ? await CakeDesignQuote.findByPk(item.designQuoteId) : null;
       const request = quote ? await CakeDesignRequest.findByPk(quote.requestId, { attributes: ['requestKind'] }) : null;
       const isFreeform = request?.requestKind === 'FREEFORM';
@@ -417,7 +499,7 @@ export const inventoryService = {
       if (!isFreeform) {
         const recipe = await Recipe.findOne({ where: { variantId: item.variantId, isActive: true }, include: [{ model: RecipeItem, as: 'items' }] });
         for (const line of ((recipe?.get('items') as RecipeItem[] | undefined) ?? [])) {
-          addRequirement(requirements, line.inventoryItemId, round2(Number(line.quantity) * (1 + Number(line.wastePercent) / 100) * servingRule.scale * item.quantity / Math.max(1, Number(recipe?.yieldQuantity ?? 1))));
+          requireForItem(line.inventoryItemId, round2(Number(line.quantity) * (1 + Number(line.wastePercent) / 100) * servingRule.scale * item.quantity / Math.max(1, Number(recipe?.yieldQuantity ?? 1))));
         }
       }
       const selections = isFreeform ? [] : item.selections ?? [];
@@ -425,17 +507,25 @@ export const inventoryService = {
       const byId = new Map(options.map((option) => [option.id, option]));
       for (const selection of selections) {
         const option = byId.get(selection.optionId);
-        if (option?.inventoryItemId) addRequirement(requirements, option.inventoryItemId, round2(Number(option.consumptionQuantity) * selection.quantity * item.quantity * (option.cakeScaleWithServings ? servingRule.scale : 1)));
+        if (option?.inventoryItemId) requireForItem(option.inventoryItemId, round2(Number(option.consumptionQuantity) * selection.quantity * item.quantity * (option.cakeScaleWithServings ? servingRule.scale : 1)));
       }
-      if (quote?.status === 'ACCEPTED') for (const extra of quote.materialExtrasJson ?? []) addRequirement(requirements, extra.inventoryItemId, round2(extra.quantity));
+      if (quote?.status === 'ACCEPTED') for (const extra of quote.materialExtrasJson ?? []) requireForItem(extra.inventoryItemId, round2(extra.quantity));
     }
 
     const shortages: string[] = [];
+    const affectedProductIds = new Set<number>();
     for (const [inventoryItemId, needed] of requirements) {
       const stock = await BranchInventory.findOne({ where: { branchId, inventoryItemId }, include: [{ model: InventoryItem, as: 'item' }] });
-      if (!stock || stock.available < needed) shortages.push(stock?.item?.name ?? `Insumo ${inventoryItemId}`);
+      if (!stock || stock.available < needed) {
+        shortages.push(stock?.item?.name ?? `Insumo ${inventoryItemId}`);
+        for (const productId of productsByRequirement.get(inventoryItemId) ?? []) affectedProductIds.add(productId);
+      }
     }
     if (shortages.length) {
+      const products = await Product.findAll({ where: { id: [...affectedProductIds] }, attributes: ['id', 'name'] });
+      if (products.length) {
+        throw ApiError.unprocessable(`No hay stock suficiente para ${products.map((product) => `«${product.name}»`).join(', ')}. Ajusta la cantidad o retira esos productos.`, { productIds: [...affectedProductIds] });
+      }
       throw ApiError.unprocessable(`Stock actualizado: ya no alcanza ${[...new Set(shortages)].join(', ')}. Retira o sustituye esos ingredientes`);
     }
   },
@@ -449,7 +539,7 @@ export const inventoryService = {
     unit: string;
     unitCost: number;
     imageUrl?: string | null;
-    allergens?: string[] | null;
+
     minLevel: number;
     initialStock: number;
     actorId: number;
@@ -459,7 +549,7 @@ export const inventoryService = {
     const existing = await InventoryItem.findOne({ where: { code } });
     if (existing) throw ApiError.conflict('Ya existe un insumo con ese código');
     const sameName = await InventoryItem.findOne({ where: { name: input.name.trim(), unit: input.unit.trim().toLowerCase() } });
-    await validateAllergens(input.allergens);
+
     if (sameName) throw ApiError.conflict(sameName.isActive
       ? 'Ya existe un insumo con ese nombre y unidad. Búscalo en el maestro para habilitarlo en esta cocina.'
       : 'Ese insumo está archivado. Restáuralo desde el maestro en lugar de duplicarlo.');
@@ -474,7 +564,7 @@ export const inventoryService = {
           unit: input.unit.trim().toLowerCase(),
           unitCost: input.unitCost,
           imageUrl: input.imageUrl ?? null,
-          allergens: input.allergens ?? null,
+
           minLevel: input.minLevel,
           isActive: true,
         },
@@ -530,15 +620,15 @@ export const inventoryService = {
       unit: item.unit,
       minLevel: Number(item.minLevel),
       imageUrl: item.imageUrl,
-      allergens: item.allergens,
+
       isActive: item.isActive,
       isEnabledInBranch: enabled.has(item.id),
     }));
   },
 
   /** El costo de referencia y el mínimo son del insumo; el costo promedio histórico del stock no se reescribe. */
-  async updateItem(input: { branchId: number; inventoryItemId: number; name: string; itemType?: 'INGREDIENT' | 'FINISHED_PRODUCT'; unit: string; unitCost: number; minLevel: number; imageUrl?: string | null; allergens?: string[] | null }) {
-    await validateAllergens(input.allergens);
+  async updateItem(input: { branchId: number; inventoryItemId: number; name: string; itemType?: 'INGREDIENT' | 'FINISHED_PRODUCT'; unit: string; unitCost: number; minLevel: number; imageUrl?: string | null;  }) {
+
     const updatedItem = await sequelize.transaction(async (transaction) => {
       const stock = await BranchInventory.findOne({ where: { branchId: input.branchId, inventoryItemId: input.inventoryItemId }, transaction });
       if (!stock) throw ApiError.notFound('Insumo no habilitado en esta cocina');
@@ -566,8 +656,7 @@ export const inventoryService = {
         const usage = await RecipeItem.findOne({ where: { inventoryItemId: item.id }, transaction });
         if (usage || await usedInCakeTheme(item.id, transaction)) throw ApiError.conflict('Este artículo ya forma parte de una receta o diseño. Crea otro artículo para cambiar entre insumo y producto terminado.');
       }
-      await item.update({ name: input.name.trim(), unit, itemType: input.itemType ?? item.itemType, unitCost: input.unitCost, minLevel: input.minLevel, ...(input.imageUrl !== undefined ? { imageUrl: input.imageUrl } : {}), ...(input.allergens !== undefined ? { allergens: input.allergens } : {}) }, { transaction });
-      if (input.allergens !== undefined) await refreshCakesUsingInventoryItem(item.id, transaction);
+      await item.update({ name: input.name.trim(), unit, itemType: input.itemType ?? item.itemType, unitCost: input.unitCost, minLevel: input.minLevel, ...(input.imageUrl !== undefined ? { imageUrl: input.imageUrl } : {}) }, { transaction });
       if (unitChanged) {
         await BranchInventory.update({ averageUnitCost: input.unitCost }, { where: { inventoryItemId: item.id }, transaction });
       }
@@ -627,7 +716,7 @@ export const inventoryService = {
           throw ApiError.conflict('No se puede eliminar: el insumo está vinculado a una receta, opción o diseño. Quita la relación primero');
         }
 
-        const [quote, costSnapshot] = await Promise.all([
+        const [quote, costSnapshot, productionRecipe] = await Promise.all([
           sequelize.query<{ id: number }>(
             'SELECT id FROM cake_design_quotes WHERE JSON_CONTAINS(material_extras_json, :needle) = 1 LIMIT 1',
             { replacements: { needle: JSON.stringify({ inventoryItemId: item.id }) }, type: QueryTypes.SELECT, transaction },
@@ -636,10 +725,15 @@ export const inventoryService = {
             'SELECT order_id FROM cake_order_cost_snapshots WHERE JSON_CONTAINS(materials_json, :needle) = 1 LIMIT 1',
             { replacements: { needle: JSON.stringify({ itemId: item.id }) }, type: QueryTypes.SELECT, transaction },
           ),
+          sequelize.query<{ id: number }>(
+            'SELECT id FROM stock_production_recipes WHERE output_inventory_item_id = :itemId OR JSON_CONTAINS(items_json, :needle) = 1 LIMIT 1',
+            { replacements: { itemId: item.id, needle: JSON.stringify({ inventoryItemId: item.id }) }, type: QueryTypes.SELECT, transaction },
+          ),
         ]);
         if (quote.length || costSnapshot.length) {
           throw ApiError.conflict('No se puede eliminar: el insumo figura en un presupuesto o costo de torta. Consérvalo archivado');
         }
+        if (productionRecipe.length) throw ApiError.conflict('No se puede eliminar: el artículo forma parte de una receta de producción o corte. Consérvalo archivado');
 
         const deleted = { id: item.id, code: item.code, name: item.name };
         await BranchInventory.destroy({ where: { inventoryItemId: item.id }, transaction });
@@ -1352,7 +1446,7 @@ export const inventoryService = {
             where: {
               branchId,
               inventoryItemId: itemIds,
-              type: [MOVEMENT_TYPE.CONSUME, MOVEMENT_TYPE.WASTE],
+              type: [MOVEMENT_TYPE.CONSUME, MOVEMENT_TYPE.WASTE, MOVEMENT_TYPE.PRODUCTION_OUT],
               createdAt: { [Op.gte]: since },
             },
             attributes: ['inventoryItemId', 'quantity'],
@@ -1418,7 +1512,7 @@ export const inventoryService = {
         inventoryItemId: row.inventoryItemId,
         code: item?.code ?? '',
         imageUrl: item?.imageUrl ?? null,
-        allergens: item?.allergens ?? null,
+
         itemType: item?.itemType ?? 'INGREDIENT',
         usedInCake: cakeIngredientIds.has(row.inventoryItemId),
         name: item?.name ?? '',

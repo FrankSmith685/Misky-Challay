@@ -9,6 +9,8 @@ import {
 import { sequelize } from '../connection';
 import { PRODUCT_TYPE, type ProductType } from '@config/constants';
 import type { ProductVariant } from './productVariant.model';
+import type { ProductProfile } from '../../modules/catalog/productProfiles';
+import type { CustomerDetails } from '../../modules/catalog/customerDetails';
 
 export const PRODUCT_STATUS = {
   DRAFT: 'DRAFT',
@@ -32,6 +34,10 @@ export class Product extends Model<InferAttributes<Product>, InferCreationAttrib
   declare categoryId: number;
   declare type: CreationOptional<ProductType>;
   declare family: CreationOptional<ProductFamily>;
+  declare productProfile: CreationOptional<ProductProfile | null>;
+  declare linkedProductId: CreationOptional<number | null>;
+  declare catalogOptionsManaged: CreationOptional<boolean>;
+  declare customerDetailsJson: CreationOptional<CustomerDetails | null>;
   declare preparationMode: CreationOptional<PreparationMode>;
   declare name: string;
   declare slug: string;
@@ -56,6 +62,10 @@ Product.init(
     id: { type: DataTypes.BIGINT.UNSIGNED, autoIncrement: true, primaryKey: true },
     categoryId: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false },
     family: { type: DataTypes.ENUM(...PRODUCT_FAMILIES), allowNull: false, defaultValue: 'CAKE' },
+    productProfile: { type: DataTypes.STRING(20), allowNull: true },
+    linkedProductId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true },
+    catalogOptionsManaged: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    customerDetailsJson: { type: DataTypes.JSON, allowNull: true, defaultValue: null },
     preparationMode: { type: DataTypes.ENUM(...PREPARATION_MODES), allowNull: false, defaultValue: 'MADE_TO_ORDER' },
     type: {
       type: DataTypes.ENUM(...Object.values(PRODUCT_TYPE)),

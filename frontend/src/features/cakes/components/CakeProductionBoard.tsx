@@ -1,24 +1,35 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, ClipboardCheck, Search } from 'lucide-react';
+import { CalendarClock, CheckCircle2, ChevronDown, ClipboardCheck, ClipboardList, SlidersHorizontal } from 'lucide-react';
 import toast from '@components/mui/MuiToast';
 import { Badge } from '@components/ui/Badge';
 import { Button } from '@components/ui/Button';
 import { Card } from '@components/ui/Card';
+import { FormSection } from '@components/ui/FormSection';
+import { ListToolbar, ListToolbarSelect } from '@components/ui/ListToolbar';
 import { Pagination } from '@components/ui/Pagination';
+import { Select } from '@components/ui/Select';
 import { useConfirm } from '@components/ui/ConfirmDialog';
+import { OperationsMetricStrip } from '@features/admin/components/OperationsMetricStrip';
 import { getApiErrorMessage } from '@services/api/client';
 import { usePermissions } from '@hooks/usePermissions';
 import { PERM } from '@constants/permissions';
+import { cn } from '@lib/cn';
 import { cakesApi, type ProductionTask, type Station } from '../cakes.service';
 import { MaterialUsageForm } from './MaterialUsageForm';
 import { CakeThemeReference } from './CakeThemeBanner';
 import { OrderCakeReference } from './OrderCakeReference';
 
-const QA_KEYS = ['size', 'message', 'colors', 'allergens', 'packaging', 'reference'] as const;
-const QA_LABELS: Record<(typeof QA_KEYS)[number], string> = { size: 'Tamaño', message: 'Mensaje', colors: 'Colores', allergens: 'Alérgenos', packaging: 'Empaque', reference: 'Referencia de diseño (si aplica)' };
+const QA_REQUIRED_KEYS = ['size', 'message', 'colors', 'packaging'] as const;
+const QA_KEYS = [...QA_REQUIRED_KEYS, 'reference'] as const;
+const QA_LABELS: Record<(typeof QA_KEYS)[number], string> = { size: 'Tamaño', message: 'Mensaje', colors: 'Colores', packaging: 'Empaque', reference: 'Referencia de diseño (si aplica)' };
+const pendingQualityChecks = (task: ProductionTask): string[] => task.station === 'QA'
+  ? [...QA_REQUIRED_KEYS.filter((key) => !task.checklistJson?.[key]).map((key) => QA_LABELS[key]), ...(!task.evidenceMime ? ['Foto final'] : [])]
+  : [];
 const STATION_LABELS: Record<Station, string> = { DESIGN: 'Diseño', BAKING: 'Horneado', COOLING: 'Enfriado', FILLING: 'Relleno', DECORATING: 'Decoración', QA: 'Calidad', DISPATCH: 'Despacho' };
 const STATUS_LABELS: Record<ProductionTask['status'], string> = { PENDING: 'Pendiente', IN_PROGRESS: 'En proceso', BLOCKED: 'Bloqueada', DONE: 'Terminada' };
-const PAGE_SIZE = 6;
+const STATUS_VARIANTS = { PENDING: 'warning', IN_PROGRESS: 'brand', BLOCKED: 'danger', DONE: 'success' } as const;
+const formatWorkDate = (date: string) => date.split('-').reverse().join('/');
+
 const todayInLima = () => {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -41,33 +52,37 @@ export const CakeProductionBoard = ({ tasks, branchId, initialOrderNumber = '', 
   const canOperate = can(PERM.KITCHEN_OPERATE);
   const [staff, setStaff] = useState<Array<{ id: number; firstName: string; lastName: string }>>([]);
   const [error, setError] = useState('');
+  const [taskErrors, setTaskErrors] = useState<Record<number, string>>({});
   const [busy, setBusy] = useState<number | null>(null);
   const [query, setQuery] = useState(initialOrderNumber);
   const [statusFilter, setStatusFilter] = useState<'ALL' | ProductionTask['status']>('ALL');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(6);
+  const setTaskError = (taskId: number, message: string) => setTaskErrors((current) => ({ ...current, [taskId]: message }));
   useEffect(() => {
     let active = true;
     setStaff([]);
+    setTaskErrors({});
     if (branchId) void cakesApi.productionStaff(branchId).then((rows) => { if (active) setStaff(rows); }).catch((cause) => { if (active) setError(getApiErrorMessage(cause)); });
     return () => { active = false; };
   }, [branchId]);
   const assign = async (task: ProductionTask, assignedTo: number | null) => {
     if (!branchId || !canOperate || busy !== null) return;
-    setBusy(task.id); setError('');
+    setBusy(task.id); setTaskError(task.id, '');
     try { await cakesApi.updateTask(task.id, { branchId, assignedTo }); await onRefresh(); }
-    catch (cause) { setError(getApiErrorMessage(cause)); }
+    catch (cause) { setTaskError(task.id, getApiErrorMessage(cause)); }
     finally { setBusy(null); }
   };
   const checklist = async (task: ProductionTask, key: string, checked: boolean) => {
-    if (!branchId) return;
-    setBusy(task.id); setError('');
+    if (!branchId || !canOperate || busy !== null) return;
+    setBusy(task.id); setTaskError(task.id, '');
     try { await cakesApi.updateTask(task.id, { branchId, checklistJson: { ...(task.checklistJson ?? {}), [key]: checked } }); await onRefresh(); }
-    catch (cause) { setError(getApiErrorMessage(cause)); }
+    catch (cause) { setTaskError(task.id, getApiErrorMessage(cause)); }
     finally { setBusy(null); }
   };
   const evidence = async (task: ProductionTask, file: File) => {
-    if (!branchId) return;
-    setBusy(task.id); setError('');
+    if (!branchId || !canOperate || busy !== null) return;
+    setBusy(task.id); setTaskError(task.id, '');
     try {
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -78,16 +93,19 @@ export const CakeProductionBoard = ({ tasks, branchId, initialOrderNumber = '', 
       await cakesApi.uploadEvidence(task.id, branchId, dataUrl);
       toast.success('Foto de calidad guardada');
       await onRefresh();
-    } catch (cause) { setError(getApiErrorMessage(cause)); }
+    } catch (cause) { setTaskError(task.id, getApiErrorMessage(cause)); }
     finally { setBusy(null); }
   };
   const changeStatus = async (task: ProductionTask, status: 'IN_PROGRESS' | 'BLOCKED' | 'DONE') => {
+    if (!canOperate || busy !== null) return;
+    const pending = status === 'DONE' ? pendingQualityChecks(task) : [];
+    if (pending.length) { setTaskError(task.id, `Para terminar, completa: ${pending.join(', ')}.`); return; }
     let incidentReason: string | undefined;
     if (status === 'BLOCKED') {
       const reason = window.prompt('Describe el motivo del bloqueo (mínimo 5 caracteres):', task.incidentReason ?? '');
       if (reason === null) return;
       incidentReason = reason.trim();
-      if (incidentReason.length < 5) { setError('El motivo del bloqueo debe tener al menos 5 caracteres.'); return; }
+      if (incidentReason.length < 5) { setTaskError(task.id, 'El motivo del bloqueo debe tener al menos 5 caracteres.'); return; }
     }
     if (status !== 'IN_PROGRESS') {
       const { confirmed } = await confirm({
@@ -101,7 +119,10 @@ export const CakeProductionBoard = ({ tasks, branchId, initialOrderNumber = '', 
     }
     if (!canOperate || busy !== null) return;
     setBusy(task.id);
-    try { await onStatus(task, status, incidentReason); } finally { setBusy(null); }
+    setTaskError(task.id, '');
+    try { await onStatus(task, status, incidentReason); }
+    catch (cause) { setTaskError(task.id, getApiErrorMessage(cause)); }
+    finally { setBusy(null); }
   };
 
   useEffect(() => { setQuery(initialOrderNumber); }, [initialOrderNumber]);
@@ -113,12 +134,12 @@ export const CakeProductionBoard = ({ tasks, branchId, initialOrderNumber = '', 
   const blockedCount = openTasks.filter((task) => task.status === 'BLOCKED').length;
   const filteredTasks = useMemo(() => tasks.filter((task) => {
     const term = query.trim().toLocaleLowerCase('es');
-    const searchable = `${task.orderId} ${task.order?.orderNumber ?? ''} ${task.workDate} ${STATION_LABELS[task.station]}`.toLocaleLowerCase('es');
+    const searchable = `${task.orderId} ${task.order?.orderNumber ?? ''} ${task.workDate} ${formatWorkDate(task.workDate)} ${STATION_LABELS[task.station]}`.toLocaleLowerCase('es');
     return (!term || searchable.includes(term)) && (statusFilter === 'ALL' || task.status === statusFilter);
   }).sort((a, b) => Number(a.status === 'DONE') - Number(b.status === 'DONE') || a.workDate.localeCompare(b.workDate) || a.sequence - b.sequence), [query, statusFilter, tasks]);
-  const totalPages = Math.max(1, Math.ceil(filteredTasks.length / PAGE_SIZE));
-  const pageTasks = filteredTasks.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-  useEffect(() => { setPage(1); }, [query, statusFilter]);
+  const totalPages = Math.max(1, Math.ceil(filteredTasks.length / pageSize));
+  const pageTasks = filteredTasks.slice((page - 1) * pageSize, page * pageSize);
+  useEffect(() => { setPage(1); }, [query, statusFilter, pageSize]);
   useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
 
   useEffect(() => {
@@ -126,47 +147,243 @@ export const CakeProductionBoard = ({ tasks, branchId, initialOrderNumber = '', 
     const index = filteredTasks.findIndex((task) => task.id === initialTaskId);
     if (index < 0) return;
     appliedTask.current = initialTaskId;
-    setPage(Math.floor(index / PAGE_SIZE) + 1);
+    setPage(Math.floor(index / pageSize) + 1);
     const timer = window.setTimeout(() => document.getElementById(`task-${initialTaskId}`)?.scrollIntoView({ block: 'center' }), 100);
     return () => clearTimeout(timer);
-  }, [initialTaskId, filteredTasks]);
-  return <section className="space-y-4">
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Estado de producción">
-      {[
-        { label: 'Atrasadas', value: overdueCount, detail: 'Fecha de trabajo vencida', tone: overdueCount ? 'border-red-300 bg-red-50' : 'border-line bg-white' },
-        { label: 'Para hoy', value: dueTodayCount, detail: 'Etapas que deben avanzar hoy', tone: dueTodayCount ? 'border-amber-300 bg-amber-50' : 'border-line bg-white' },
-        { label: 'Sin responsable', value: unassignedCount, detail: 'Asigna antes de iniciar', tone: unassignedCount ? 'border-amber-300 bg-amber-50' : 'border-line bg-white' },
-        { label: 'Bloqueadas', value: blockedCount, detail: 'Requieren una solución', tone: blockedCount ? 'border-red-300 bg-red-50' : 'border-line bg-white' },
-      ].map((metric) => <Card key={metric.label} className={`${metric.tone} p-4`}><p className="text-xs font-bold text-ink-muted">{metric.label}</p><p className="mt-1 text-2xl font-black text-ink">{metric.value}</p><p className="mt-1 text-xs text-ink-muted">{metric.detail}</p></Card>)}
+  }, [initialTaskId, filteredTasks, pageSize]);
+  const isFiltered = Boolean(query.trim() || statusFilter !== 'ALL');
+
+  return (
+    <div className="@container grid min-w-0 gap-4">
+      <FormSection
+        title="Tareas de producción"
+        icon={ClipboardList}
+        density="compact"
+        headingLevel={2}
+        className="p-3.5 [&>[data-ui-form-section-header]]:mb-3"
+      >
+        {tasks.length > 0 && (
+          <details className="group mb-3 rounded-card border border-line bg-surface">
+            <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-2">
+              <span className="flex items-center gap-2 text-sm font-semibold">
+                <SlidersHorizontal aria-hidden="true" className="size-4 text-brand-700" />
+                Buscar y filtrar
+              </span>
+              <span className="flex items-center gap-2">
+                <Badge variant={isFiltered ? 'brand' : 'neutral'}>
+                  {isFiltered
+                    ? `${filteredTasks.length} ${filteredTasks.length === 1 ? 'resultado' : 'resultados'}`
+                    : `${openTasks.length} ${openTasks.length === 1 ? 'pendiente' : 'pendientes'}`}
+                </Badge>
+                <ChevronDown aria-hidden="true" className="size-4 text-ink-muted transition-transform group-open:rotate-180" />
+              </span>
+            </summary>
+            <ListToolbar
+              className="rounded-none border-0 border-t border-line shadow-none"
+              ariaLabel="Buscar y filtrar tareas de producción"
+              search={{ label: 'Buscar tarea', placeholder: 'Pedido, fecha o estación', value: query, onChange: setQuery }}
+              results={filteredTasks.length ? `Mostrando ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, filteredTasks.length)} de ${filteredTasks.length} tareas` : 'No hay tareas con estos filtros'}
+              onReset={isFiltered ? () => { setQuery(''); setStatusFilter('ALL'); setPage(1); } : undefined}
+            >
+              <ListToolbarSelect
+                label="Estado"
+                ariaLabel="Filtrar tareas por estado"
+                value={statusFilter}
+                onChange={(value) => setStatusFilter(value as typeof statusFilter)}
+                options={[
+                  { value: 'ALL', label: 'Todos' },
+                  ...Object.entries(STATUS_LABELS).map(([value, label]) => ({ value: value as ProductionTask['status'], label })),
+                ]}
+              />
+              <ListToolbarSelect<number> label="Por página" ariaLabel="Tareas por página" value={pageSize} onChange={(value) => setPageSize(Number(value))} options={[6, 12, 24].map((value) => ({ value, label: `${value} tareas` }))} className="sm:max-w-40" />
+            </ListToolbar>
+          </details>
+        )}
+        {error && <p role="alert" className="mb-3 rounded-card bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+        {tasks.length === 0 ? (
+          <div className="flex items-start gap-3 rounded-card border border-line bg-surface-muted p-3">
+            <CheckCircle2 aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-brand-700" />
+            <div>
+              <p className="text-sm font-bold">Sin tareas pendientes</p>
+              <p className="mt-1 text-xs leading-5 text-ink-muted">Las tareas se generan al confirmar un pedido que requiera producción en esta sucursal.</p>
+            </div>
+          </div>
+        ) : pageTasks.length === 0 ? (
+          <p className="rounded-card border border-line bg-surface-muted p-3 text-sm text-ink-muted">No hay tareas que coincidan con los filtros actuales.</p>
+        ) : (
+          <div className="grid min-w-0 items-start gap-3 @min-[660px]:grid-cols-2">
+            {pageTasks.map((task) => {
+              const isDone = task.status === 'DONE';
+              const isInProgress = task.status === 'IN_PROGRESS';
+              const isBlocked = task.status === 'BLOCKED';
+              const overdue = !isDone && task.workDate < today;
+              const dueToday = !isDone && task.workDate === today;
+              const missingQuality = pendingQualityChecks(task);
+              const products = task.order?.items ?? [];
+              const taskError = taskErrors[task.id];
+              const reportedError = taskError && (
+                <p id={`task-error-${task.id}`} role="alert" className="rounded-field border border-red-200 bg-red-50 p-3 text-sm text-red-800">{taskError}</p>
+              );
+              const advance = !isDone && (
+                <Button
+                  size="sm"
+                  disabled={!canOperate || !task.assignedTo || busy !== null || (isInProgress && missingQuality.length > 0)}
+                  aria-describedby={taskError ? `task-error-${task.id}` : task.station === 'QA' ? `qa-pending-${task.id}` : undefined}
+                  isLoading={busy === task.id}
+                  onClick={() => void changeStatus(task, isInProgress ? 'DONE' : 'IN_PROGRESS')}
+                  sx={{ minHeight: 44 }}
+                >
+                  {isInProgress ? 'Terminar etapa' : isBlocked ? 'Reanudar etapa' : 'Iniciar etapa'}
+                </Button>
+              );
+
+              return (
+                <Card
+                  id={`task-${task.id}`}
+                  key={task.id}
+                  shadow="none"
+                  className={cn(
+                    'grid min-w-0 gap-2 p-3 sm:gap-3 sm:p-3.5',
+                    (isBlocked || overdue) && 'border-red-200',
+                    dueToday && !isBlocked && 'border-amber-200',
+                    initialTaskId === task.id && 'ring-2 ring-brand-200',
+                  )}
+                >
+                  <div className="grid gap-1">
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                      <p className="text-xs font-bold text-brand-800">{STATION_LABELS[task.station]} · Etapa {task.sequence}</p>
+                      <Badge variant={STATUS_VARIANTS[task.status]}>{STATUS_LABELS[task.status]}</Badge>
+                    </div>
+                    <h3 className="text-base font-extrabold wrap-anywhere">Pedido {task.order?.orderNumber ?? `#${task.orderId}`}</h3>
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-muted">
+                      <span className="inline-flex items-center gap-1"><CalendarClock aria-hidden="true" className="size-3.5" />{formatWorkDate(task.workDate)}</span>
+                      <span>{task.plannedMinutes} min planificados</span>
+                    </p>
+                  </div>
+                  {(isBlocked || overdue || dueToday) && (
+                    <p className={cn('rounded-field px-2.5 py-1.5 text-xs font-semibold', isBlocked || overdue ? 'bg-red-50 text-red-800' : 'bg-amber-50 text-amber-900')}>
+                      {isBlocked ? 'Etapa bloqueada' : overdue ? 'Etapa atrasada' : 'Programada para hoy'}
+                      {isBlocked && task.incidentReason && <span className="mt-1 block font-normal wrap-anywhere">{task.incidentReason}</span>}
+                    </p>
+                  )}
+                  <div className="grid gap-1 text-xs text-ink-muted">
+                    <p className="wrap-anywhere">
+                      {task.order?.contactName || 'Sin nombre'} · {task.order?.deliveryType === 'DELIVERY' ? 'Delivery' : task.order?.deliveryType === 'DINE_IN' ? 'Salón' : 'Recojo'}
+                    </p>
+                    <p>Entrega {task.order?.scheduledAt ? new Date(task.order.scheduledAt).toLocaleString('es-PE', { timeZone: 'America/Lima', dateStyle: 'medium', timeStyle: 'short' }) : 'por confirmar'}</p>
+                    {task.order?.notes && <p className="rounded-field bg-amber-50 px-2.5 py-1.5 whitespace-pre-wrap wrap-anywhere text-amber-900">{task.order.notes}</p>}
+                  </div>
+                  {products.length > 0 && (
+                    <details className="group rounded-card border border-line">
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-sm font-semibold">
+                        <span>Ficha de producción · {products.length} {products.length === 1 ? 'producto' : 'productos'}{products.some((item) => item.reference || item.designImages?.length) ? ' · imagen adjunta' : ''}</span>
+                        <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-ink-muted group-open:rotate-180" />
+                      </summary>
+                      <div className="grid min-w-0 gap-3 border-t border-line p-3">
+                        {products.map((item) => (
+                          <div key={item.id} className="min-w-0 border-b border-line pb-3 last:border-b-0 last:pb-0">
+                            <p className="text-sm font-bold wrap-anywhere">{item.quantity} × {item.productNameSnapshot}{item.variantNameSnapshot ? ` · ${item.variantNameSnapshot}` : ''}{item.requestedServings ? ` · ${item.requestedServings} porciones` : ''}</p>
+                            {item.themeSnapshotJson && <CakeThemeReference theme={item.themeSnapshotJson} />}
+                            {item.customizations.length > 0 && (
+                              <ul className="mt-2 grid gap-1 text-sm wrap-anywhere">
+                                {item.customizations.map((choice) => <li key={choice.id}><strong>{choice.groupNameSnapshot}:</strong> {choice.optionNameSnapshot}{choice.quantity > 1 ? ` × ${choice.quantity}` : ''}</li>)}
+                              </ul>
+                            )}
+                            {item.descriptionSnapshot && <p className="mt-2 text-xs leading-5 whitespace-pre-wrap wrap-anywhere text-ink-muted">{item.descriptionSnapshot}</p>}
+                            {item.specialInstructions && <p className="mt-2 text-sm whitespace-pre-wrap wrap-anywhere"><strong>Indicaciones:</strong> {item.specialInstructions}</p>}
+                            <OrderCakeReference orderNumber={task.order!.orderNumber} itemId={item.id} images={item.designImages} hasReference={Boolean(item.reference)} />
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                  <Select
+                    label="Responsable"
+                    value={task.assignedTo ?? ''}
+                    disabled={!canOperate || isDone || busy !== null}
+                    slotProps={{ select: { native: true } }}
+                    onChange={(event) => void assign(task, event.target.value ? Number(event.target.value) : null)}
+                  >
+                    <option value="">Selecciona personal</option>
+                    {task.assignedTo && !staff.some((row) => row.id === task.assignedTo) && <option value={task.assignedTo}>Personal #{task.assignedTo}</option>}
+                    {staff.map((row) => <option key={row.id} value={row.id}>{`${row.firstName ?? ''} ${row.lastName ?? ''}`.trim() || `#${row.id}`}</option>)}
+                  </Select>
+                  {!task.assignedTo && !isDone && <p className="text-xs text-amber-800">Asigna una persona para iniciar la etapa.</p>}
+                  {!isInProgress && reportedError}
+                  {!isInProgress && advance}
+                  {task.station === 'QA' && (
+                    <section className="grid gap-2.5 rounded-card border border-line bg-surface-muted/60 p-3">
+                      <h4 className="text-sm font-bold">Control de calidad</h4>
+                      <p className="text-xs text-ink-muted">Revisa cada punto y adjunta la foto final. Los cambios se guardan al momento.</p>
+                      <div className="grid gap-2">
+                        {QA_KEYS.map((key) => (
+                          <label key={key} className="flex items-start gap-2 text-xs">
+                            <input type="checkbox" checked={Boolean(task.checklistJson?.[key])} disabled={!canOperate || isDone || busy !== null} onChange={(event) => void checklist(task, key, event.target.checked)} />
+                            {QA_LABELS[key]}
+                          </label>
+                        ))}
+                      </div>
+                      <label className="text-xs font-semibold">
+                        Foto final
+                        <input type="file" accept="image/jpeg,image/png,image/webp" className="mt-1 block w-full min-w-0 max-w-full text-xs" disabled={!canOperate || isDone || busy !== null} onChange={(event) => { const file = event.target.files?.[0]; if (file) void evidence(task, file); }} />
+                      </label>
+                      {task.evidenceMime && <p className="text-xs text-green-700">Foto guardada</p>}
+                      {!isDone && (
+                        <p id={`qa-pending-${task.id}`} role="status" className={cn('text-xs leading-5', missingQuality.length ? 'text-amber-900' : 'text-green-700')}>
+                          {missingQuality.length
+                            ? `Pendiente: ${missingQuality.join(', ')}.`
+                            : isInProgress ? 'Revisión y foto completas. Ya puedes terminar la etapa.' : 'Revisión y foto completas.'}
+                        </p>
+                      )}
+                    </section>
+                  )}
+                  {branchId && task.materialPlanJson && Object.keys(task.materialPlanJson).length > 0 && (
+                    <MaterialUsageForm task={task} branchId={branchId} canOperate={canOperate && isInProgress} disabled={!canOperate || busy === task.id} onSaved={() => void onRefresh()} />
+                  )}
+                  {isInProgress && reportedError}
+                  {!isDone && (isInProgress || !isBlocked) && (
+                    <div className="flex flex-wrap gap-2 border-t border-line pt-3">
+                      {isInProgress && advance}
+                      {!isBlocked && <Button size="sm" variant="outline" disabled={!canOperate || busy !== null} onClick={() => void changeStatus(task, 'BLOCKED')}>Bloquear etapa</Button>}
+                    </div>
+                  )}
+                </Card>
+              );
+            })}
+          </div>
+        )}
+        {totalPages > 1 && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+            <p className="text-xs text-ink-muted">Página {page} de {totalPages}</p>
+            <Pagination page={page} totalPages={totalPages} onChange={setPage} />
+          </div>
+        )}
+      </FormSection>
+
+      {tasks.length > 0 && (
+        <FormSection title="Estado de producción" icon={CalendarClock} density="compact" headingLevel={2}>
+          <OperationsMetricStrip className="flex-wrap overflow-visible pb-0" ariaLabel="Estado de producción" metrics={[
+            { label: 'Atrasadas', value: overdueCount, tone: overdueCount ? 'danger' : 'neutral' },
+            { label: 'Para hoy', value: dueTodayCount, tone: dueTodayCount ? 'accent' : 'neutral' },
+            { label: 'Sin responsable', value: unassignedCount, tone: unassignedCount ? 'accent' : 'neutral' },
+            { label: 'Bloqueadas', value: blockedCount, tone: blockedCount ? 'danger' : 'neutral' },
+          ]} />
+        </FormSection>
+      )}
+
+      <details className="group rounded-card border border-line bg-surface">
+        <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-sm font-bold">
+          <span className="flex items-center gap-2"><ClipboardCheck aria-hidden="true" className="size-4 text-brand-700" /> Cómo completar una etapa</span>
+          <ChevronDown aria-hidden="true" className="size-4 text-ink-muted group-open:rotate-180" />
+        </summary>
+        <div className="border-t border-line p-4 text-sm leading-6 text-ink-muted">
+          <ol className="list-decimal space-y-1 pl-5">
+            <li>Asigna un responsable. Las etapas anteriores deben estar terminadas para iniciar la siguiente.</li>
+            <li>Registra los materiales aprovechados y la merma real. Al iniciar la primera etapa física se descuenta la reserva de insumos.</li>
+            <li>En Calidad, completa la revisión y sube la foto final. Termina la etapa cuando el trabajo esté listo o bloquéala si hay un problema.</li>
+          </ol>
+        </div>
+      </details>
     </div>
-    {overdueCount > 0 && <p role="alert" className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800">Hay {overdueCount} etapa{overdueCount === 1 ? '' : 's'} atrasada{overdueCount === 1 ? '' : 's'}. Revisa el pedido, asigna un responsable y resuelve los bloqueos antes de prometer la entrega.</p>}
-    {dueTodayCount > 0 && <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">Hoy hay {dueTodayCount} etapa{dueTodayCount === 1 ? '' : 's'} por trabajar. Las etapas futuras se pueden asignar ahora y se preparan según su fecha.</p>}
-    <Card className="border-brand-200 bg-gradient-to-br from-brand-50/90 via-white to-white p-4 sm:p-5">
-      <div className="flex items-start gap-3"><span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white text-brand-700 shadow-sm"><ClipboardCheck className="size-5" /></span><div><p className="text-[11px] font-black uppercase tracking-[.14em] text-brand-700">Cómo funciona</p><h2 className="mt-1 text-base font-black text-ink">Convierte un pedido confirmado en una torta lista para entregar</h2><p className="mt-1 text-sm leading-5 text-ink-muted">Cada tarea representa una etapa de la receta y se completa en orden dentro de esta sucursal.</p></div></div>
-      <ol className="mt-4 grid gap-2 text-sm sm:grid-cols-2 xl:grid-cols-4">{[
-        ['1', 'Asignar e iniciar', 'Elige un responsable. Solo así se puede comenzar una etapa habilitada.'],
-        ['2', 'Registrar el trabajo', 'Anota el consumo real y la merma de los insumos usados.'],
-        ['3', 'Controlar calidad', 'En Calidad completa la lista y sube la foto final requerida.'],
-        ['4', 'Terminar o bloquear', 'Termina si todo está correcto o bloquea para resolver un problema.'],
-      ].map(([number, title, detail]) => <li key={number} className="flex items-start gap-2 rounded-xl border border-brand-100 bg-white/80 p-3"><span className="grid size-6 shrink-0 place-items-center rounded-full bg-brand-100 text-xs font-black text-brand-700">{number}</span><span><strong className="text-ink">{title}</strong><span className="mt-1 block text-xs leading-5 text-ink-muted">{detail}</span></span></li>)}</ol>
-      <div className="mt-4 grid gap-2 text-xs sm:grid-cols-3"><div className="rounded-xl border border-line bg-white p-3"><strong className="text-ink">Pendiente</strong><p className="mt-1 leading-5 text-ink-muted">Aún no comienza. Puede asignarse.</p></div><div className="rounded-xl border border-line bg-white p-3"><strong className="text-ink">En proceso</strong><p className="mt-1 leading-5 text-ink-muted">Permite registrar materiales y avances.</p></div><div className="rounded-xl border border-line bg-white p-3"><strong className="text-ink">Bloqueada / terminada</strong><p className="mt-1 leading-5 text-ink-muted">Bloqueada requiere una solución; terminada queda cerrada.</p></div></div>
-      <div className="mt-4 flex items-start gap-2 rounded-xl border border-brand-100 bg-white p-3 text-xs leading-5 text-ink-muted"><ClipboardCheck className="mt-0.5 size-4 shrink-0 text-brand-700" /><p><strong className="text-ink">Efecto operativo:</strong> las etapas anteriores deben terminar antes de iniciar la siguiente. Al iniciar la primera etapa física se descuenta la reserva de insumos; el uso real corrige Inventario y costos. La comanda de cierre se abre antes de la entrega.</p></div>
-    </Card>
-    {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-    {!tasks.length && <Card className="border-dashed border-brand-200 bg-brand-50/30 p-6 sm:p-8"><div className="mx-auto max-w-2xl text-center"><span className="mx-auto grid size-12 place-items-center rounded-full bg-white text-brand-700 shadow-sm"><CheckCircle2 className="size-6" /></span><p className="mt-4 text-[11px] font-black uppercase tracking-[.14em] text-brand-700">Sin tareas pendientes</p><h3 className="mt-1 text-lg font-black text-ink">La sucursal no tiene tortas en producción</h3><p className="mt-2 text-sm leading-6 text-ink-muted">Las tareas aparecerán automáticamente cuando se confirme un pedido de torta que requiera producción para esta sucursal. No se crean manualmente desde aquí.</p><div className="mt-5 grid gap-2 text-left sm:grid-cols-3"><div className="rounded-xl border border-line bg-white p-3"><strong className="text-sm text-ink">Pedido confirmado</strong><p className="mt-1 text-xs leading-5 text-ink-muted">Se genera la ruta de producción según la receta.</p></div><div className="rounded-xl border border-line bg-white p-3"><strong className="text-sm text-ink">Cocina trabaja</strong><p className="mt-1 text-xs leading-5 text-ink-muted">Cada responsable avanza su etapa y registra materiales.</p></div><div className="rounded-xl border border-line bg-white p-3"><strong className="text-sm text-ink">Despacho entrega</strong><p className="mt-1 text-xs leading-5 text-ink-muted">La última etapa confirma que la torta está lista.</p></div></div></div></Card>}
-    {tasks.length > 0 && <Card className="p-4"><div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_220px] md:items-end"><label className="text-xs font-bold text-ink-muted">Buscar tarea<span className="relative mt-1 block"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-muted" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Pedido, fecha o estación" className="h-11 w-full rounded-lg border border-line bg-white pl-9 pr-3 text-sm font-normal text-ink" /></span></label><label className="text-xs font-bold text-ink-muted">Estado<select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)} className="mt-1 h-11 w-full rounded-lg border border-line bg-white px-3 text-sm font-normal text-ink"><option value="ALL">Todos</option>{Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div><p className="mt-3 text-xs text-ink-muted">Mostrando {filteredTasks.length ? (page - 1) * PAGE_SIZE + 1 : 0}–{Math.min(page * PAGE_SIZE, filteredTasks.length)} de {filteredTasks.length} tareas</p><p className="mt-2 text-xs leading-5 text-ink-muted"><strong className="text-ink">Estados:</strong> pendiente espera asignación; en proceso permite registrar trabajo; bloqueada necesita resolución; terminada ya no se puede modificar.</p></Card>}
-    {tasks.length > 0 && filteredTasks.length === 0 && <Card className="p-5 text-sm text-ink-muted">No hay tareas que coincidan con los filtros actuales.</Card>}
-    <div className="grid gap-4 md:grid-cols-2">{pageTasks.map((task) => <Card id={`task-${task.id}`} key={task.id} className={`min-w-0 p-4 sm:p-5 ${task.status !== 'DONE' && (task.status === 'BLOCKED' || task.workDate < today) ? 'border-red-300' : task.status !== 'DONE' && task.workDate === today ? 'border-amber-300' : ''}`}>
-      <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold text-ink-muted">{task.workDate} · {STATION_LABELS[task.station]} · etapa {task.sequence}</p><h3 className="mt-1 font-black">Pedido {task.order?.orderNumber ?? `#${task.orderId}`}</h3><p className="text-xs text-ink-muted">{task.plannedMinutes} minutos planificados · Entrega {task.order?.scheduledAt ? new Date(task.order.scheduledAt).toLocaleString('es-PE', { timeZone: 'America/Lima', dateStyle: 'medium', timeStyle: 'short' }) : 'por confirmar'}</p></div><Badge variant={task.status === 'DONE' ? 'success' : task.status === 'BLOCKED' ? 'danger' : 'warning'}>{STATUS_LABELS[task.status]}</Badge></div>
-      {task.status !== 'DONE' && (task.workDate <= today || !task.assignedTo) && <p className={`mt-3 rounded-lg px-3 py-2 text-xs font-bold ${task.workDate < today || task.status === 'BLOCKED' ? 'bg-red-50 text-red-800' : 'bg-amber-50 text-amber-900'}`}>{task.status === 'BLOCKED' ? 'Etapa bloqueada: requiere resolución' : task.workDate < today ? 'Etapa atrasada' : task.workDate === today ? 'Programada para hoy' : 'Pendiente de asignar'}{!task.assignedTo ? ' · Sin responsable' : ''}{task.status === 'BLOCKED' && task.incidentReason ? <span className="mt-1 block font-normal">Motivo: {task.incidentReason}</span> : null}</p>}
-      <div className="mt-3 rounded-xl bg-surface-muted p-3 text-xs text-ink-muted"><p><strong className="text-ink">Cliente:</strong> {task.order?.contactName || 'Sin nombre'} · <strong className="text-ink">Entrega:</strong> {task.order?.deliveryType === 'DELIVERY' ? 'Delivery' : 'Recojo'}</p>{task.order?.notes && <p className="mt-2 whitespace-pre-wrap"><strong className="text-ink">Nota del pedido:</strong> {task.order.notes}</p>}</div>
-      {Boolean(task.order?.items.length) && <details className="mt-4 rounded-xl border border-line p-3"><summary className="cursor-pointer text-sm font-semibold">Ficha de producción · {task.order?.items.length} producto{task.order?.items.length === 1 ? '' : 's'}{task.order?.items.some((item) => item.reference || item.designImages?.length) ? ' · imagen adjunta' : ''}</summary>{task.order!.items.map((item) => <div key={item.id} className="mt-3 border-t border-line pt-3 first:border-t-0 first:pt-0"><p className="text-sm font-bold text-ink">{item.quantity} × {item.productNameSnapshot}{item.variantNameSnapshot ? ` · ${item.variantNameSnapshot}` : ''}{item.requestedServings ? ` · ${item.requestedServings} porciones` : ''}</p>{item.themeSnapshotJson && <CakeThemeReference theme={item.themeSnapshotJson} />}{item.customizations.length > 0 && <ul className="mt-2 grid gap-1 text-sm text-ink">{item.customizations.map((choice) => <li key={choice.id}><strong>{choice.groupNameSnapshot}:</strong> {choice.optionNameSnapshot}{choice.quantity > 1 ? ` × ${choice.quantity}` : ''}</li>)}</ul>}{item.descriptionSnapshot && <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-5 text-ink-muted">{item.descriptionSnapshot}</p>}{item.specialInstructions && <p className="mt-2 whitespace-pre-wrap text-sm"><strong>Indicaciones:</strong> {item.specialInstructions}</p>}{Boolean(item.allergenSnapshotJson?.length) && <p className="mt-2 rounded-lg bg-red-50 p-2 text-xs font-bold text-red-800">Alérgenos: {item.allergenSnapshotJson?.join(', ')}</p>}<OrderCakeReference orderNumber={task.order!.orderNumber} itemId={item.id} images={item.designImages} hasReference={Boolean(item.reference)} /></div>)}</details>}
-      <label className="mt-4 block text-xs font-semibold">1. Responsable<select className="mt-1 w-full rounded-lg border border-line bg-white p-2" value={task.assignedTo ?? ''} disabled={!canOperate || task.status === 'DONE' || busy === task.id} onChange={(event) => void assign(task, event.target.value ? Number(event.target.value) : null)}><option value="">Selecciona personal</option>{staff.map((row) => <option key={row.id} value={row.id}>{`${row.firstName ?? ''} ${row.lastName ?? ''}`.trim() || `#${row.id}`}</option>)}</select></label>
-      {!task.assignedTo && task.status !== 'DONE' && <p className="mt-1 text-xs text-amber-800">Asigna una persona para poder iniciar la etapa.</p>}
-      {task.station === 'QA' && <div className="mt-4 rounded-card bg-surface-muted p-3"><p className="text-xs font-bold">2. Control de calidad</p><p className="mt-1 text-xs text-ink-muted">Comprueba cada punto contra el pedido. Cada cambio se guarda en el momento.</p><div className="mt-3 grid gap-2 sm:grid-cols-2">{QA_KEYS.map((key) => <label key={key} className="flex gap-2 text-xs"><input type="checkbox" checked={Boolean(task.checklistJson?.[key])} disabled={!canOperate || task.status === 'DONE' || busy === task.id} onChange={(event) => void checklist(task, key, event.target.checked)} />{QA_LABELS[key]}</label>)}</div><label className="mt-3 block text-xs font-semibold">Foto final<input type="file" accept="image/jpeg,image/png,image/webp" className="mt-1 block max-w-full text-xs" disabled={!canOperate || task.status === 'DONE' || busy === task.id} onChange={(event) => { const file = event.target.files?.[0]; if (file) void evidence(task, file); }} /></label>{task.evidenceMime && <p className="mt-1 text-xs text-green-700">Foto guardada</p>}</div>}
-      {branchId && <div className="mt-4"><p className="mb-2 text-xs font-bold">3. Materiales usados</p><MaterialUsageForm task={task} branchId={branchId} canOperate={canOperate && task.status === 'IN_PROGRESS'} disabled={!canOperate || busy === task.id} onSaved={() => void onRefresh()} /></div>}
-      <div className="mt-4 flex flex-wrap gap-2">{task.status !== 'DONE' && <Button size="sm" disabled={!canOperate || !task.assignedTo || busy === task.id} onClick={() => void changeStatus(task, task.status === 'IN_PROGRESS' ? 'DONE' : 'IN_PROGRESS')}>{task.status === 'IN_PROGRESS' ? 'Terminar etapa' : task.status === 'BLOCKED' ? 'Reanudar etapa' : 'Iniciar etapa'}</Button>}{task.status !== 'DONE' && task.status !== 'BLOCKED' && <Button size="sm" variant="outline" disabled={!canOperate || busy === task.id} onClick={() => void changeStatus(task, 'BLOCKED')}>Bloquear etapa</Button>}</div>
-    </Card>)}</div>
-    {filteredTasks.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4"><p className="text-xs text-ink-muted">Página {page} de {totalPages}</p><Pagination page={page} totalPages={totalPages} onChange={setPage} /></div>}
-  </section>;
+  );
 };

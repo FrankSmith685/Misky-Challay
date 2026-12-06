@@ -28,5 +28,5 @@ PushDelivery.init({
   lockedAt: { type: DataTypes.DATE, allowNull: true },
   ticketId: { type: DataTypes.STRING(200), allowNull: true },
   error: { type: DataTypes.STRING(500), allowNull: true },
-  createdAt: DataTypes.DATE, updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false }, updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'PushDelivery', tableName: 'push_deliveries', indexes: [{ name: 'idx_push_deliveries_queue', fields: ['state', 'available_at'] }] });

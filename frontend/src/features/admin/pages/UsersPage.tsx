@@ -1,13 +1,19 @@
+import { ListToolbar, ListToolbarCheckbox, ListToolbarFilterGroup } from '@components/ui/ListToolbar';
+import { Table, Tbody, Td, Th, Thead, Tr } from '@components/ui/Table';
 import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Clipboard, Crown, KeyRound, LogIn, Plus, Users } from 'lucide-react';
+import Tooltip from '@mui/material/Tooltip';
+import { BarChart3, CheckCircle2, ChevronDown, Clipboard, Crown, KeyRound, LogIn, MoreHorizontal, Plus, SlidersHorizontal, Users } from 'lucide-react';
 import toast from '@components/mui/MuiToast';
 import { Card } from '@components/ui/Card';
+import { Badge } from '@components/ui/Badge';
 import { Button } from '@components/ui/Button';
+import { Dropdown, type DropdownItem } from '@components/ui/Dropdown';
 import { Input } from '@components/ui/Input';
 import { Modal } from '@components/ui/Modal';
 import { useConfirm } from '@components/ui/ConfirmDialog';
-import { PageLoader } from '@components/common/PageLoader';
-import { PageHeader } from '@components/common/PageHeader';
+import { ModuleLoader } from '@components/common/PageLoader';
+import { EmptyState } from '@components/common/EmptyState';
+import { AdminPageHeader } from '@features/admin/components/AdminPageHeader';
 import { LoadError } from '@components/common/LoadError';
 import { getApiErrorMessage } from '@services/api/client';
 import { usePermissions } from '@hooks/usePermissions';
@@ -23,6 +29,14 @@ import { accessApi, type RoleRow, type StaffRow } from '../services/access.servi
 const EMPTY_FORM = { email: '', password: '', firstName: '', lastName: '' };
 
 const BRANCH_SCOPED_ROLE_CODES = new Set(['kitchen', 'purchasing', 'cashier', 'waiter', 'dispatcher', 'driver', 'branch_admin']);
+const STAFF_STATUS = {
+  ACTIVE: { label: 'Activo', variant: 'brand' },
+  BLOCKED: { label: 'Bloqueado', variant: 'danger' },
+  ARCHIVED: { label: 'Archivado', variant: 'neutral' },
+} as const;
+
+const isActiveStaff = (user: StaffRow) => user.status === 'ACTIVE' && !user.archivedAt;
+const mobilePriority = (user: StaffRow) => user.archivedAt ? 2 : isActiveStaff(user) ? 0 : 1;
 
 interface CreatedAccess {
   email: string;
@@ -58,6 +72,7 @@ const UsersPage = () => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'BLOCKED'>('ALL');
   const [showArchived, setShowArchived] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [sessionsUser, setSessionsUser] = useState<StaffRow | null>(null);
   const [sessions, setSessions] = useState<Awaited<ReturnType<typeof accessApi.sessions>>>([]);
   const [mfaUser, setMfaUser] = useState<StaffRow | null>(null);
@@ -97,11 +112,23 @@ const UsersPage = () => {
     }
   }, []);
 
+  const query = search.trim().toLocaleLowerCase('es');
+  const filterCount = Number(statusFilter !== 'ALL') + Number(showArchived);
+  const filtersActive = Boolean(query || filterCount);
+  const clearFilters = () => {
+    setSearch('');
+    setStatusFilter('ALL');
+    setShowArchived(false);
+  };
   const visibleStaff = staff.filter((user) => {
-    const query = search.trim().toLocaleLowerCase('es');
     const haystack = [user.email, user.firstName, user.lastName, ...user.roles.map((role) => role.name)].filter(Boolean).join(' ').toLocaleLowerCase('es');
-    return (!query || haystack.includes(query)) && (statusFilter === 'ALL' || user.status === statusFilter) && (showArchived || !user.archivedAt);
+    return (!query || haystack.includes(query))
+      && (statusFilter === 'ALL' || (statusFilter === 'ACTIVE' ? isActiveStaff(user) : user.status === 'BLOCKED'))
+      && (showArchived || !user.archivedAt);
   });
+  const mobileStaff = [...visibleStaff].sort((first, second) => mobilePriority(first) - mobilePriority(second));
+  const activeCount = staff.filter(isActiveStaff).length;
+  const branchNames = new Map(branches.map(({ id, name }) => [id, name]));
   const reviewAlerts = staff.filter((user) => {
     const dormant = user.lastLoginAt ? Date.now() - new Date(user.lastLoginAt).getTime() > 90 * 24 * 60 * 60 * 1000 : false;
     return !user.archivedAt && (user.mustChangePassword || !user.lastLoginAt || dormant || user.status === 'BLOCKED' || (user.isSuperAdmin && !user.mfaEnabled));
@@ -309,195 +336,219 @@ const UsersPage = () => {
     try { await accessApi.archiveStaff(user.id, user.version, 'Baja de acceso interno'); toast.success('Usuario archivado'); await load(); } catch (error) { toast.error(getApiErrorMessage(error)); }
   };
 
-  if (isLoading) return <PageLoader />;
+  const scopeOf = (user: StaffRow) => user.branchIds.map((id) => branchNames.get(id) ?? `#${id}`).join(', ');
+
+  const staffActions = (user: StaffRow) => {
+    if (!canManage) return null;
+
+    const actions: DropdownItem[] = [{ label: 'Sesiones', onClick: () => void openSessions(user) }];
+    if (user.isSuperAdmin) {
+      actions.push({
+        label: user.mfaEnabled ? 'Desactivar MFA' : 'Configurar MFA',
+        onClick: () => user.mfaEnabled ? void disableMfa(user) : void openMfa(user),
+        danger: user.mfaEnabled,
+      });
+    }
+    if (isSuperAdmin) {
+      actions.push({
+        label: user.isSuperAdmin ? 'Quitar superadmin' : 'Conceder superadmin',
+        onClick: () => void handleToggleSuperAdmin(user),
+      });
+    }
+    actions.push({
+      label: user.status === 'ACTIVE' ? 'Bloquear' : 'Activar',
+      onClick: () => void handleToggleStatus(user),
+      danger: user.status === 'ACTIVE',
+    }, user.archivedAt ? {
+      label: 'Restaurar usuario',
+      onClick: () => void accessApi.restoreStaff(user.id, user.version).then(load).catch((error) => toast.error(getApiErrorMessage(error))),
+    } : {
+      label: 'Archivar usuario',
+      onClick: () => void archiveUser(user),
+      danger: true,
+    });
+
+    return (
+      <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[760px]:justify-end">
+        <Button size="sm" variant="outline" onClick={() => openEdit(user)} disabled={busyId !== null} sx={{ minHeight: 44 }}>
+          Roles y alcance
+        </Button>
+        <Dropdown
+          align="right"
+          disabled={busyId !== null}
+          className="[&>button]:min-h-[44px] [&>button]:gap-1.5 [&>button]:px-2.5"
+          trigger={(
+            <>
+              <MoreHorizontal aria-hidden="true" className="size-4" />
+              Acciones<span className="sr-only"> de {fullNameOf(user)}</span>
+            </>
+          )}
+          items={actions}
+        />
+      </div>
+    );
+  };
+
+  if (isLoading) return <ModuleLoader />;
 
   return (
-    <div>
-      <PageHeader
-        eyebrow="Acceso interno"
-        title="Usuarios internos"
-        description="Define quién entra al panel, con qué rol y sobre qué sucursal."
-        icon={Users}
-        action={canManage && !loadError && (
-          <Button leftIcon={<Plus className="size-4" />} onClick={openCreate}>
-            Nuevo usuario
-          </Button>
-        )}
-      />
-
-      <Card className="mb-5 border-brand-100 bg-gradient-to-r from-brand-50 to-white">
-        <div className="flex items-start gap-3">
-          <div className="grid size-10 shrink-0 place-items-center rounded-card bg-brand-600 text-white">
-            <KeyRound className="size-5" />
-          </div>
-          <div>
-            <p className="font-semibold text-ink">¿Cómo ingresa el personal?</p>
-            <p className="mt-1 text-sm leading-6 text-ink-muted">
-              Crea el usuario, asígnale rol y cocina, y comparte el acceso generado. Todos ingresan
-              en <strong className="text-ink">/ingresar</strong>; Cocina irá a su tablero y
-              Catálogo y Cocina mostrarán sus pantallas según los permisos asignados.
-            </p>
-          </div>
-        </div>
-      </Card>
-
-      <div className="mb-5 grid gap-3 sm:grid-cols-3">
-        <Card className="p-4"><p className="text-xs font-bold uppercase tracking-wide text-ink-muted">Personal interno</p><p className="mt-1 text-2xl font-black text-ink">{staff.filter((user) => !user.archivedAt).length}</p></Card>
-        <Card className="p-4"><p className="text-xs font-bold uppercase tracking-wide text-ink-muted">Superadmins con MFA</p><p className="mt-1 text-2xl font-black text-brand-800">{staff.filter((user) => user.isSuperAdmin && user.mfaEnabled).length}</p></Card>
-        <Card className={cn('p-4', reviewAlerts ? 'border-amber-200 bg-amber-50/50' : '')}><p className="text-xs font-bold uppercase tracking-wide text-ink-muted">Revisiones pendientes</p><p className="mt-1 text-2xl font-black text-ink">{reviewAlerts}</p></Card>
-      </div>
-
-      <div className="mb-5 flex flex-wrap items-end gap-3 rounded-card border border-line bg-surface p-3">
-        <Input label="Buscar usuario o rol" value={search} onChange={(event) => setSearch(event.target.value)} className="min-w-[240px] flex-1" />
-        <label className="grid gap-1 text-xs font-semibold text-ink-muted">Estado<select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)} className="h-11 rounded-field border border-line bg-white px-3 text-sm text-ink"><option value="ALL">Todos</option><option value="ACTIVE">Activos</option><option value="BLOCKED">Bloqueados</option></select></label>
-        <label className="flex h-11 items-center gap-2 text-sm text-ink-muted"><input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} className="size-4 accent-brand-600" />Mostrar archivados</label>
-      </div>
+    <div className="@container grid min-w-0 gap-3 sm:gap-4">
+      <AdminPageHeader className="mb-0" eyebrow="Acceso interno" title="Personal interno" icon={Users} />
 
       {loadError ? (
         <LoadError message={loadError} onRetry={() => void load()} />
       ) : (
         <>
-        <div className="hidden overflow-x-auto rounded-card border border-line bg-surface md:block">
-          <table className="w-full min-w-[720px] text-sm">
-            <caption className="sr-only">
-              Personal interno con sus roles, su sucursal y el estado de su cuenta
-            </caption>
-            <thead className="border-b border-line bg-surface-muted text-left text-xs uppercase tracking-wide text-ink-muted">
-              <tr>
-                <th scope="col" className="p-3">Usuario</th>
-                <th scope="col" className="p-3">Roles</th>
-                <th scope="col" className="p-3">Sucursal</th>
-                <th scope="col" className="p-3">Estado</th>
-                <th scope="col" className="p-3">Ultimo acceso</th>
-                <th scope="col" className="p-3"><span className="sr-only">Acciones</span></th>
-              </tr>
-            </thead>
-
-            <tbody>
-              {visibleStaff.map((user) => {
-                const branchNames = user.branchIds
-                  .map((id) => branches.find((branch) => branch.id === id)?.name ?? `#${id}`)
-                  .join(', ');
-
-                return (
-                  <tr key={user.id} className="border-b border-line last:border-0">
-                    <td className="p-3">
-                      <p className="flex items-center gap-1.5 font-medium text-ink">
-                        {[user.firstName, user.lastName].filter(Boolean).join(' ')}
-                        {user.isSuperAdmin && (
-                          <span
-                            title="Superadmin"
-                            className="inline-flex items-center gap-1 rounded-pill bg-accent-400/15 px-1.5 py-0.5 text-[10px] font-medium text-accent-700"
-                          >
-                            <Crown className="size-3" /> Superadmin
-                          </span>
-                        )}
-                      </p>
-                      <p className="text-xs text-ink-muted">{user.email}</p>
-                    </td>
-
-                    <td className="p-3 text-xs text-ink-muted">
-                      {user.roles.map((role) => role.name).join(', ')}
-                    </td>
-
-                    <td className="p-3 text-xs text-ink-muted">
-                      {branchNames || <span className="text-brand-700">Todas (global)</span>}
-                    </td>
-
-                    <td className="p-3">
-                      <StatusBadge
-                        status={user.status}
-                        map={{ ACTIVE: { label: 'Activo', variant: 'brand' } }}
-                        fallback={{ label: 'Bloqueado', variant: 'danger' }}
-                      />
-                    </td>
-
-                    <td className="p-3 text-xs text-ink-muted">
-                      {user.lastLoginAt ? formatDate(user.lastLoginAt) : 'Nunca'}
-                    </td>
-
-                    <td className="p-3">
-                      {canManage && (
-                        <div className="flex justify-end gap-1">
-                          <Button size="sm" variant="outline" onClick={() => openEdit(user)}>
-                            Roles
-                          </Button>
-                          <Button size="sm" variant="ghost" onClick={() => void openSessions(user)}>Sesiones</Button>
-                          {user.isSuperAdmin && <Button size="sm" variant="ghost" onClick={() => user.mfaEnabled ? void disableMfa(user) : void openMfa(user)}>{user.mfaEnabled ? 'MFA activo' : 'Configurar MFA'}</Button>}
-
-                          {isSuperAdmin && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              isLoading={busyId === user.id}
-                              onClick={() => void handleToggleSuperAdmin(user)}
-                            >
-                              {user.isSuperAdmin ? 'Quitar SA' : 'Hacer SA'}
-                            </Button>
-                          )}
-
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            isLoading={busyId === user.id}
-                            onClick={() => void handleToggleStatus(user)}
-                          >
-                            {user.status === 'ACTIVE' ? 'Bloquear' : 'Activar'}
-                          </Button>
-                          {!user.archivedAt ? <Button size="sm" variant="ghost" className="text-red-700" onClick={() => void archiveUser(user)}>Archivar</Button> : <Button size="sm" variant="ghost" onClick={() => void accessApi.restoreStaff(user.id, user.version).then(() => load())}>Restaurar</Button>}
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-
-          {visibleStaff.length === 0 && (
-            <Card className="border-0 py-10 text-center">
-              <p className="text-sm text-ink-muted">Todavia no hay usuarios internos.</p>
-            </Card>
-          )}
-        </div>
-
-        <div className="grid gap-3 md:hidden" aria-label="Personal interno">
-          {visibleStaff.map((user) => {
-            const branchNames = user.branchIds
-              .map((id) => branches.find((branch) => branch.id === id)?.name ?? `#${id}`)
-              .join(', ');
-            return (
-              <Card key={user.id} className="p-4">
-                <div className="flex min-w-0 items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="flex flex-wrap items-center gap-1.5 font-bold text-ink">
-                      {[user.firstName, user.lastName].filter(Boolean).join(' ')}
-                      {user.isSuperAdmin && <span className="inline-flex items-center gap-1 rounded-pill bg-accent-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-accent-700"><Crown className="size-3" /> Superadmin</span>}
-                    </p>
-                    <p className="mt-0.5 break-all text-xs text-ink-muted">{user.email}</p>
+          <div className={cn('grid min-w-0 items-start gap-2', canManage && 'grid-cols-[minmax(0,1fr)_auto]')}>
+            <details className="group min-w-0 rounded-card border border-line bg-surface">
+              <summary className="flex box-border min-h-[44px] cursor-pointer list-none flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-card px-2.5 py-2 focus-visible:outline-2 focus-visible:outline-brand-600 [&::-webkit-details-marker]:hidden">
+                <span className="flex min-w-0 items-center gap-1.5 text-sm font-bold text-ink">
+                  <BarChart3 aria-hidden="true" className="size-4 shrink-0 text-brand-700" />
+                  Resumen de accesos
+                </span>
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <Badge variant={activeCount > 0 ? 'brand' : 'neutral'}>{activeCount} {activeCount === 1 ? 'activo' : 'activos'}</Badge>
+                  <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-ink-muted group-open:rotate-180" />
+                </span>
+              </summary>
+              <div className="grid min-w-0 gap-3 border-t border-line p-3">
+                <dl className="grid grid-cols-2 gap-2 @min-[560px]:grid-cols-3" aria-label="Indicadores de acceso interno">
+                  <div className="rounded-field bg-surface-muted p-2.5">
+                    <dt className="text-xs font-semibold text-ink-muted">Personal sin archivar</dt>
+                    <dd className="mt-1 text-lg font-extrabold tabular-nums text-ink">{staff.filter((user) => !user.archivedAt).length}</dd>
                   </div>
-                  <StatusBadge status={user.status} map={{ ACTIVE: { label: 'Activo', variant: 'brand' } }} fallback={{ label: 'Bloqueado', variant: 'danger' }} />
-                </div>
-
-                <dl className="mt-4 grid gap-3 rounded-card bg-surface-muted p-3 text-xs">
-                  <div><dt className="font-bold uppercase tracking-wide text-ink-muted">Roles</dt><dd className="mt-1 text-ink">{user.roles.map((role) => role.name).join(', ') || 'Sin rol asignado'}</dd></div>
-                  <div><dt className="font-bold uppercase tracking-wide text-ink-muted">Alcance</dt><dd className="mt-1 text-ink">{branchNames || <span className="font-semibold text-brand-700">Todas las sucursales</span>}</dd></div>
-                  <div><dt className="font-bold uppercase tracking-wide text-ink-muted">Último acceso</dt><dd className="mt-1 text-ink">{user.lastLoginAt ? formatDate(user.lastLoginAt) : 'Nunca'}</dd></div>
+                  <div className="rounded-field bg-brand-50 p-2.5">
+                    <dt className="text-xs font-semibold text-brand-800">Superadmins con MFA</dt>
+                    <dd className="mt-1 text-lg font-extrabold tabular-nums text-brand-800">{staff.filter((user) => user.isSuperAdmin && user.mfaEnabled).length}</dd>
+                  </div>
+                  <div className={cn('col-span-2 rounded-field p-2.5 @min-[560px]:col-span-1', reviewAlerts ? 'bg-amber-50 text-amber-900' : 'bg-surface-muted text-ink')}>
+                    <dt className="text-xs font-semibold">Revisiones pendientes</dt>
+                    <dd className="mt-1 text-lg font-extrabold tabular-nums">{reviewAlerts}</dd>
+                  </div>
                 </dl>
+                {canManage && (
+                  <p className="rounded-field bg-surface-muted p-2.5 text-xs leading-relaxed text-ink-muted">
+                    Después de crear un usuario y asignarle un rol y el alcance, puedes compartir sus datos de acceso. El personal ingresa en <strong className="text-ink">/ingresar</strong> y ve los módulos de su rol.
+                  </p>
+                )}
+              </div>
+            </details>
+            {canManage && (
+              <Tooltip title="Nuevo usuario" disableInteractive>
+                <Button aria-label="Nuevo usuario" size="sm" onClick={openCreate} sx={{ minWidth: 44, minHeight: 44, gap: 1 }}>
+                  <Plus aria-hidden="true" className="size-4" />
+                  <span className="hidden min-[480px]:inline">Nuevo usuario</span>
+                </Button>
+              </Tooltip>
+            )}
+          </div>
 
-                {canManage && <div className="mt-4 grid grid-cols-2 gap-2">
-                  <Button size="sm" variant="outline" onClick={() => openEdit(user)}>Roles y alcance</Button>
-                  <Button size="sm" variant="ghost" onClick={() => void openSessions(user)}>Sesiones</Button>
-                  <Button size="sm" variant="ghost" isLoading={busyId === user.id} onClick={() => void handleToggleStatus(user)}>{user.status === 'ACTIVE' ? 'Bloquear' : 'Activar'}</Button>
-                  {isSuperAdmin && <Button className="col-span-2" size="sm" variant="ghost" isLoading={busyId === user.id} onClick={() => void handleToggleSuperAdmin(user)}>{user.isSuperAdmin ? 'Quitar superadmin' : 'Convertir en superadmin'}</Button>}
-                  {user.isSuperAdmin && <Button className="col-span-2" size="sm" variant="ghost" onClick={() => user.mfaEnabled ? void disableMfa(user) : void openMfa(user)}>{user.mfaEnabled ? 'MFA activo' : 'Configurar MFA'}</Button>}
-                  {!user.archivedAt ? <Button className="col-span-2 text-red-700" size="sm" variant="ghost" onClick={() => void archiveUser(user)}>Archivar usuario</Button> : <Button className="col-span-2" size="sm" variant="ghost" onClick={() => void accessApi.restoreStaff(user.id, user.version).then(() => load())}>Restaurar usuario</Button>}
-                </div>}
-              </Card>
-            );
-          })}
-          {visibleStaff.length === 0 && <Card className="border-dashed py-10 text-center"><p className="text-sm text-ink-muted">Todavía no hay usuarios internos.</p></Card>}
-        </div>
+          <ListToolbar
+            compact
+            ariaLabel="Buscar y filtrar personal interno"
+            search={{ label: 'Buscar usuario o rol', placeholder: 'Buscar personal', value: search, onChange: setSearch }}
+            hint={filtersOpen ? 'Busca por nombre, correo o rol.' : undefined}
+            results={filtersOpen ? `${visibleStaff.length} ${visibleStaff.length === 1 ? 'persona' : 'personas'} con estos filtros` : undefined}
+            onReset={filtersOpen && filtersActive ? clearFilters : undefined}
+            filters={filtersOpen ? (
+              <div id="staff-filters" className="flex min-w-0 flex-wrap items-end gap-3">
+                <ListToolbarFilterGroup<typeof statusFilter>
+                  label="Estado"
+                  ariaLabel="Filtrar personal por estado"
+                  value={statusFilter}
+                  onChange={setStatusFilter}
+                  options={[{ value: 'ALL', label: 'Todos' }, { value: 'ACTIVE', label: 'Activos' }, { value: 'BLOCKED', label: 'Bloqueados' }]}
+                />
+                <ListToolbarCheckbox label="Mostrar archivados" checked={showArchived} onChange={setShowArchived} />
+              </div>
+            ) : undefined}
+          >
+            <Button size="sm" variant="outline" leftIcon={<SlidersHorizontal aria-hidden="true" className="size-4" />}
+              aria-expanded={filtersOpen}
+              aria-controls={filtersOpen ? 'staff-filters' : undefined}
+              onClick={() => setFiltersOpen((current) => !current)}
+              sx={{ minHeight: 44 }}
+            >
+              Filtros{filterCount > 0 && <Badge variant="brand" className="ml-1" aria-label={filterCount === 1 ? '1 filtro activo' : `${filterCount} filtros activos`}>{filterCount}</Badge>}
+            </Button>
+          </ListToolbar>
+
+          {visibleStaff.length === 0 ? (
+            <EmptyState
+              variant="inset"
+              icon={Users}
+              title={filtersActive ? 'Ningún usuario coincide' : 'Todavía no hay personal interno'}
+              action={filtersActive ? <Button size="sm" variant="outline" onClick={clearFilters}>Quitar filtros</Button> : undefined}
+            />
+          ) : (
+            <>
+              <div className="hidden overflow-x-auto rounded-card border border-line bg-surface shadow-e1 @min-[760px]:block">
+                <Table framed={false} className="w-full min-w-[720px] text-sm">
+                  <caption className="sr-only">Personal interno con sus roles, su sucursal y el estado de su cuenta</caption>
+                  <Thead className="border-b border-line bg-surface-muted text-left text-xs uppercase tracking-wide text-ink-muted">
+                    <Tr>
+                      <Th scope="col" className="p-3">Usuario</Th>
+                      <Th scope="col" className="p-3">Roles</Th>
+                      <Th scope="col" className="p-3">Sucursal</Th>
+                      <Th scope="col" className="p-3">Estado</Th>
+                      <Th scope="col" className="p-3">Último acceso</Th>
+                      {canManage && <Th scope="col" className="p-3 text-right">Acciones</Th>}
+                    </Tr>
+                  </Thead>
+                  <Tbody>
+                    {visibleStaff.map((user) => (
+                      <Tr key={user.id} className="border-b border-line last:border-0">
+                        <Td className="p-3">
+                          <p className="flex min-w-0 flex-wrap items-center gap-1.5 font-semibold wrap-anywhere text-ink">
+                            {fullNameOf(user)}
+                            {user.isSuperAdmin && <Badge variant="accent"><Crown aria-hidden="true" className="size-3" /> Superadmin</Badge>}
+                          </p>
+                          <p className="text-xs wrap-anywhere text-ink-muted">{user.email}</p>
+                        </Td>
+                        <Td className="p-3 text-xs wrap-anywhere text-ink-muted">{user.roles.map((role) => role.name).join(', ') || 'Sin rol asignado'}</Td>
+                        <Td className="p-3 text-xs wrap-anywhere text-ink-muted">{scopeOf(user) || <span className="text-brand-700">Todas (global)</span>}</Td>
+                        <Td className="p-3">
+                          <StatusBadge status={user.archivedAt ? 'ARCHIVED' : user.status} map={STAFF_STATUS} fallback={STAFF_STATUS.BLOCKED} />
+                        </Td>
+                        <Td className="p-3 text-xs text-ink-muted">{user.lastLoginAt ? formatDate(user.lastLoginAt) : 'Nunca'}</Td>
+                        {canManage && <Td className="p-3">{staffActions(user)}</Td>}
+                      </Tr>
+                    ))}
+                  </Tbody>
+                </Table>
+              </div>
+
+              <div role="list" aria-label="Listado de personal interno" className="grid min-w-0 gap-3 @min-[760px]:hidden">
+                {mobileStaff.map((user) => (
+                  <Card key={user.id} role="listitem" shadow="none" className={cn('min-w-0 p-3', isActiveStaff(user) && 'border-brand-200')}>
+                    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                      <h2 className="min-w-0 text-sm font-extrabold wrap-anywhere text-ink">{fullNameOf(user)}</h2>
+                      <StatusBadge status={user.archivedAt ? 'ARCHIVED' : user.status} map={STAFF_STATUS} fallback={STAFF_STATUS.BLOCKED} />
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <p className="min-w-0 text-xs wrap-anywhere text-ink-muted">{user.email}</p>
+                      {user.isSuperAdmin && <Badge variant="accent"><Crown aria-hidden="true" className="size-3" /> Superadmin</Badge>}
+                    </div>
+                    <dl className="mt-2 grid min-w-0 grid-cols-2 gap-x-2 gap-y-1.5 rounded-field bg-brand-50/60 px-2.5 py-2 text-xs">
+                      <div className="min-w-0">
+                        <dt className="text-ink-muted">Roles</dt>
+                        <dd className="font-semibold wrap-anywhere text-ink">{user.roles.map((role) => role.name).join(', ') || 'Sin rol asignado'}</dd>
+                      </div>
+                      <div className="min-w-0">
+                        <dt className="text-ink-muted">Alcance</dt>
+                        <dd className="font-semibold wrap-anywhere text-ink">{scopeOf(user) || 'Todas las sucursales'}</dd>
+                      </div>
+                      <div className="col-span-2 flex min-w-0 flex-wrap gap-x-1.5 text-ink-muted">
+                        <dt>Último acceso</dt>
+                        <dd className="wrap-anywhere">{user.lastLoginAt ? formatDate(user.lastLoginAt) : 'Nunca'}</dd>
+                      </div>
+                    </dl>
+                    {canManage && <div className="mt-2 border-t border-line pt-2">{staffActions(user)}</div>}
+                  </Card>
+                ))}
+              </div>
+            </>
+          )}
         </>
       )}
 

@@ -1,14 +1,17 @@
-import { BusinessSetting, CommunicationSetting, LocalPaymentSetting, Notification, ReceiptSetting, SettingRevision, ThemeSetting } from '@database/models';
+import { Transaction } from 'sequelize';
+import { BusinessSetting, CommunicationSetting, LocalPaymentSetting, Notification, ReceiptSetting, SettingRevision, ThemeSetting, sequelize } from '@database/models';
 import { RECEIPT_MODE, type ReceiptMode } from '@database/models/receiptSetting.model';
 import { businessInfo as environmentBusinessInfo } from '@config/business';
 import { env, isProduction } from '@config/env';
 import { MOBILE_APP, MOBILE_VERSION_PATTERN } from '@config/constants';
 import { logger } from '@config/logger';
+import { getCheckoutProviderName } from '@integrations/payments';
 import { NOTIFICATION_STATUS } from '@database/models/notification.model';
 import { decryptSetting, encryptSetting } from '@shared/security/settingsEncryption';
 import { messagingConfigService } from '@modules/communications/communications.config';
 import { ApiError } from '@shared/errors/ApiError';
 import { DEFAULT_THEME_TOKENS, type ThemeTokens } from '@config/theme';
+import { defaultSocialLinks, normalizeSocialLinks, type BusinessSocialLink } from './socialLinks';
 
 export interface EditableBusinessInfo {
   legalName: string;
@@ -18,6 +21,7 @@ export interface EditableBusinessInfo {
   phone: string;
   email: string;
   supportEmail: string;
+  socialLinks: BusinessSocialLink[];
   complaintResponseDays: number;
   timeZone: string;
   currency: string;
@@ -94,8 +98,8 @@ const assertSettingVersion = (actual: number, expected?: number): void => {
   }
 };
 
-const recordRevision = async (scope: 'business' | 'local-payments' | 'receipts' | 'communication' | 'theme', version: number, snapshot: unknown, actorId: number, reason: string): Promise<void> => {
-  await SettingRevision.create({ scope, version, snapshotEncrypted: encryptSetting(JSON.stringify(snapshot)), actorId, reason });
+const recordRevision = async (scope: 'business' | 'local-payments' | 'receipts' | 'communication' | 'theme', version: number, snapshot: unknown, actorId: number, reason: string, transaction?: Transaction): Promise<void> => {
+  await SettingRevision.create({ scope, version, snapshotEncrypted: encryptSetting(JSON.stringify(snapshot)), actorId, reason }, { transaction });
 };
 
 const themeFromRow = (row: ThemeSetting): ThemeTokens => ({ ...DEFAULT_THEME_TOKENS, ...row.draftTokensJson });
@@ -109,6 +113,7 @@ const fromRow = (row: BusinessSetting): EditableBusinessInfo => ({
   phone: row.phone,
   email: row.email,
   supportEmail: row.supportEmail,
+  socialLinks: normalizeSocialLinks(row.socialLinksJson),
   complaintResponseDays: row.complaintResponseDays,
   timeZone: row.timeZone,
   currency: row.currency,
@@ -116,7 +121,11 @@ const fromRow = (row: BusinessSetting): EditableBusinessInfo => ({
   platformCommissionRate: Number(row.platformCommissionRate ?? 0.15),
 });
 
-const fallback = (): EditableBusinessInfo => ({ ...environmentBusinessInfo, platformCommissionRate: 0.15 });
+const fallback = (): EditableBusinessInfo => ({
+  ...environmentBusinessInfo,
+  platformCommissionRate: 0.15,
+  socialLinks: normalizeSocialLinks(environmentBusinessInfo.socialLinks ?? defaultSocialLinks()),
+});
 
 export interface EditableCommunicationSettings {
   emailNotificationsEnabled: boolean;
@@ -395,17 +404,35 @@ export const settingsService = {
     };
   },
 
-  async updateBusinessInfo(input: EditableBusinessInfo, actorId: number, expectedVersion?: number) {
-    const before = await settingsService.getBusinessInfo();
-    const [row] = await BusinessSetting.findOrCreate({
-      where: { id: 1 },
-      defaults: { id: 1, ...input, updatedBy: actorId },
+  async updateBusinessInfo(input: Partial<EditableBusinessInfo>, actorId: number, expectedVersion?: number) {
+    return sequelize.transaction({ isolationLevel: Transaction.ISOLATION_LEVELS.READ_COMMITTED }, async (transaction) => {
+      const initial = fallback();
+      const { socialLinks: initialLinks, ...initialFields } = { ...initial, ...input };
+      const [row, created] = await BusinessSetting.findOrCreate({
+        where: { id: 1 },
+        defaults: {
+          id: 1,
+          ...initialFields,
+          socialLinksJson: normalizeSocialLinks(initialLinks),
+          updatedBy: actorId,
+        },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      assertSettingVersion(created ? 0 : row.version, expectedVersion);
+      const before = created ? initial : fromRow(row);
+      const { socialLinks, ...fields } = { ...before, ...input };
+      row.set({
+        ...fields,
+        socialLinksJson: normalizeSocialLinks(socialLinks),
+        updatedBy: actorId,
+        version: row.version + 1,
+      });
+      await row.save({ transaction });
+      const business = fromRow(row);
+      await recordRevision('business', row.version, business, actorId, 'Actualización desde configuración del negocio', transaction);
+      return { before, business, updatedAt: row.updatedAt, version: row.version };
     });
-    assertSettingVersion(row.version ?? 1, expectedVersion);
-    row.set({ ...input, updatedBy: actorId, version: (row.version ?? 0) + 1 });
-    await row.save();
-    await recordRevision('business', row.version, input, actorId, 'Actualización desde configuración del negocio');
-    return { before, business: fromRow(row), updatedAt: row.updatedAt, version: row.version };
   },
 
   async getLocalPaymentSettings(): Promise<EditableLocalPaymentSettings> {
@@ -562,7 +589,9 @@ export const settingsService = {
     const revision = await SettingRevision.findOne({ where: { id: revisionId, scope } });
     if (!revision) throw ApiError.notFound('Versión de configuración no encontrada');
     const snapshot = JSON.parse(decryptSetting(revision.snapshotEncrypted)) as Record<string, unknown>;
-    if (scope === 'business') return this.updateBusinessInfo(snapshot as unknown as EditableBusinessInfo, actorId, expectedVersion);
+    if (scope === 'business') {
+      return this.updateBusinessInfo(snapshot as Partial<EditableBusinessInfo>, actorId, expectedVersion);
+    }
     if (scope === 'local-payments') return this.updateLocalPaymentSettings(snapshot as unknown as EditableLocalPaymentSettings, actorId, expectedVersion);
     if (scope === 'receipts') return this.updateReceiptSettings(snapshot as unknown as EditableReceiptSettings, actorId, expectedVersion);
     if (scope === 'theme') return this.updateThemeDraft(snapshot as unknown as ThemeTokens, actorId, expectedVersion);
@@ -573,10 +602,12 @@ export const settingsService = {
   /** Estado seguro de las conexiones externas; nunca devuelve secretos. */
   async getIntegrationStatus() {
     const communication = await settingsService.getCommunicationSettings();
-    const stripe = Boolean(env.STRIPE_SECRET_KEY);
-    const mercadoPago = Boolean(env.MERCADOPAGO_ACCESS_TOKEN);
-    const webhook = Boolean(mercadoPago ? env.MERCADOPAGO_WEBHOOK_SECRET : env.STRIPE_WEBHOOK_SECRET);
-    const paymentsReady = (mercadoPago || stripe) && webhook;
+    const checkoutProvider = getCheckoutProviderName();
+    const culqi = checkoutProvider === 'culqi';
+    const mercadoPago = checkoutProvider === 'mercadopago';
+    const paymentsReady = culqi
+      ? Boolean(env.CULQI_WEBHOOK_USERNAME && env.CULQI_WEBHOOK_PASSWORD)
+      : mercadoPago && Boolean(env.MERCADOPAGO_WEBHOOK_SECRET);
     const webPush = Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY);
     const messaging = await messagingConfigService.admin();
     const whatsappConnectionReady = messaging.connectionReady && messaging.webhookReady;
@@ -594,11 +625,13 @@ export const settingsService = {
         {
           key: 'payments',
           name: 'Pagos online',
-          provider: mercadoPago
+          provider: culqi
+            ? (env.CULQI_SECRET_KEY?.startsWith('sk_live_') ? 'Culqi live' : 'Culqi test')
+            : mercadoPago
             ? (env.MERCADOPAGO_MODE === 'live' ? 'Mercado Pago live' : 'Mercado Pago test')
-            : stripe ? (env.STRIPE_SECRET_KEY?.startsWith('sk_live_') ? 'Stripe live' : 'Stripe test') : 'Simulador local',
+            : checkoutProvider === 'mock' ? 'Simulador local' : 'Sin configurar',
           status: paymentsReady ? 'READY' : isProduction ? 'ACTION_REQUIRED' : 'DEVELOPMENT',
-          detail: paymentsReady ? 'Clave y firma de webhook configuradas.' : (mercadoPago || stripe) ? 'Falta la firma de webhook.' : 'Configura Mercado Pago o Stripe para cobrar online.',
+          detail: paymentsReady ? 'Clave y autenticación de webhook configuradas.' : (culqi || mercadoPago) ? 'Falta la autenticación del webhook.' : 'Configura Culqi o Mercado Pago para cobrar online.',
         },
         {
           key: 'web_push',

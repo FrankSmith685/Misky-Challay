@@ -1,0 +1,966 @@
+{
+  "/brand/misky-challay-square.jpeg": [
+    {
+      "width": 192,
+      "url": "/optimized/misky-challay-square-192-024f993b8100.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/misky-challay-square-480-150ce7b48afb.webp"
+    },
+    {
+      "width": 768,
+      "url": "/optimized/misky-challay-square-768-98f1abb4499d.webp"
+    }
+  ],
+  "/brand/misky-challay-tech-web.webp": [
+    {
+      "width": 192,
+      "url": "/optimized/misky-challay-tech-web-192-d5380e172198.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/misky-challay-tech-web-480-0fbd6fb4bc2a.webp"
+    },
+    {
+      "width": 768,
+      "url": "/optimized/misky-challay-tech-web-768-fdddd12ec1b3.webp"
+    }
+  ],
+  "/brand/misky-challay-wordmark.png": [
+    {
+      "width": 176,
+      "url": "/optimized/misky-challay-wordmark-176-2f51119d68fd.webp"
+    },
+    {
+      "width": 352,
+      "url": "/optimized/misky-challay-wordmark-352-45ad0bae4a44.webp"
+    },
+    {
+      "width": 528,
+      "url": "/optimized/misky-challay-wordmark-528-9afcac53eebb.webp"
+    }
+  ],
+  "/experiences/audio/patricia-cover.jpg": [
+    {
+      "width": 480,
+      "url": "/optimized/patricia-cover-480-8c4f9faec543.webp"
+    },
+    {
+      "width": 688,
+      "url": "/optimized/patricia-cover-688-0d60f7e53efa.webp"
+    }
+  ],
+  "/experiences/navidad/card.jpg": [
+    {
+      "width": 480,
+      "url": "/optimized/card-480-72b2d0432a22.webp"
+    },
+    {
+      "width": 768,
+      "url": "/optimized/card-768-b88366646880.webp"
+    },
+    {
+      "width": 1200,
+      "url": "/optimized/card-1200-554a1edc2a9e.webp"
+    }
+  ],
+  "/images/cakes/custom.png": [
+    {
+      "width": 192,
+      "url": "/optimized/custom-192-26546937729f.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/custom-480-3e576267297b.webp"
+    },
+    {
+      "width": 768,
+      "url": "/optimized/custom-768-5bd6d1f3dd16.webp"
+    },
+    {
+      "width": 960,
+      "url": "/optimized/custom-960-c106af816fb6.webp"
+    }
+  ],
+  "/images/cakes/special.png": [
+    {
+      "width": 192,
+      "url": "/optimized/special-192-b709f77cff4a.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/special-480-9991cea07243.webp"
+    },
+    {
+      "width": 768,
+      "url": "/optimized/special-768-ae7c10db0716.webp"
+    },
+    {
+      "width": 960,
+      "url": "/optimized/special-960-a3d9f41c36fa.webp"
+    }
+  ],
+  "/images/categories/promo-bocaditos.jpg": [
+    {
+      "width": 96,
+      "url": "/optimized/promo-bocaditos-96-bef27de8ab20.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/promo-bocaditos-192-b60956a24d2c.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/promo-bocaditos-480-277debe7a586.webp"
+    },
+    {
+      "width": 512,
+      "url": "/optimized/promo-bocaditos-512-a19c9e404cf6.webp"
+    }
+  ],
+  "/images/categories/promo-cuchareables.jpg": [
+    {
+      "width": 96,
+      "url": "/optimized/promo-cuchareables-96-67990cda257e.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/promo-cuchareables-192-a389f53dec18.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/promo-cuchareables-480-6fbb33f62a9e.webp"
+    },
+    {
+      "width": 512,
+      "url": "/optimized/promo-cuchareables-512-895098d1f007.webp"
+    }
+  ],
+  "/images/categories/promo-minimaria.jpg": [
+    {
+      "width": 96,
+      "url": "/optimized/promo-minimaria-96-7fc9022d5be8.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/promo-minimaria-192-a2277263cd2e.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/promo-minimaria-480-22c55f6fce35.webp"
+    },
+    {
+      "width": 512,
+      "url": "/optimized/promo-minimaria-512-2e8cbe62f635.webp"
+    }
+  ],
+  "/images/categories/promo-para-tu-engreido.jpg": [
+    {
+      "width": 96,
+      "url": "/optimized/promo-para-tu-engreido-96-800abfa9baca.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/promo-para-tu-engreido-192-d71848deb960.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/promo-para-tu-engreido-480-4122c5a1d09e.webp"
+    },
+    {
+      "width": 512,
+      "url": "/optimized/promo-para-tu-engreido-512-04bc74b8c378.webp"
+    }
+  ],
+  "/images/categories/promo-porciones.jpg": [
+    {
+      "width": 96,
+      "url": "/optimized/promo-porciones-96-1ef8bfc19717.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/promo-porciones-192-e15f8aeb53da.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/promo-porciones-480-6b216cd7df47.webp"
+    },
+    {
+      "width": 512,
+      "url": "/optimized/promo-porciones-512-3dcff3b2adba.webp"
+    }
+  ],
+  "/images/categories/promo-postres.jpg": [
+    {
+      "width": 96,
+      "url": "/optimized/promo-postres-96-b01cefd835e2.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/promo-postres-192-9f9a80c30bbc.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/promo-postres-480-8ca6aae929ca.webp"
+    },
+    {
+      "width": 512,
+      "url": "/optimized/promo-postres-512-8133b29a13ad.webp"
+    }
+  ],
+  "/images/categories/promo-tortas-24-horas.jpg": [
+    {
+      "width": 96,
+      "url": "/optimized/promo-tortas-24-horas-96-a942bd21d31a.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/promo-tortas-24-horas-192-5edf0f7b608e.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/promo-tortas-24-horas-480-2933c1475832.webp"
+    },
+    {
+      "width": 512,
+      "url": "/optimized/promo-tortas-24-horas-512-1a8d203a85fe.webp"
+    }
+  ],
+  "/images/categories/promo-tortas.jpg": [
+    {
+      "width": 96,
+      "url": "/optimized/promo-tortas-96-ad7a96dd8ed4.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/promo-tortas-192-af73481ed755.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/promo-tortas-480-06ca7279ed7b.webp"
+    },
+    {
+      "width": 512,
+      "url": "/optimized/promo-tortas-512-fb97122633cf.webp"
+    }
+  ],
+  "/images/categories/promo-turrones.jpg": [
+    {
+      "width": 96,
+      "url": "/optimized/promo-turrones-96-43001e737f72.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/promo-turrones-192-9049e863f112.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/promo-turrones-480-0a5a19d35b35.webp"
+    },
+    {
+      "width": 512,
+      "url": "/optimized/promo-turrones-512-42e36f0aa76d.webp"
+    }
+  ],
+  "/images/ingredients/arandanos.png": [
+    {
+      "width": 96,
+      "url": "/optimized/arandanos-96-adb03770968e.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/arandanos-192-233840084180.webp"
+    }
+  ],
+  "/images/ingredients/azucar.png": [
+    {
+      "width": 96,
+      "url": "/optimized/azucar-96-014abe02ac4a.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/azucar-192-d0ed31989b96.webp"
+    }
+  ],
+  "/images/ingredients/base-torta.png": [
+    {
+      "width": 96,
+      "url": "/optimized/base-torta-96-4f6a0059e7ee.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/base-torta-192-f3b0bc5122f2.webp"
+    }
+  ],
+  "/images/ingredients/buttercream.png": [
+    {
+      "width": 96,
+      "url": "/optimized/buttercream-96-07f4686c91c9.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/buttercream-192-1350945f9025.webp"
+    }
+  ],
+  "/images/ingredients/cacao.png": [
+    {
+      "width": 96,
+      "url": "/optimized/cacao-96-638b5dbfb973.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/cacao-192-d213336bac07.webp"
+    }
+  ],
+  "/images/ingredients/cafe.png": [
+    {
+      "width": 96,
+      "url": "/optimized/cafe-96-433902dc53ee.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/cafe-192-f2c0678976a7.webp"
+    }
+  ],
+  "/images/ingredients/caja-torta.png": [
+    {
+      "width": 96,
+      "url": "/optimized/caja-torta-96-9fc95f4af41f.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/caja-torta-192-082a9bb3beca.webp"
+    }
+  ],
+  "/images/ingredients/canela.png": [
+    {
+      "width": 96,
+      "url": "/optimized/canela-96-e223aa6198a4.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/canela-192-cb257c785721.webp"
+    }
+  ],
+  "/images/ingredients/chocochips.png": [
+    {
+      "width": 96,
+      "url": "/optimized/chocochips-96-691b4bd87828.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/chocochips-192-c3faedf9d044.webp"
+    }
+  ],
+  "/images/ingredients/chocolate-cobertura.png": [
+    {
+      "width": 96,
+      "url": "/optimized/chocolate-cobertura-96-a66c40db295e.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/chocolate-cobertura-192-d417ea8743b0.webp"
+    }
+  ],
+  "/images/ingredients/colorante-rojo.png": [
+    {
+      "width": 96,
+      "url": "/optimized/colorante-rojo-96-5cf6885a7ed4.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/colorante-rojo-192-bf9bc75bc2c4.webp"
+    }
+  ],
+  "/images/ingredients/colorantes.png": [
+    {
+      "width": 96,
+      "url": "/optimized/colorantes-96-a688ddcd0aa9.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/colorantes-192-aeba16c930a9.webp"
+    }
+  ],
+  "/images/ingredients/crema-leche.png": [
+    {
+      "width": 96,
+      "url": "/optimized/crema-leche-96-73ab8f4aecca.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/crema-leche-192-bfe8bedf320b.webp"
+    }
+  ],
+  "/images/ingredients/fondant.png": [
+    {
+      "width": 96,
+      "url": "/optimized/fondant-96-f14a1553c3a2.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/fondant-192-50259cefe995.webp"
+    }
+  ],
+  "/images/ingredients/frosting-chocolate.png": [
+    {
+      "width": 96,
+      "url": "/optimized/frosting-chocolate-96-9dbea7d8f94f.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/frosting-chocolate-192-9cc289594ac5.webp"
+    }
+  ],
+  "/images/ingredients/frosting-especial.png": [
+    {
+      "width": 96,
+      "url": "/optimized/frosting-especial-96-311b6b0e0a5b.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/frosting-especial-192-a65e6229bc58.webp"
+    }
+  ],
+  "/images/ingredients/frosting-oreo.png": [
+    {
+      "width": 96,
+      "url": "/optimized/frosting-oreo-96-77ce0b9d7fac.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/frosting-oreo-192-e5c121842f12.webp"
+    }
+  ],
+  "/images/ingredients/frutas-confitadas.png": [
+    {
+      "width": 96,
+      "url": "/optimized/frutas-confitadas-96-17f223f3c0b3.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/frutas-confitadas-192-79d402f47768.webp"
+    }
+  ],
+  "/images/ingredients/frutos-secos.png": [
+    {
+      "width": 96,
+      "url": "/optimized/frutos-secos-96-07e6d2e44183.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/frutos-secos-192-e5a7f773c273.webp"
+    }
+  ],
+  "/images/ingredients/fudge.png": [
+    {
+      "width": 96,
+      "url": "/optimized/fudge-96-f56507401953.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/fudge-192-c5c00dcfc91e.webp"
+    }
+  ],
+  "/images/ingredients/galletas-oreo.png": [
+    {
+      "width": 96,
+      "url": "/optimized/galletas-oreo-96-204828fb2183.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/galletas-oreo-192-7b7b3ac7e0b7.webp"
+    }
+  ],
+  "/images/ingredients/ganache-cafe.png": [
+    {
+      "width": 96,
+      "url": "/optimized/ganache-cafe-96-ed6a4833791c.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/ganache-cafe-192-34d24047127a.webp"
+    }
+  ],
+  "/images/ingredients/ganache-maracuya.png": [
+    {
+      "width": 96,
+      "url": "/optimized/ganache-maracuya-96-a0ce6fa01d0c.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/ganache-maracuya-192-9af5ec5d2603.webp"
+    }
+  ],
+  "/images/ingredients/ganache-pistacho.png": [
+    {
+      "width": 96,
+      "url": "/optimized/ganache-pistacho-96-fbba6abe0914.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/ganache-pistacho-192-22146fa8b162.webp"
+    }
+  ],
+  "/images/ingredients/grageas.png": [
+    {
+      "width": 96,
+      "url": "/optimized/grageas-96-3a7905a17274.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/grageas-192-995e9a620039.webp"
+    }
+  ],
+  "/images/ingredients/harina-trigo.png": [
+    {
+      "width": 96,
+      "url": "/optimized/harina-trigo-96-6fffbf46ac36.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/harina-trigo-192-dd6bb65e6091.webp"
+    }
+  ],
+  "/images/ingredients/huevo.png": [
+    {
+      "width": 96,
+      "url": "/optimized/huevo-96-3446bb7be442.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/huevo-192-b04bb3582f31.webp"
+    }
+  ],
+  "/images/ingredients/leche.png": [
+    {
+      "width": 96,
+      "url": "/optimized/leche-96-576d0d4e723d.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/leche-192-ecccac3ab798.webp"
+    }
+  ],
+  "/images/ingredients/manjar-pistacho.png": [
+    {
+      "width": 96,
+      "url": "/optimized/manjar-pistacho-96-6f872c47d123.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/manjar-pistacho-192-fc3570dd20d8.webp"
+    }
+  ],
+  "/images/ingredients/manjar.png": [
+    {
+      "width": 96,
+      "url": "/optimized/manjar-96-6dd9b79b82ca.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/manjar-192-45b73bbfcb2a.webp"
+    }
+  ],
+  "/images/ingredients/mantequilla.png": [
+    {
+      "width": 96,
+      "url": "/optimized/mantequilla-96-f1e0cad20486.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/mantequilla-192-855038735f1f.webp"
+    }
+  ],
+  "/images/ingredients/maracuya.png": [
+    {
+      "width": 96,
+      "url": "/optimized/maracuya-96-899b208d6f49.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/maracuya-192-965584fdf323.webp"
+    }
+  ],
+  "/images/ingredients/mermelada-arandanos.png": [
+    {
+      "width": 96,
+      "url": "/optimized/mermelada-arandanos-96-c5bf47efc869.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/mermelada-arandanos-192-27224b2eaab2.webp"
+    }
+  ],
+  "/images/ingredients/mermelada-fresa.png": [
+    {
+      "width": 96,
+      "url": "/optimized/mermelada-fresa-96-6daea9b963df.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/mermelada-fresa-192-92e3c8090854.webp"
+    }
+  ],
+  "/images/ingredients/naranja.png": [
+    {
+      "width": 96,
+      "url": "/optimized/naranja-96-33ff12db47ce.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/naranja-192-43ef93bf79f0.webp"
+    }
+  ],
+  "/images/ingredients/nutella.png": [
+    {
+      "width": 96,
+      "url": "/optimized/nutella-96-e155fc735e14.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/nutella-192-23bdf36cbd3b.webp"
+    }
+  ],
+  "/images/ingredients/pistacho.png": [
+    {
+      "width": 96,
+      "url": "/optimized/pistacho-96-213d7b7e3a1c.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/pistacho-192-33e4b1561031.webp"
+    }
+  ],
+  "/images/ingredients/platano.png": [
+    {
+      "width": 96,
+      "url": "/optimized/platano-96-8c25ba4fc418.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/platano-192-1bb930cd07f0.webp"
+    }
+  ],
+  "/images/ingredients/polvo-hornear.png": [
+    {
+      "width": 96,
+      "url": "/optimized/polvo-hornear-96-a2e2c9cce84f.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/polvo-hornear-192-99d3bed03629.webp"
+    }
+  ],
+  "/images/ingredients/sal.png": [
+    {
+      "width": 96,
+      "url": "/optimized/sal-96-3cffb0bb1fcb.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/sal-192-d98a217fbc34.webp"
+    }
+  ],
+  "/images/ingredients/vainilla.png": [
+    {
+      "width": 96,
+      "url": "/optimized/vainilla-96-0c02e7946032.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/vainilla-192-01458a12fa63.webp"
+    }
+  ],
+  "/images/ingredients/vinagre.png": [
+    {
+      "width": 96,
+      "url": "/optimized/vinagre-96-82a647a4e8fa.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/vinagre-192-6742f6919605.webp"
+    }
+  ],
+  "/images/ingredients/zanahoria.png": [
+    {
+      "width": 96,
+      "url": "/optimized/zanahoria-96-4374fc536ea4.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/zanahoria-192-061af90a4ed8.webp"
+    }
+  ],
+  "/images/pastry/brownie-almendras.png": [
+    {
+      "width": 96,
+      "url": "/optimized/brownie-almendras-96-7fe4962921d2.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/brownie-almendras-192-f64e44fc29da.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/brownie-almendras-480-622e4541392b.webp"
+    },
+    {
+      "width": 768,
+      "url": "/optimized/brownie-almendras-768-f2ab85ce0972.webp"
+    }
+  ],
+  "/images/pastry/cheesecake-maracuya.png": [
+    {
+      "width": 96,
+      "url": "/optimized/cheesecake-maracuya-96-a3c2fafd2660.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/cheesecake-maracuya-192-6963de8b6057.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/cheesecake-maracuya-480-1f6321039833.webp"
+    },
+    {
+      "width": 768,
+      "url": "/optimized/cheesecake-maracuya-768-e638d5bd9848.webp"
+    }
+  ],
+  "/images/pastry/fatia-chocolate.png": [
+    {
+      "width": 96,
+      "url": "/optimized/fatia-chocolate-96-dbf5945dbb5c.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/fatia-chocolate-192-aa5a8c14ace8.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/fatia-chocolate-480-4719cf621887.webp"
+    },
+    {
+      "width": 768,
+      "url": "/optimized/fatia-chocolate-768-95610728e9d2.webp"
+    }
+  ],
+  "/images/pastry/fatia-tiramisu.png": [
+    {
+      "width": 96,
+      "url": "/optimized/fatia-tiramisu-96-fac6c356ccd3.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/fatia-tiramisu-192-06f7829f335d.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/fatia-tiramisu-480-f4065086d193.webp"
+    },
+    {
+      "width": 768,
+      "url": "/optimized/fatia-tiramisu-768-9377910047c8.webp"
+    }
+  ],
+  "/images/pastry/mini-alfajores.png": [
+    {
+      "width": 96,
+      "url": "/optimized/mini-alfajores-96-528ba0e6cbaf.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/mini-alfajores-192-b0ee3e8006ad.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/mini-alfajores-480-c046901d082b.webp"
+    },
+    {
+      "width": 768,
+      "url": "/optimized/mini-alfajores-768-a231daaaa7d5.webp"
+    }
+  ],
+  "/images/pastry/torta-chocolate.png": [
+    {
+      "width": 96,
+      "url": "/optimized/torta-chocolate-96-682341fe929b.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/torta-chocolate-192-631631357314.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/torta-chocolate-480-3f43bd4b1201.webp"
+    },
+    {
+      "width": 768,
+      "url": "/optimized/torta-chocolate-768-3eec384a9211.webp"
+    }
+  ],
+  "/images/pastry/torta-fresas.png": [
+    {
+      "width": 96,
+      "url": "/optimized/torta-fresas-96-c01e83823ccb.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/torta-fresas-192-f6c9e3ae6424.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/torta-fresas-480-1b1f8d1ee05e.webp"
+    },
+    {
+      "width": 768,
+      "url": "/optimized/torta-fresas-768-6c24dac0de3e.webp"
+    }
+  ],
+  "/images/pastry/trufas-cacao.png": [
+    {
+      "width": 96,
+      "url": "/optimized/trufas-cacao-96-abd3fb534fa2.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/trufas-cacao-192-6803df053340.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/trufas-cacao-480-fc1b55c9f1f7.webp"
+    },
+    {
+      "width": 768,
+      "url": "/optimized/trufas-cacao-768-6c57b1eafab8.webp"
+    }
+  ],
+  "/images/pastry/turron-almendras.png": [
+    {
+      "width": 96,
+      "url": "/optimized/turron-almendras-96-55bb972a0236.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/turron-almendras-192-cc38cfa3f801.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/turron-almendras-480-ab4c81241867.webp"
+    },
+    {
+      "width": 768,
+      "url": "/optimized/turron-almendras-768-e4e7fb9a4169.webp"
+    }
+  ],
+  "/images/pastry/turron-dona-pepa.png": [
+    {
+      "width": 96,
+      "url": "/optimized/turron-dona-pepa-96-598821c804f6.webp"
+    },
+    {
+      "width": 192,
+      "url": "/optimized/turron-dona-pepa-192-bcba92b9832e.webp"
+    },
+    {
+      "width": 480,
+      "url": "/optimized/turron-dona-pepa-480-3e680e3f6524.webp"
+    },
+    {
+      "width": 768,
+      "url": "/optimized/turron-dona-pepa-768-6a7f972e6e49.webp"
+    }
+  ],
+  "/images/promotions/promo-celebracion-familiar.png": [
+    {
+      "width": 480,
+      "url": "/optimized/promo-celebracion-familiar-480-63f793717819.webp"
+    },
+    {
+      "width": 768,
+      "url": "/optimized/promo-celebracion-familiar-768-d25fc4de4463.webp"
+    },
+    {
+      "width": 1200,
+      "url": "/optimized/promo-celebracion-familiar-1200-17ce5ea5b691.webp"
+    },
+    {
+      "width": 1600,
+      "url": "/optimized/promo-celebracion-familiar-1600-bf4a0aa37b29.webp"
+    }
+  ],
+  "/images/promotions/promo-segunda-torta-35.jpg": [
+    {
+      "width": 480,
+      "url": "/optimized/promo-segunda-torta-35-480-0e05ce716ed3.webp"
+    },
+    {
+      "width": 768,
+      "url": "/optimized/promo-segunda-torta-35-768-e28e3b2e1329.webp"
+    },
+    {
+      "width": 1200,
+      "url": "/optimized/promo-segunda-torta-35-1200-7b7a5247c851.webp"
+    },
+    {
+      "width": 1376,
+      "url": "/optimized/promo-segunda-torta-35-1376-c963eb1e80c2.webp"
+    }
+  ],
+  "/images/promotions/promo-torta-artesanal.png": [
+    {
+      "width": 480,
+      "url": "/optimized/promo-torta-artesanal-480-9e9ba7da103f.webp"
+    },
+    {
+      "width": 768,
+      "url": "/optimized/promo-torta-artesanal-768-353e91fb2343.webp"
+    },
+    {
+      "width": 1200,
+      "url": "/optimized/promo-torta-artesanal-1200-79efea4cedcf.webp"
+    },
+    {
+      "width": 1600,
+      "url": "/optimized/promo-torta-artesanal-1600-00984a094a74.webp"
+    }
+  ],
+  "/images/promotions/promo-torta-regalo.png": [
+    {
+      "width": 480,
+      "url": "/optimized/promo-torta-regalo-480-c775479f526c.webp"
+    },
+    {
+      "width": 768,
+      "url": "/optimized/promo-torta-regalo-768-0d96a5e36ba7.webp"
+    },
+    {
+      "width": 1200,
+      "url": "/optimized/promo-torta-regalo-1200-e0b83c74e2ff.webp"
+    },
+    {
+      "width": 1600,
+      "url": "/optimized/promo-torta-regalo-1600-281a0a7694c1.webp"
+    }
+  ],
+  "/images/promotions/promo-turrones-15-descuento.jpg": [
+    {
+      "width": 480,
+      "url": "/optimized/promo-turrones-15-descuento-480-32d7c843d042.webp"
+    },
+    {
+      "width": 768,
+      "url": "/optimized/promo-turrones-15-descuento-768-11b32258bcbf.webp"
+    },
+    {
+      "width": 1200,
+      "url": "/optimized/promo-turrones-15-descuento-1200-ca785fad683f.webp"
+    },
+    {
+      "width": 1376,
+      "url": "/optimized/promo-turrones-15-descuento-1376-a9de4680f18e.webp"
+    }
+  ]
+}

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { afterEach, mock, test } from 'node:test';
+import { afterEach, beforeEach, mock, test } from 'node:test';
 import {
   BuilderPreset,
+  BuilderRelease,
   CakeProductProfile,
   CustomizationGroup,
   OptionIncompatibility,
@@ -12,6 +13,7 @@ import {
 import { customizationService } from '../modules/customization/customization.service';
 
 afterEach(() => mock.restoreAll());
+beforeEach(() => mock.method(BuilderRelease, 'findOne', async () => null));
 
 test('el constructor público respeta el orden configurado por el administrador', async () => {
   mock.method(
@@ -89,7 +91,7 @@ test('el constructor público respeta el orden configurado por el administrador'
   );
 });
 
-test('la cotización conserva los alérgenos del adicional y del insumo vinculado', async () => {
+test('la cotización omite la clasificación alimentaria retirada', async () => {
   const option = {
     id: 8,
     name: 'Relleno de maní',
@@ -162,5 +164,5 @@ test('la cotización conserva los alérgenos del adicional y del insumo vinculad
     quantity: 1,
     selections: [{ optionId: 8, quantity: 1 }],
   });
-  assert.deepEqual(result.allergenCodes?.sort(), ['MILK', 'PEANUTS', 'TREE_NUTS']);
+  assert.equal('allergenCodes' in result, false);
 });

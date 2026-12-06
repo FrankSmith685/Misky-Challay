@@ -1,16 +1,29 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
+import { existsSync } from 'node:fs';
 import { mkdir, readdir, unlink, writeFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import path from 'node:path';
 import { Op, type Order } from 'sequelize';
-import { BuilderPreset, CakeTheme, Category, CustomizationOption, InventoryItem, MediaAsset, Product, sequelize } from '@database/models';
+import { BuilderPreset, CakeTheme, Category, CustomizationOption, InventoryItem, LocalPaymentSetting, MediaAsset, Product, sequelize } from '@database/models';
 import { ApiError } from '@shared/errors/ApiError';
+import { removeMediaVariants } from './mediaVariants';
 
-const MEDIA_DIR = path.resolve(process.cwd(), 'uploads', 'media');
+// Las imágenes pertenecen al workspace del backend. Resolverlas desde este
+// módulo evita que se rompan cuando el servidor se inicia desde la raíz del
+// monorepo (por ejemplo, con `npm run start`) en vez de hacerlo desde
+// `backend/`.
+const configuredMediaDir = process.env.MEDIA_DIR?.trim();
+const cwdMediaDir = path.resolve(process.cwd(), 'uploads/media');
+const backendMediaDir = path.resolve(process.cwd(), 'backend/uploads/media');
+const MEDIA_DIR = configuredMediaDir
+  ? path.resolve(configuredMediaDir)
+  : existsSync(cwdMediaDir)
+    ? cwdMediaDir
+    : backendMediaDir;
 const MAX_BYTES = 5 * 1024 * 1024;
 const MAX_PIXELS = 40_000_000;
-export const MEDIA_CATEGORIES = ['ingredients', 'products', 'categories', 'builder-presets', 'marketing', 'profile'] as const;
+export const MEDIA_CATEGORIES = ['ingredients', 'products', 'categories', 'builder-presets', 'marketing', 'payment-qr', 'profile'] as const;
 export type MediaCategory = (typeof MEDIA_CATEGORIES)[number];
 const ALLOWED: Record<string, string> = {
   'image/webp': 'webp',
@@ -187,6 +200,16 @@ export interface MediaListOptions {
 const DEFAULT_LIMIT = 40;
 const MAX_LIMIT = 100;
 
+const paymentQrReferences = async () => {
+  const settings = await LocalPaymentSetting.findByPk(1, {
+    attributes: ['yapeQrImageUrl', 'plinQrImageUrl'],
+  });
+  return [
+    { url: settings?.yapeQrImageUrl, name: 'QR de Yape' },
+    { url: settings?.plinQrImageUrl, name: 'QR de Plin' },
+  ];
+};
+
 /** Un "%" o un "_" tecleados por el admin deben buscarse como caracter, no como comodin. */
 const likeTerm = (value: string): string => `%${value.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
 
@@ -228,7 +251,7 @@ const listAssets = async (options: MediaListOptions = {}) => {
   });
   const urls = rows.map((row) => row.url);
   // `usedOptions` y no `options`: el parametro de la funcion ya se llama asi.
-  const [products, usedOptions, presets, inventoryItems, categories, themes] = urls.length
+  const [products, usedOptions, presets, inventoryItems, categories, themes, paymentQrs] = urls.length
     ? await Promise.all([
         Product.findAll({ where: { imageUrl: { [Op.in]: urls } }, attributes: ['id', 'imageUrl', 'name'] }),
         CustomizationOption.findAll({ where: { imageUrl: { [Op.in]: urls } }, attributes: ['id', 'imageUrl', 'name'] }),
@@ -236,8 +259,9 @@ const listAssets = async (options: MediaListOptions = {}) => {
         InventoryItem.findAll({ where: { imageUrl: { [Op.in]: urls } }, attributes: ['id', 'imageUrl', 'name'] }),
         Category.findAll({ where: { imageUrl: { [Op.in]: urls } }, attributes: ['id', 'imageUrl', 'name'] }),
         CakeTheme.findAll({ attributes: ['id', 'name', 'imageUrlsJson'] }),
+        paymentQrReferences(),
       ])
-    : [[], [], [], [], [], []];
+    : [[], [], [], [], [], [], []];
   const items = rows.map((row) => ({
     id: row.id,
     originalName: row.originalName,
@@ -261,6 +285,7 @@ const listAssets = async (options: MediaListOptions = {}) => {
       inventoryItems: inventoryItems.filter((item) => item.imageUrl === row.url).map((item) => ({ id: item.id, name: item.name })),
       categories: categories.filter((item) => item.imageUrl === row.url).map((item) => ({ id: item.id, name: item.name })),
       themes: themes.filter((item) => item.imageUrlsJson.includes(row.url)).map((item) => ({ id: item.id, name: item.name })),
+      paymentQrs: paymentQrs.filter((item) => item.url === row.url).map((item) => item.name),
     },
   }));
   return { items, total: count, page, limit };
@@ -393,7 +418,9 @@ export const mediaService = {
     });
     if (!asset) return;
     await asset.destroy({ force: true });
-    await unlink(path.join(MEDIA_DIR, asset.filename)).catch(() => undefined);
+    const file = path.join(MEDIA_DIR, asset.filename);
+    await unlink(file).catch(() => undefined);
+    await removeMediaVariants(file);
   },
 
   async update(id: number, input: { altText?: string | null; category?: string; reviewStatus?: 'APPROVED' | 'DRAFT' | 'ARCHIVED' }) {
@@ -416,14 +443,15 @@ export const mediaService = {
   async health() {
     const assets = await MediaAsset.findAll({ paranoid: false, order: [['createdAt', 'DESC']] });
     const urls = assets.map((asset) => asset.url);
-    const [products, options, presets, inventoryItems, categories, themes, files] = await Promise.all([
+    const [products, options, presets, inventoryItems, categories, themes, paymentQrs, files] = await Promise.all([
       urls.length ? Product.findAll({ where: { imageUrl: { [Op.in]: urls } }, attributes: ['imageUrl'] }) : [],
       urls.length ? CustomizationOption.findAll({ where: { imageUrl: { [Op.in]: urls } }, attributes: ['imageUrl'] }) : [],
       urls.length ? BuilderPreset.findAll({ where: { imageUrl: { [Op.in]: urls } }, attributes: ['imageUrl'] }) : [],
       urls.length ? InventoryItem.findAll({ where: { imageUrl: { [Op.in]: urls } }, attributes: ['imageUrl'] }) : [],
       urls.length ? Category.findAll({ where: { imageUrl: { [Op.in]: urls } }, attributes: ['imageUrl'] }) : [],
       urls.length ? CakeTheme.findAll({ attributes: ['imageUrlsJson'] }) : [],
-      readdir(MEDIA_DIR).catch(() => [] as string[]),
+      urls.length ? paymentQrReferences() : [],
+      readdir(MEDIA_DIR, { withFileTypes: true }).then((entries) => entries.filter((entry) => entry.isFile()).map((entry) => entry.name)).catch(() => [] as string[]),
     ]);
     const referenced = new Set<string>([
       ...products.map((row) => row.imageUrl).filter((url): url is string => Boolean(url)),
@@ -432,6 +460,7 @@ export const mediaService = {
       ...inventoryItems.map((row) => row.imageUrl).filter((url): url is string => Boolean(url)),
       ...categories.map((row) => row.imageUrl).filter((url): url is string => Boolean(url)),
       ...themes.flatMap((row) => row.imageUrlsJson),
+      ...paymentQrs.map((item) => item.url).filter((url): url is string => Boolean(url)),
     ]);
     const byHash = new Map<string, number[]>();
     for (const asset of assets) if (asset.sha256) byHash.set(asset.sha256, [...(byHash.get(asset.sha256) ?? []), asset.id]);

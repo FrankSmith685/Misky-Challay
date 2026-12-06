@@ -6,6 +6,14 @@ import { validate } from '@middlewares/validate.middleware';
 import { PERMISSIONS } from '@config/constants';
 import { catalogAdminController } from './catalogAdmin.controller';
 import { PRODUCT_FAMILIES, PREPARATION_MODES } from '@database/models/product.model';
+import { SALE_FORMATS } from '@database/models/productVariant.model';
+import { PRODUCT_PROFILES, presentationSchema } from '../catalog/productProfiles';
+import { catalogOptionsService, productChoicesSchema } from './catalogOptions.service';
+import { customerDetailsSchema } from '../catalog/customerDetails';
+import { cakePresentationsSchema } from './catalogCakeSizes';
+import { asyncHandler } from '@shared/utils/asyncHandler';
+import { ok } from '@shared/http/ApiResponse';
+import { audit } from '@shared/utils/audit';
 
 /**
  * ABM de catalogo.
@@ -27,6 +35,32 @@ const imageUrl = z
     message: 'Usa una ruta local /images/... o una URL http(s)',
   });
 const imageAlt = z.string().trim().max(180).nullable().optional();
+
+router.get('/products/:productId/options', requirePermissions(PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE), validate(z.object({ params: productId })), asyncHandler(async (req, res) => ok(res, await catalogOptionsService.read(Number(req.params.productId)))));
+router.get('/products/:productId/options/cake-defaults', requirePermissions(PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE), validate(z.object({ params: productId })), asyncHandler(async (req, res) => ok(res, await catalogOptionsService.defaults(Number(req.params.productId)))));
+router.put('/products/:productId/options', requirePermissions(PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE), validate(z.object({ params: productId, body: productChoicesSchema })), asyncHandler(async (req, res) => {
+  const data = await catalogOptionsService.save(Number(req.params.productId), req.body);
+  await audit(req, { action: 'catalog.options.update', entity: 'products', entityId: Number(req.params.productId), after: req.body });
+  return ok(res, data, 'Opciones guardadas. Revisa la ficha antes de volver a publicarla');
+}));
+
+router.get('/products/:productId/inventory',
+  requirePermissions(PERMISSIONS.CATALOG_PRODUCT_READ),
+  requireAnyPermission(PERMISSIONS.INVENTORY_READ, PERMISSIONS.INVENTORY_MANAGE),
+  validate(z.object({ params: productId, query: z.object({ branchId: z.coerce.number().int().positive() }) })),
+  catalogAdminController.inventoryConnection,
+);
+
+router.put('/variants/:variantId/inventory',
+  requirePermissions(PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE),
+  validate(z.object({ params: variantId, body: z.object({
+    expectedVariantVersion: z.coerce.number().int().positive(),
+    mode: z.enum(['CONTENT', 'PACKAGE', 'MANUAL']).optional(),
+    yieldQuantity: z.coerce.number().int().min(1).max(1000),
+    items: z.array(z.object({ inventoryItemId: z.coerce.number().int().positive(), quantity: z.coerce.number().min(0.01).max(100000).multipleOf(0.01), wastePercent: z.coerce.number().min(0).max(100) })).min(1).max(100),
+  }) })),
+  catalogAdminController.saveInventoryConnection,
+);
 
 // --- Lectura ---
 router.get(
@@ -57,16 +91,23 @@ router.post(
         name: z.string().min(3).max(120),
         categoryId: z.coerce.number().int().positive(),
         type: z.enum(['FIXED', 'CUSTOMIZABLE']).default('FIXED'),
-        family: z.enum(PRODUCT_FAMILIES).default('CAKE'),
+        family: z.enum(PRODUCT_FAMILIES).optional(),
+        productProfile: z.enum(PRODUCT_PROFILES).optional(),
+        linkedProductId: z.coerce.number().int().positive().nullable().optional(),
         preparationMode: z.enum(PREPARATION_MODES).default('MADE_TO_ORDER'),
-        minLeadHours: z.coerce.number().int().min(0).max(720).default(24),
+        customerDetailsJson: customerDetailsSchema.nullable().optional(),
+        minLeadHours: z.coerce.number().int().min(0).max(720).optional(),
         servingSize: presentationContent,
-        servingUnit: z.enum(['porciones', 'unidades', 'g', 'kg', 'ml', 'cajas']).optional(),
+        saleFormat: z.enum(SALE_FORMATS).nullable().optional(),
+        presentationJson: presentationSchema.nullable().optional(),
+        servingUnit: z.enum(['porciones', 'unidades', 'g', 'kg', 'ml', 'l', 'cajas']).optional(),
         description: z.string().max(2000).optional(),
         imageUrl: imageUrl.nullable().optional(),
         imageAlt,
         variantName: z.string().min(1).max(80).default('Unico'),
         basePrice: z.coerce.number().positive(),
+        cakePresentations: cakePresentationsSchema.optional(),
+        cakeQuoteEnabled: z.boolean().optional(),
       }),
     }),
   ),
@@ -84,11 +125,18 @@ router.patch(
         description: z.string().max(2000).nullable().optional(),
         categoryId: z.coerce.number().int().positive().optional(),
         family: z.enum(PRODUCT_FAMILIES).optional(),
+        productProfile: z.enum(PRODUCT_PROFILES).optional(),
+        linkedProductId: z.coerce.number().int().positive().nullable().optional(),
         preparationMode: z.enum(PREPARATION_MODES).optional(),
         isFeatured: z.boolean().optional(),
         imageUrl: imageUrl.nullable().optional(),
         imageAlt,
         expectedVersion: z.coerce.number().int().positive().optional(),
+        presentations: z.array(z.object({
+          id: z.number().int().positive(), expectedVersion: z.number().int().positive(),
+          name: z.string().trim().min(2).max(80), basePrice: z.number().positive(),
+          saleFormat: z.enum(SALE_FORMATS).nullable().optional(), presentationJson: presentationSchema,
+        }).strict()).min(1).max(1000).optional(),
       }),
     }),
   ),
@@ -161,7 +209,9 @@ router.post(
         name: z.string().min(1).max(80),
         basePrice: z.coerce.number().positive(),
         servingSize: presentationContent,
-        servingUnit: z.enum(['porciones', 'unidades', 'g', 'kg', 'ml', 'cajas']).optional(),
+        saleFormat: z.enum(SALE_FORMATS).nullable().optional(),
+        presentationJson: presentationSchema.nullable().optional(),
+        servingUnit: z.enum(['porciones', 'unidades', 'g', 'kg', 'ml', 'l', 'cajas']).optional(),
       }),
     }),
   ),
@@ -178,31 +228,15 @@ router.patch(
         name: z.string().min(1).max(80).optional(),
         basePrice: z.coerce.number().positive().optional(),
         servingSize: presentationContent,
-        servingUnit: z.enum(['porciones', 'unidades', 'g', 'kg', 'ml', 'cajas']).optional(),
+        saleFormat: z.enum(SALE_FORMATS).nullable().optional(),
+        presentationJson: presentationSchema.nullable().optional(),
+        servingUnit: z.enum(['porciones', 'unidades', 'g', 'kg', 'ml', 'l', 'cajas']).optional(),
         isActive: z.boolean().optional(),
         expectedVersion: z.coerce.number().int().positive().optional(),
       }),
     }),
   ),
   catalogAdminController.updateVariant,
-);
-
-router.patch(
-  '/products/:productId/allergens',
-  requirePermissions(PERMISSIONS.ALLERGEN_WRITE),
-  validate(
-    z.object({
-      params: productId,
-      body: z.object({ allergenIds: z.array(z.coerce.number().int().positive()), reviewed: z.literal(true) }),
-    }),
-  ),
-  catalogAdminController.setAllergens,
-);
-
-router.post(
-  '/allergens/initialize',
-  requirePermissions(PERMISSIONS.ALLERGEN_WRITE),
-  catalogAdminController.initializeAllergens,
 );
 
 router.patch(
@@ -260,6 +294,8 @@ router.post(
     z.object({
       body: z.object({
         name: z.string().min(3).max(80),
+        family: z.enum(PRODUCT_FAMILIES),
+        productProfile: z.enum(PRODUCT_PROFILES).optional(),
         sortOrder: z.coerce.number().int().min(0).max(10000).optional(),
         isActive: z.boolean().optional(),
         imageUrl: imageUrl.nullable().optional(),
@@ -276,6 +312,8 @@ router.patch(
     params: z.object({ categoryId: z.coerce.number().int().positive() }),
     body: z.object({
       name: z.string().min(3).max(80).optional(),
+      family: z.enum(PRODUCT_FAMILIES).optional(),
+      productProfile: z.enum(PRODUCT_PROFILES).optional(),
       sortOrder: z.coerce.number().int().min(0).max(10000).optional(),
       isActive: z.boolean().optional(),
       imageUrl: imageUrl.nullable().optional(),

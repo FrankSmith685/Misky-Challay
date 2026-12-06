@@ -126,6 +126,7 @@ User.init(
       { name: 'uq_users_email', unique: true, fields: ['email'] },
       { name: 'uq_users_phone', unique: true, fields: ['phone'] },
       { name: 'idx_users_status', fields: ['status'] },
+      { name: 'idx_users_lifecycle', fields: ['archived_at', 'status'] },
     ],
   },
 );

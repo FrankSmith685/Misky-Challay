@@ -7,7 +7,6 @@ import { validate } from '@middlewares/validate.middleware';
 import { PERMISSIONS } from '@config/constants';
 import { TICKET_STATUS } from '@database/models/kitchenTicket.model';
 import type { MovementType } from '@database/models/inventoryMovement.model';
-import { Allergen } from '@database/models';
 import { ApiError } from '@shared/errors/ApiError';
 import { ok } from '@shared/http/ApiResponse';
 import { asyncHandler } from '@shared/utils/asyncHandler';
@@ -482,6 +481,24 @@ router.post(
 );
 
 // --- Inventario ---
+router.get('/inventory/production', requireAnyPermission(PERMISSIONS.INVENTORY_READ, PERMISSIONS.INVENTORY_MANAGE),
+  validate(z.object({ query: z.object({ branchId: z.coerce.number().int().positive() }) })),
+  asyncHandler(async (req, res) => ok(res, await inventoryService.productionRecipes(resolveBranchId(req, req.query.branchId as string)))));
+router.put('/inventory/production/recipes/:inventoryItemId', requirePermissions(PERMISSIONS.INVENTORY_MANAGE),
+  validate(z.object({ params: z.object({ inventoryItemId: z.coerce.number().int().positive() }), body: z.object({ branchId: z.coerce.number().int().positive(), yieldQuantity: inventoryQuantity.refine(value => value > 0 && value <= 100000), expectedVersion: z.number().int().positive().optional(), items: z.array(z.object({ inventoryItemId: z.number().int().positive(), quantity: inventoryQuantity.refine(value => value > 0 && value <= 100000), wastePercent: z.number().min(0).max(100) })).min(1).max(100) }) })),
+  asyncHandler(async (req, res) => {
+    resolveBranchId(req, req.body.branchId);
+    const recipe = await inventoryService.saveProductionRecipe({ ...req.body, outputInventoryItemId: Number(req.params.inventoryItemId) });
+    await audit(req, { action: 'inventory.production.recipe', entity: 'stock_production_recipes', entityId: recipe.id, after: recipe.toJSON() });
+    return ok(res, recipe, 'Receta de producción guardada');
+  }));
+router.post('/inventory/production/batches', requirePermissions(PERMISSIONS.INVENTORY_MANAGE),
+  validate(z.object({ body: z.object({ branchId: z.coerce.number().int().positive(), outputInventoryItemId: z.number().int().positive(), expectedRecipeVersion: z.number().int().positive(), batchCount: z.number().int().min(1).max(10000), idempotencyKey: z.string().uuid(), reason: z.string().trim().min(3).max(200), expiresAt: z.string().date().nullable().optional() }) })),
+  asyncHandler(async (req, res) => {
+    const batch = await inventoryService.produceStock({ ...req.body, branchId: resolveBranchId(req, req.body.branchId), actorId: req.user!.sub });
+    await audit(req, { action: 'inventory.production.complete', entity: 'stock_production_batches', entityId: batch.id, after: batch.toJSON() });
+    return ok(res, batch, 'Producción registrada: insumos descontados y producto terminado ingresado');
+  }));
 router.get(
   '/inventory',
   requireAnyPermission(PERMISSIONS.INVENTORY_READ, PERMISSIONS.INVENTORY_MANAGE),
@@ -496,7 +513,7 @@ router.get(
     branchId: z.coerce.number().int().positive().optional(),
     inventoryItemId: z.coerce.number().int().positive().optional(),
     limit: z.coerce.number().int().min(1).max(1000).default(50),
-    type: z.enum(['PURCHASE', 'RESERVE', 'RELEASE', 'CONSUME', 'WASTE', 'ADJUSTMENT', 'TRANSFER_OUT', 'TRANSFER_IN']).optional(),
+    type: z.enum(['PURCHASE', 'RESERVE', 'RELEASE', 'CONSUME', 'WASTE', 'ADJUSTMENT', 'TRANSFER_OUT', 'TRANSFER_IN', 'PRODUCTION_IN', 'PRODUCTION_OUT']).optional(),
     from: z.string().date().optional(),
     to: z.string().date().optional(),
   }) })),
@@ -506,12 +523,6 @@ router.get(
     Number(req.query.limit),
     { type: req.query.type as MovementType | undefined, from: req.query.from as string | undefined, to: req.query.to as string | undefined },
   ))),
-);
-
-router.get(
-  '/inventory/allergens',
-  requirePermissions(PERMISSIONS.INVENTORY_MANAGE),
-  asyncHandler(async (_req: Request, res: Response) => ok(res, await Allergen.findAll({ attributes: ['code', 'name'], order: [['name', 'ASC']] }))),
 );
 
 router.post(
@@ -526,7 +537,7 @@ router.post(
         name: z.string().trim().min(2).max(80),
         unit: z.string().trim().min(1).max(10),
         imageUrl: z.string().trim().max(255).nullable().optional(),
-        allergens: z.array(z.string().trim().min(1).max(40)).max(30).nullable().optional(),
+
         unitCost: inventoryCost.default(0),
         minLevel: inventoryQuantity.default(0),
         initialStock: inventoryQuantity.default(0),
@@ -547,7 +558,7 @@ router.patch(
       name: z.string().trim().min(2).max(80),
       unit: z.string().trim().min(1).max(10),
       imageUrl: z.string().trim().max(255).nullable().optional(),
-      allergens: z.array(z.string().trim().min(1).max(40)).max(30).nullable().optional(),
+
       unitCost: inventoryCost,
       minLevel: inventoryQuantity,
     }),
@@ -560,7 +571,7 @@ router.patch(
       itemType: req.body.itemType,
       unit: req.body.unit,
       imageUrl: req.body.imageUrl,
-      allergens: req.body.allergens,
+
       unitCost: Number(req.body.unitCost),
       minLevel: Number(req.body.minLevel),
     });

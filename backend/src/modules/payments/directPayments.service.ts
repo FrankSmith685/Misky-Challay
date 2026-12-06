@@ -23,12 +23,14 @@ import { ordersService } from '@modules/orders/orders.service';
 import { inventoryService } from '@modules/operations/inventory.service';
 import { cakeCommissionService, getPlatformCommissionRate } from '@modules/cakes/cakeCommission.service';
 import { confirmPaidOrder } from './payments.service';
+import { assertOrderAccess } from '@modules/orders/guestAccess';
 import { paymentNotifications } from '@modules/communications/paymentNotifications.service';
 import {
   decodeDirectEvidence,
   directState,
   holdsDirectReview,
   isDirectProvider,
+  type DirectPaymentState,
   type DirectPaymentSnapshot,
 } from './directPayments.logic';
 
@@ -52,6 +54,30 @@ const eventAttributes = [
 ];
 const snapshotOf = (payment: Payment): DirectPaymentSnapshot | null =>
   (payment.safeResponseJson?.directPayment as DirectPaymentSnapshot | undefined) ?? null;
+
+const walletMethodOf = (payment: Payment): 'yape' | 'plin' | null => {
+  const method = payment.method?.toLowerCase();
+  return payment.provider === 'culqi' && (method === 'yape' || method === 'plin') ? method : null;
+};
+
+const isAutomaticWalletPayment = (payment: Payment): boolean => Boolean(walletMethodOf(payment));
+
+const automaticState = (
+  payment: Payment,
+  orderStatus: string,
+  remaining: number,
+  refundRequired: boolean,
+): DirectPaymentState => {
+  if (payment.status === 'REFUNDED') return 'REFUNDED';
+  if (
+    payment.status === 'SUCCEEDED' &&
+    (refundRequired || ['CANCELLED', 'REFUNDED'].includes(orderStatus)) &&
+    remaining > 0
+  ) return 'REFUND_PENDING';
+  if (payment.status === 'SUCCEEDED') return 'CONFIRMED';
+  if (payment.status === 'FAILED') return 'REJECTED';
+  return 'AWAITING_PAYMENT';
+};
 
 type PlatformCommissionSummary = {
   rate: number;
@@ -167,6 +193,7 @@ export const directPaymentsService = {
       ? PAYMENT_STAGE.DEPOSIT
       : PAYMENT_STAGE.FULL,
     initialReport?: DirectReport,
+    guestAccessToken?: string,
   ) {
     const attempt =
       stage === PAYMENT_STAGE.BALANCE
@@ -215,7 +242,7 @@ export const directPaymentsService = {
       transaction,
     );
     // Backward compatibility for mobile clients that already submitted a transfer.
-    await paymentNotifications.record(order, payment, 'PAYMENT_PENDING', transaction);
+    await paymentNotifications.record(order, payment, 'PAYMENT_PENDING', transaction, { guestAccessToken });
     if (initialReport?.operationCode)
       await directPaymentsService.saveReport(
         order,
@@ -233,7 +260,7 @@ export const directPaymentsService = {
     payment: Payment,
     claim: MobilePaymentClaim | null,
     report: DirectReport,
-    actorId: number,
+    actorId: number | null,
     transaction: Transaction,
     recoveryReason?: string,
   ) {
@@ -349,11 +376,11 @@ export const directPaymentsService = {
     return directPaymentsService.detail(paymentId, { scopeCheck });
   },
 
-  async report(paymentId: number, userId: number, report: DirectReport) {
+  async report(paymentId: number, userId: number | null, report: DirectReport, guestToken?: string) {
     try {
       await sequelize.transaction(async (transaction) => {
         const { order, payment, claim } = await lockedPayment(paymentId, transaction);
-        assertOwner(order, userId);
+        assertOrderAccess(order, { userId, guestToken });
         await directPaymentsService.saveReport(order, payment, claim, report, userId, transaction);
       });
     } catch (error) {
@@ -361,23 +388,19 @@ export const directPaymentsService = {
         throw ApiError.conflict('Esta operación ya fue registrada');
       throw error;
     }
-    return directPaymentsService.detail(paymentId, { userId });
+    return directPaymentsService.detail(paymentId, { userId: userId ?? undefined, guestToken });
   },
 
   async detail(
     paymentId: number,
-    access: { userId?: number; scopeCheck?: (branchId: number) => void },
+    access: { userId?: number; guestToken?: string; scopeCheck?: (branchId: number) => void },
   ) {
     const payment = await Payment.findByPk(paymentId);
-    if (
-      !payment ||
-      !isDirectProvider(payment.provider) ||
-      payment.payableType !== PAYABLE_TYPE.ORDER
-    )
+    if (!payment || (!isDirectProvider(payment.provider) && !isAutomaticWalletPayment(payment)) || payment.payableType !== PAYABLE_TYPE.ORDER)
       throw ApiError.notFound('Pago directo no encontrado');
     const order = await Order.findByPk(payment.payableId);
     if (!order) throw ApiError.notFound('Pedido no encontrado');
-    if (access.userId) assertOwner(order, access.userId);
+    if (access.userId || access.guestToken) assertOrderAccess(order, { userId: access.userId, guestToken: access.guestToken });
     else if (access.scopeCheck) access.scopeCheck(order.branchId);
     else throw ApiError.forbidden('No tienes acceso al pago');
     if (!access.scopeCheck) return directPaymentsService.serialize(payment, order);
@@ -412,6 +435,8 @@ export const directPaymentsService = {
         ? commissionSummary(order.id)
         : Promise.resolve(context.commission),
     ]);
+    const automatic = isAutomaticWalletPayment(payment);
+    const walletMethod = walletMethodOf(payment);
     const snapshot = snapshotOf(payment);
     const refunds = await Refund.findAll({
       where: { paymentId: payment.id },
@@ -421,24 +446,35 @@ export const directPaymentsService = {
       .filter((refund) => refund.status === 'SUCCEEDED')
       .reduce((sum, refund) => sum + Number(refund.amount), 0);
     const remaining = round2(Number(payment.amount) - refunded);
-    const state = directState(
-      payment.status,
-      claim?.status ?? null,
-      order.status,
-      Boolean(snapshot && Date.now() > Date.parse(snapshot.expiresAt)),
-      remaining,
-      payment.safeResponseJson?.directRefundRequired === true,
-    );
+    const state = automatic
+      ? automaticState(payment, order.status, remaining, payment.safeResponseJson?.directRefundRequired === true)
+      : directState(
+          payment.status,
+          claim?.status ?? null,
+          order.status,
+          Boolean(snapshot && Date.now() > Date.parse(snapshot.expiresAt)),
+          remaining,
+          payment.safeResponseJson?.directRefundRequired === true,
+        );
     // Existing payments retain support; new payments always use their frozen account snapshot.
-    const legacySettings = !snapshot ? await settingsService.getLocalPaymentSettings() : null;
-    const recipient = snapshot ?? {
-      phone: legacySettings![`${payment.provider as 'yape' | 'plin'}Phone`],
-      recipient: legacySettings![`${payment.provider as 'yape' | 'plin'}Recipient`],
-      qrImageUrl: legacySettings![`${payment.provider as 'yape' | 'plin'}QrImageUrl`],
-      instructions: legacySettings!.instructions,
-      expiresAt: null,
-      reviewAlertMinutes: legacySettings!.reviewAlertMinutes,
-    };
+    const legacySettings = !snapshot && !automatic ? await settingsService.getLocalPaymentSettings() : null;
+    const recipient = snapshot ?? (legacySettings
+      ? {
+          phone: legacySettings[`${payment.provider as 'yape' | 'plin'}Phone`],
+          recipient: legacySettings[`${payment.provider as 'yape' | 'plin'}Recipient`],
+          qrImageUrl: legacySettings[`${payment.provider as 'yape' | 'plin'}QrImageUrl`],
+          instructions: legacySettings.instructions,
+          expiresAt: null,
+          reviewAlertMinutes: legacySettings.reviewAlertMinutes,
+        }
+      : {
+          phone: '',
+          recipient: 'Culqi',
+          qrImageUrl: '',
+          instructions: 'Pago procesado automáticamente por Culqi. No requiere reporte manual.',
+          expiresAt: null,
+          reviewAlertMinutes: 0,
+        });
     const overdue =
       holdsDirectReview(claim?.status) &&
       Date.now() > (claim?.submittedAt.getTime() ?? 0) + recipient.reviewAlertMinutes * 60000;
@@ -448,6 +484,8 @@ export const directPaymentsService = {
     return {
       paymentId: payment.id,
       provider: payment.provider,
+      paymentMethod: walletMethod ?? (payment.provider as 'yape' | 'plin'),
+      automatic,
       amount: Number(payment.amount),
       stage: payment.stage,
       currency: payment.currency,
@@ -464,6 +502,7 @@ export const directPaymentsService = {
       refundableAmount: payment.status === 'SUCCEEDED' ? remaining : 0,
       ...(context.internal ? { platformCommission: commission } : {}),
       canReport:
+        !automatic &&
         payment.status === 'PENDING' &&
         ['AWAITING_PAYMENT', 'OBSERVED'].includes(state) &&
         (state === 'OBSERVED' || !['CANCELLED', 'REFUNDED', 'DELIVERED'].includes(order.status)),
@@ -513,6 +552,7 @@ export const directPaymentsService = {
     input: {
       state?: string;
       provider?: string;
+      origin?: 'MANUAL' | 'AUTOMATIC';
       search?: string;
       page?: number;
       from?: string;
@@ -556,11 +596,18 @@ export const directPaymentsService = {
         amounts: {},
         summary: emptySummary,
       };
-    const paymentWhere: Record<string, unknown> = {
+    const selectedMethod = input.provider && isDirectProvider(input.provider)
+      ? input.provider
+      : ['yape', 'plin'];
+    const paymentModes = input.origin === 'MANUAL'
+      ? [{ provider: selectedMethod }]
+      : input.origin === 'AUTOMATIC'
+        ? [{ provider: 'culqi', method: selectedMethod }]
+        : [{ provider: selectedMethod }, { provider: 'culqi', method: selectedMethod }];
+    const paymentWhere: Record<string | symbol, unknown> = {
       payableType: PAYABLE_TYPE.ORDER,
       payableId: matchingOrders.map((order) => order.id),
-      provider:
-        input.provider && isDirectProvider(input.provider) ? input.provider : ['yape', 'plin'],
+      [Op.or]: paymentModes,
     };
     if (input.from || input.to) {
       paymentWhere.createdAt = {
@@ -596,18 +643,24 @@ export const directPaymentsService = {
         refund.paymentId,
         (refundedById.get(refund.paymentId) ?? 0) + Number(refund.amount),
       );
-    const all = payments.map((payment) => ({
-      payment,
-      order: byId.get(payment.payableId)!,
-      state: directState(
-        payment.status,
-        claimById.get(payment.id)?.status ?? null,
-        byId.get(payment.payableId)!.status,
-        Boolean(snapshotOf(payment) && Date.now() > Date.parse(snapshotOf(payment)!.expiresAt)),
-        round2(Number(payment.amount) - (refundedById.get(payment.id) ?? 0)),
-        payment.safeResponseJson?.directRefundRequired === true,
-      ),
-    }));
+    const all = payments.map((payment) => {
+      const order = byId.get(payment.payableId)!;
+      const remaining = round2(Number(payment.amount) - (refundedById.get(payment.id) ?? 0));
+      return {
+        payment,
+        order,
+        state: isAutomaticWalletPayment(payment)
+          ? automaticState(payment, order.status, remaining, payment.safeResponseJson?.directRefundRequired === true)
+          : directState(
+              payment.status,
+              claimById.get(payment.id)?.status ?? null,
+              order.status,
+              Boolean(snapshotOf(payment) && Date.now() > Date.parse(snapshotOf(payment)!.expiresAt)),
+              remaining,
+              payment.safeResponseJson?.directRefundRequired === true,
+            ),
+      };
+    });
     const counts: Record<string, number> = {};
     const amounts: Record<string, number> = {};
     let overdueCount = 0;
@@ -813,7 +866,7 @@ export const directPaymentsService = {
     return { mime: event.evidenceMime, bytes: event.evidenceBytes };
   },
 
-  async openBalance(orderNumber: string, userId: number, provider: 'yape' | 'plin') {
+  async openBalance(orderNumber: string, userId: number | null, provider: 'yape' | 'plin', guestToken?: string) {
     const snapshot = directPaymentsService.snapshot(
       provider,
       await settingsService.getLocalPaymentSettings(),
@@ -825,7 +878,7 @@ export const directPaymentsService = {
         lock: transaction.LOCK.UPDATE,
       });
       if (!order) throw ApiError.notFound('Pedido no encontrado');
-      assertOwner(order, userId);
+      assertOrderAccess(order, { userId, guestToken });
       if (
         ['CANCELLED', 'REFUNDED', 'DELIVERED'].includes(order.status) ||
         order.paymentPlan !== 'DEPOSIT_BALANCE' ||
@@ -884,7 +937,7 @@ export const directPaymentsService = {
         )
       ).id;
     });
-    return directPaymentsService.detail(paymentId, { userId });
+    return directPaymentsService.detail(paymentId, { userId: userId ?? undefined, guestToken });
   },
 
   async recordRefund(

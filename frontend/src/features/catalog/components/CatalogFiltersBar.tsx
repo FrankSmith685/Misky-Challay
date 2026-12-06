@@ -1,35 +1,28 @@
-import { useState, type ReactNode } from 'react';
 import {
   Box,
   Chip,
-  Collapse,
   InputAdornment,
   Paper,
   Stack,
   TextField,
   Typography,
 } from '@mui/material';
-import { ChevronDown, Heart, Search, SlidersHorizontal, Sparkles, UtensilsCrossed, X } from 'lucide-react';
+import { Heart, Search, Sparkles, UtensilsCrossed, X } from 'lucide-react';
 import { Button } from '@components/ui/Button';
 import { useAppDispatch, useAppSelector } from '@app/hooks';
 import {
   resetFilters,
   setFilters,
-  toggleDietaryTag,
-  toggleExcludedAllergen,
   toggleOnlyFavorites,
 } from '../catalogSlice';
 
 /** Buscador y filtros progresivos: lo frecuente siempre visible, lo específico bajo demanda. */
 export const CatalogFiltersBar = () => {
   const dispatch = useAppDispatch();
-  const { categories, tags, allergens, filters } = useAppSelector((state) => state.catalog);
+  const { categories, filters } = useAppSelector((state) => state.catalog);
   const favoritesCount = useAppSelector((state) => state.favorites.items.length);
-  const [showAdvanced, setShowAdvanced] = useState(false);
 
-  const activeAdvanced = filters.dietaryTags.length + filters.excludeAllergens.length;
   const activeTotal =
-    activeAdvanced +
     (filters.search.trim() ? 1 : 0) +
     (filters.categoryId !== null ? 1 : 0) +
     (filters.productMode !== 'ALL' ? 1 : 0) +
@@ -62,10 +55,10 @@ export const CatalogFiltersBar = () => {
             type="search"
             value={filters.search}
             onChange={(event) => dispatch(setFilters({ search: event.target.value }))}
-            placeholder="Buscar tortas o ingredientes"
+            placeholder="Buscar tortas o productos"
             fullWidth
             slotProps={{
-              htmlInput: { 'aria-label': 'Buscar platos o ingredientes' },
+              htmlInput: { 'aria-label': 'Buscar platos o productos' },
               input: {
                 startAdornment: (
                   <InputAdornment position="start">
@@ -84,24 +77,6 @@ export const CatalogFiltersBar = () => {
               },
             }}
           />
-          <Button
-            variant={showAdvanced ? 'primary' : 'outline'}
-            onClick={() => setShowAdvanced((visible) => !visible)}
-            leftIcon={<SlidersHorizontal size={17} />}
-            endIcon={
-              <ChevronDown
-                size={16}
-                style={{
-                  transform: showAdvanced ? 'rotate(180deg)' : undefined,
-                  transition: 'transform 180ms',
-                }}
-              />
-            }
-            aria-expanded={showAdvanced}
-            aria-controls="catalog-advanced-filters"
-          >
-            Filtros {activeAdvanced > 0 ? `(${activeAdvanced})` : ''}
-          </Button>
           {activeTotal > 0 && (
             <Button variant="ghost" onClick={() => dispatch(resetFilters())} leftIcon={<X size={16} />}>
               Limpiar
@@ -113,7 +88,7 @@ export const CatalogFiltersBar = () => {
           <Typography
             variant="overline"
             color="text.secondary"
-            sx={{ display: 'block', mb: 1, fontSize: 11, fontWeight: 850, letterSpacing: '.12em' }}
+            sx={{ display: 'block', mb: 1, fontSize: 'var(--type-label)', fontWeight: 850, letterSpacing: '.12em' }}
           >
             Elige cómo quieres pedir
           </Typography>
@@ -187,56 +162,6 @@ export const CatalogFiltersBar = () => {
         </Box>
       </Box>
 
-      <Collapse in={showAdvanced}>
-        <Box
-          id="catalog-advanced-filters"
-          sx={{
-            display: 'grid',
-            gridTemplateColumns: { xs: '1fr', sm: 'repeat(2,1fr)', lg: 'repeat(4,1fr)' },
-            gap: { xs: 2.5, sm: 3 },
-            borderTop: '1px solid',
-            borderColor: 'divider',
-            bgcolor: 'rgba(245,237,245,.65)',
-            p: { xs: 2, sm: 2.75 },
-          }}
-        >
-          <FilterGroup label="Preferencias">
-            {tags.map((tag) => {
-              const active = filters.dietaryTags.includes(tag.code);
-              return (
-                <Chip
-                  key={tag.code}
-                  label={tag.name}
-                  size="small"
-                  clickable
-                  color={active ? 'primary' : 'default'}
-                  variant={active ? 'filled' : 'outlined'}
-                  onClick={() => dispatch(toggleDietaryTag(tag.code))}
-                  sx={{ borderRadius: 'var(--radius-pill)' }}
-                />
-              );
-            })}
-          </FilterGroup>
-
-          <FilterGroup label="Excluir alérgenos">
-            {allergens.map((allergen) => {
-              const active = filters.excludeAllergens.includes(allergen.code);
-              return (
-                <Chip
-                  key={allergen.code}
-                  label={allergen.name}
-                  size="small"
-                  clickable
-                  color={active ? 'error' : 'default'}
-                  variant={active ? 'filled' : 'outlined'}
-                  onClick={() => dispatch(toggleExcludedAllergen(allergen.code))}
-                  sx={{ borderRadius: 'var(--radius-pill)' }}
-                />
-              );
-            })}
-          </FilterGroup>
-        </Box>
-      </Collapse>
     </Paper>
   );
 };
@@ -258,17 +183,4 @@ const CategoryChip = ({
     onClick={onClick}
     sx={{ borderRadius: 'var(--radius-pill)', fontWeight: active ? 800 : 650 }}
   />
-);
-
-const FilterGroup = ({ label, children }: { label: string; children: ReactNode }) => (
-  <Box>
-    <Typography
-      variant="overline"
-      color="text.secondary"
-      sx={{ fontSize: 11, fontWeight: 850, letterSpacing: '.1em' }}
-    >
-      {label}
-    </Typography>
-    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: .75, mt: .9 }}>{children}</Box>
-  </Box>
 );

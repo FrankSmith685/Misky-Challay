@@ -6,21 +6,21 @@ import { Branch, Product, ProductVariant, SubscriptionPlan } from '../models';
 const STARTER_PLANS = [
   {
     code: 'CAJA_DULCE', name: 'Caja Dulce',
-    description: 'Una caja de mini alfajores y una caja de brownies de almendras para disfrutar cada mes.',
-    monthlyPrice: 57, leadDays: 2, maxActiveSubscribers: 30, maxDailyPickups: 6,
-    skus: ['MINI-ALFAJORES-DE-MA-47', 'BROWNIES-DE-ALMENDRA-50'],
+    description: 'Bocaditos y una porción de pastelería para disfrutar un detalle dulce cada mes.',
+    monthlyPrice: 39, leadDays: 2, maxActiveSubscribers: 30, maxDailyPickups: 6,
+    skus: ['MC-CATALOG-CAJA-DE-BOCADITOS-S-25', 'MC-CATALOG-FATIA-DE-VAINILLA-CON-PUDIN'],
   },
   {
     code: 'CAJA_COMPARTIR', name: 'Caja Compartir',
-    description: 'Mini alfajores, trufas de cacao y brownies de almendras para compartir.',
-    monthlyPrice: 91, leadDays: 2, maxActiveSubscribers: 25, maxDailyPickups: 5,
-    skus: ['MINI-ALFAJORES-DE-MA-47', 'TRUFAS-DE-CACAO-48', 'BROWNIES-DE-ALMENDRA-50'],
+    description: 'Bocaditos, turrón y una porción especial para compartir en buena compañía.',
+    monthlyPrice: 72, leadDays: 2, maxActiveSubscribers: 25, maxDailyPickups: 5,
+    skus: ['MC-CATALOG-CAJA-DE-BOCADITOS-S-30', 'MC-CATALOG-TURRON-TRADICIONAL', 'MC-CATALOG-FATIA-DE-TIRAMISU'],
   },
   {
     code: 'CAJA_CELEBRACION', name: 'Caja Celebración',
-    description: 'Mini alfajores, trufas, dos turrones y una porción de chocolate para una celebración mensual.',
-    monthlyPrice: 150, leadDays: 3, maxActiveSubscribers: 20, maxDailyPickups: 4,
-    skus: ['MINI-ALFAJORES-DE-MA-47', 'TRUFAS-DE-CACAO-48', 'TURRON-DE-DONA-PEPA-45', 'TURRON-DE-ALMENDRAS--46', 'FATIA-DE-CHOCOLATE-I-44'],
+    description: 'Un keke, turrón premium y una porción especial para celebrar cada mes.',
+    monthlyPrice: 129, leadDays: 3, maxActiveSubscribers: 20, maxDailyPickups: 4,
+    skus: ['MC-CATALOG-KEKE-DE-NARANJA-GLASEADA', 'MC-CATALOG-TURRON-PREMIUM', 'MC-CATALOG-FATIA-RED-VELVET-CON-QUESO-CREMA'],
   },
 ] as const;
 

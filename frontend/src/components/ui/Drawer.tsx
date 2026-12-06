@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import MuiDrawer from '@mui/material/Drawer';
 import IconButton from '@mui/material/IconButton';
@@ -17,8 +17,16 @@ interface DrawerProps {
 /** Panel lateral de producto sobre Drawer de MUI: portal, foco, Escape y backdrop incluidos. */
 export const Drawer = ({ isOpen, onClose, title, description, side = 'right', children }: DrawerProps) => {
   const generatedId = useId().replace(/:/g, '');
+  const paperRef = useRef<HTMLDivElement | null>(null);
   const titleId = `app-drawer-title-${generatedId}`;
   const descriptionId = `app-drawer-description-${generatedId}`;
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    const paper = paperRef.current;
+    if (!paper || paper.contains(document.activeElement)) return;
+    paper.focus({ preventScroll: true });
+  }, [isOpen]);
 
   return (
     <MuiDrawer
@@ -27,11 +35,12 @@ export const Drawer = ({ isOpen, onClose, title, description, side = 'right', ch
       onClose={onClose}
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
-      ModalProps={{ keepMounted: true }}
+      ModalProps={{ keepMounted: true, disableRestoreFocus: true }}
       slotProps={{
         backdrop: {
           sx: { backgroundColor: 'rgba(28,10,28,.56)', backdropFilter: 'blur(4px)' },
         },
+        paper: { ref: paperRef, tabIndex: -1 },
       }}
       sx={{
         '& .MuiDrawer-paper': {

@@ -12,23 +12,27 @@ import { cn } from '@lib/cn';
  * Tabla con el estilo de Misky Challay (borde, cabecera tenue, filas separadas).
  * Uso: <Table caption="Pedidos del turno"><Thead>...<Th/></Thead><Tbody>...</Tbody></Table>
  * La Table ya incluye el contenedor con scroll horizontal.
+ * Usa framed={false} cuando la tabla ya vive dentro de una tarjeta con borde.
  */
 export const Table = ({
   className,
   caption,
+  framed = true,
   children,
   ...props
-}: ComponentProps<typeof MuiTable> & { caption?: string }) => (
+}: ComponentProps<typeof MuiTable> & { caption?: string; framed?: boolean }) => (
   <TableContainer
     component={Paper}
     variant="outlined"
+    data-ui-table
     sx={{
       width: '100%',
       maxWidth: '100%',
       overflowX: 'auto',
       borderRadius: 'var(--radius-card)',
       borderColor: 'divider',
-      boxShadow: 'var(--shadow-e1)',
+      borderWidth: framed ? 1 : 0,
+      boxShadow: framed ? 'var(--shadow-e1)' : 'none',
     }}
   >
     <MuiTable className={cn('w-full text-sm', className)} stickyHeader {...props}>
@@ -44,7 +48,7 @@ export const Table = ({
 export const Thead = ({ className, ...props }: ComponentProps<typeof TableHead>) => (
   <TableHead
     className={cn(
-      '[&_.MuiTableCell-head]:border-line [&_.MuiTableCell-head]:bg-surface-muted [&_.MuiTableCell-head]:text-[11px] [&_.MuiTableCell-head]:font-extrabold [&_.MuiTableCell-head]:uppercase [&_.MuiTableCell-head]:tracking-[.08em] [&_.MuiTableCell-head]:text-ink-muted',
+      '[&_.MuiTableCell-head]:border-line [&_.MuiTableCell-head]:bg-surface-muted [&_.MuiTableCell-head]:text-label [&_.MuiTableCell-head]:font-extrabold [&_.MuiTableCell-head]:uppercase [&_.MuiTableCell-head]:tracking-[.08em] [&_.MuiTableCell-head]:text-ink-muted',
       className,
     )}
     {...props}

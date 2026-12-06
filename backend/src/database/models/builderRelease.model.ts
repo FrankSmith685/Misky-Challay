@@ -35,8 +35,8 @@ BuilderRelease.init(
     publishedBy: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true },
     publishedAt: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
     idempotencyKey: { type: DataTypes.STRING(100), allowNull: true },
-    createdAt: DataTypes.DATE,
-    updatedAt: DataTypes.DATE,
+    createdAt: { type: DataTypes.DATE, allowNull: false },
+    updatedAt: { type: DataTypes.DATE, allowNull: false },
   },
   {
     sequelize,

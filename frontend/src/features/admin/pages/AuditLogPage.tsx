@@ -1,14 +1,14 @@
+import { ListToolbar, ListToolbarInput, ListToolbarSelect } from '@components/ui/ListToolbar';
+import { Table, Tbody, Td, Th, Thead, Tr } from '@components/ui/Table';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Download, Eraser, RefreshCw, ScrollText, ShieldCheck } from 'lucide-react';
+import { Download, RefreshCw, ScrollText, ShieldCheck } from 'lucide-react';
 import { Button } from '@components/ui/Button';
-import { Input } from '@components/ui/Input';
 import { Pagination } from '@components/ui/Pagination';
-import { Select, SelectOption } from '@components/ui/Select';
 import { EmptyState } from '@components/common/EmptyState';
 import { LoadError } from '@components/common/LoadError';
-import { PageHeader } from '@components/common/PageHeader';
-import { PageLoader } from '@components/common/PageLoader';
+import { AdminPageHeader } from '@features/admin/components/AdminPageHeader';
+import { ModuleLoader } from '@components/common/PageLoader';
 import { PERM } from '@constants/permissions';
 import { usePermissions } from '@hooks/usePermissions';
 import { cn } from '@lib/cn';
@@ -79,7 +79,6 @@ const ACTION_LABEL: Record<string, string> = {
   'catalog.product.publish': 'Publicó o despublicó un producto',
   'catalog.variant.create': 'Creó una presentación',
   'catalog.price.update': 'Cambió un precio',
-  'catalog.allergens.update': 'Actualizó los alérgenos',
   'catalog.tags.update': 'Actualizó las etiquetas dietéticas',
   'catalog.availability.update': 'Cambió la disponibilidad en una cocina',
   'catalog.category.create': 'Creó una categoría',
@@ -214,46 +213,46 @@ const AuditDiff = ({ entry }: { entry: AuditLogRow }) => {
   return (
     <div className="mt-3">
       <div className="hidden overflow-x-auto rounded-card border border-line sm:block">
-        <table className="w-full min-w-[520px] text-left text-xs">
+        <Table framed={false} className="w-full min-w-[520px] text-left text-xs">
           <caption className="sr-only">Valores antes y después del cambio</caption>
-          <thead className="border-b border-line bg-surface-muted text-[10px] uppercase tracking-wide text-ink-muted">
-            <tr>
-              <th scope="col" className="p-2 font-bold">Campo</th>
-              <th scope="col" className="p-2 font-bold">Antes</th>
-              <th scope="col" className="p-2 font-bold">Después</th>
-            </tr>
-          </thead>
-          <tbody>
+          <Thead className="border-b border-line bg-surface-muted text-label-xs uppercase tracking-wide text-ink-muted">
+            <Tr>
+              <Th scope="col" className="p-2 font-bold">Campo</Th>
+              <Th scope="col" className="p-2 font-bold">Antes</Th>
+              <Th scope="col" className="p-2 font-bold">Después</Th>
+            </Tr>
+          </Thead>
+          <Tbody>
             {visible.map((row) => (
-              <tr key={row.key} className="border-b border-line last:border-0 align-top">
-                <td className="p-2 font-semibold text-ink">{row.key}</td>
-                <td className="p-2">
+              <Tr key={row.key} className="border-b border-line last:border-0 align-top">
+                <Td className="p-2 font-semibold text-ink">{row.key}</Td>
+                <Td className="p-2">
                   <span className={cn('break-words', before ? 'text-red-700' : 'text-ink-muted')}>
                     {before ? renderValue(row.before) : '—'}
                   </span>
-                </td>
-                <td className="p-2">
+                </Td>
+                <Td className="p-2">
                   <span className={cn('break-words', after ? 'text-brand-700' : 'text-ink-muted')}>
                     {after ? renderValue(row.after) : '—'}
                   </span>
-                </td>
-              </tr>
+                </Td>
+              </Tr>
             ))}
-          </tbody>
-        </table>
+          </Tbody>
+        </Table>
       </div>
 
       <div className="grid gap-2 sm:hidden">
         {visible.map((row) => (
           <article key={row.key} className="min-w-0 rounded-card border border-line bg-white p-3">
-            <p className="break-all text-[11px] font-extrabold uppercase tracking-wide text-ink-muted">{row.key}</p>
+            <p className="break-all text-label font-extrabold uppercase tracking-wide text-ink-muted">{row.key}</p>
             <div className="mt-2 grid min-w-0 grid-cols-2 gap-2">
               <div className="min-w-0 rounded-card bg-red-50/60 p-2">
-                <p className="text-[10px] font-bold uppercase text-red-700">Antes</p>
+                <p className="text-label-xs font-bold uppercase text-red-700">Antes</p>
                 <p className="mt-1 break-all text-xs leading-relaxed text-red-700">{before ? renderValue(row.before) : '—'}</p>
               </div>
               <div className="min-w-0 rounded-card bg-brand-50 p-2">
-                <p className="text-[10px] font-bold uppercase text-brand-700">Después</p>
+                <p className="text-label-xs font-bold uppercase text-brand-700">Después</p>
                 <p className="mt-1 break-all text-xs leading-relaxed text-brand-700">{after ? renderValue(row.after) : '—'}</p>
               </div>
             </div>
@@ -262,25 +261,25 @@ const AuditDiff = ({ entry }: { entry: AuditLogRow }) => {
       </div>
 
       {changed.length > 0 && unchanged > 0 && (
-        <p className="mt-1.5 text-[11px] text-ink-muted">
+        <p className="mt-1.5 text-label text-ink-muted">
           {unchanged === 1 ? '1 campo más se envió sin cambios.' : `${unchanged} campos más se enviaron sin cambios.`}
         </p>
       )}
 
       <details className="mt-2">
-        <summary className="cursor-pointer text-[11px] font-semibold text-ink-muted hover:text-ink">
+        <summary className="cursor-pointer text-label font-semibold text-ink-muted hover:text-ink">
           Ver el registro completo
         </summary>
         <div className="mt-2 grid gap-2 md:grid-cols-2">
           <div className="rounded-card bg-red-50/60 p-3">
-            <p className="mb-1 text-[10px] font-bold uppercase text-red-700">Antes</p>
-            <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all text-[11px] text-ink-muted">
+            <p className="mb-1 text-label-xs font-bold uppercase text-red-700">Antes</p>
+            <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all text-label text-ink-muted">
               {JSON.stringify(before ?? {}, null, 2)}
             </pre>
           </div>
           <div className="rounded-card bg-brand-50 p-3">
-            <p className="mb-1 text-[10px] font-bold uppercase text-brand-700">Después</p>
-            <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all text-[11px] text-ink-muted">
+            <p className="mb-1 text-label-xs font-bold uppercase text-brand-700">Después</p>
+            <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all text-label text-ink-muted">
               {JSON.stringify(after ?? {}, null, 2)}
             </pre>
           </div>
@@ -433,11 +432,11 @@ const AuditLogPage = () => {
     } catch (error) { setLoadError(getApiErrorMessage(error)); } finally { setIsExporting(false); }
   };
 
-  if (!hasLoadedOnce) return <PageLoader />;
+  if (!hasLoadedOnce) return <ModuleLoader />;
 
   return (
     <div>
-      <PageHeader
+      <AdminPageHeader
         eyebrow="Administración"
         icon={ScrollText}
         title="Bitácora"
@@ -454,83 +453,28 @@ const AuditLogPage = () => {
       {summary && <div className="mt-4 grid grid-cols-3 gap-3"><Metric label="Eventos hoy" value={summary.today} /><Metric label="Críticos hoy" value={summary.critical} tone={summary.critical ? 'critical' : 'default'} /><Metric label="Fallidos hoy" value={summary.failures} tone={summary.failures ? 'critical' : 'default'} /></div>}
       {integrity && <div className={`mt-4 flex items-center gap-2 rounded-card border px-4 py-3 text-sm ${integrity.valid ? 'border-brand-200 bg-brand-50 text-brand-700' : 'border-red-200 bg-red-50 text-red-700'}`}><ShieldCheck className="size-4" />{integrity.valid ? `Cadena íntegra: ${integrity.checked} registros verificados.` : `Se encontraron ${integrity.violations.length} inconsistencias en ${integrity.checked} registros.`}</div>}
 
-      <div className="flex flex-col gap-3 rounded-card border border-line bg-surface p-3 shadow-e1 sm:flex-row sm:flex-wrap sm:items-center">
-        <div className="sm:w-80">
-          <Select
-            label="Qué se cambió"
-            size="small"
-            value={entity}
-            onChange={(event) => setFilter('entidad', event.target.value)}
-          >
-            <SelectOption value="">Todo</SelectOption>
-            {ENTITY_OPTIONS.map((option) => (
-              <SelectOption key={option.value} value={option.value}>
-                {option.label}
-              </SelectOption>
-            ))}
-            {/* Entidad que llega por la URL y aun no esta en la tabla de arriba:
-                sin esta opcion el desplegable se queda en blanco filtrando. */}
-            {entity !== '' && !ENTITY_OPTIONS.some((option) => option.value === entity) && (
-              <SelectOption value={entity}>{entity}</SelectOption>
-            )}
-          </Select>
-        </div>
-
-        <div className="sm:w-64">
-          {canReadStaff ? (
-            <Select
-              label="Quién lo hizo"
-              size="small"
-              value={actor}
-              onChange={(event) => setFilter('actor', event.target.value)}
-            >
-              <SelectOption value="">Cualquiera</SelectOption>
-              {/* El personal se carga aparte: hasta que llega —o si el responsable
-                  ya no existe— el filtro de la URL debe seguir siendo visible. */}
-              {actor !== '' && !staff.some((person) => String(person.id) === actor) && (
-                <SelectOption value={actor}>Usuario #{actor}</SelectOption>
-              )}
-              {staff.map((person) => (
-                <SelectOption key={person.id} value={String(person.id)}>
-                  {[person.firstName, person.lastName].filter(Boolean).join(' ') || person.email}
-                </SelectOption>
-              ))}
-            </Select>
-          ) : (
-            <Input
-              label="Responsable (id)"
-              type="number"
-              min="1"
-              value={actor}
-              onChange={(event) => setFilter('actor', event.target.value)}
-            />
-          )}
-        </div>
-
-        <Input label="Acción" value={action} onChange={(event) => setFilter('accion', event.target.value)} placeholder="ej. role.update" />
-        <Input label="Buscar" value={search} onChange={(event) => setFilter('buscar', event.target.value)} placeholder="Entidad, ID o correlación" />
-        <div className="flex gap-2"><Input label="Desde" type="date" value={from} onChange={(event) => setFilter('desde', event.target.value)} /><Input label="Hasta" type="date" value={to} onChange={(event) => setFilter('hasta', event.target.value)} /></div>
-        <div className="sm:w-40"><Select label="Severidad" size="small" value={severity} onChange={(event) => setFilter('severidad', event.target.value)}><SelectOption value="">Todas</SelectOption><SelectOption value="INFO">Info</SelectOption><SelectOption value="WARNING">Advertencia</SelectOption><SelectOption value="CRITICAL">Crítica</SelectOption></Select></div>
-        <div className="sm:w-40"><Select label="Resultado" size="small" value={outcome} onChange={(event) => setFilter('resultado', event.target.value)}><SelectOption value="">Todos</SelectOption><SelectOption value="SUCCESS">Exitosos</SelectOption><SelectOption value="FAILURE">Fallidos</SelectOption></Select></div>
-
-        {hasFilters && (
-          <Button
-            variant="ghost"
-            size="sm"
-            leftIcon={<Eraser className="size-4" />}
-            onClick={() => setParams(new URLSearchParams(), { replace: true })}
-          >
-            Limpiar filtros
-          </Button>
-        )}
-
-        {meta && (
-          <p className="text-xs text-ink-muted sm:ml-auto">
-            {meta.total === 1 ? '1 movimiento' : `${meta.total} movimientos`}
-            {meta.totalPages > 1 && ` · página ${meta.page} de ${meta.totalPages}`}
-          </p>
-        )}
-      </div>
+      <ListToolbar ariaLabel="Buscar y filtrar bitácora"
+        search={{ label: 'Buscar movimiento', placeholder: 'Entidad, ID o correlación', value: search, onChange: (value) => setFilter('buscar', value) }}
+        results={meta ? `${meta.total} movimientos con estos filtros` : 'Consultando movimientos…'}
+        hint={entityId || correlationId ? `Filtro del enlace: ${entityId ? 'registro ' + entityId : ''}${correlationId ? ' · correlación ' + correlationId : ''}` : undefined}
+        onReset={hasFilters ? () => setParams(new URLSearchParams(), { replace: true }) : undefined}
+        filters={<>
+          <ListToolbarInput label="Acción" value={action} onChange={(value) => setFilter('accion', value)} placeholder="Ej.: role.update" />
+          <ListToolbarInput label="Desde" type="date" value={from} onChange={(value) => setFilter('desde', value)} />
+          <ListToolbarInput label="Hasta" type="date" value={to} onChange={(value) => setFilter('hasta', value)} />
+          <ListToolbarSelect label="Severidad" value={severity} onChange={(value) => setFilter('severidad', value)} options={[{ value: '', label: 'Todas' }, { value: 'INFO', label: 'Info' }, { value: 'WARNING', label: 'Advertencia' }, { value: 'CRITICAL', label: 'Crítica' }]} />
+          <ListToolbarSelect label="Resultado" value={outcome} onChange={(value) => setFilter('resultado', value)} options={[{ value: '', label: 'Todos' }, { value: 'SUCCESS', label: 'Exitosos' }, { value: 'FAILURE', label: 'Fallidos' }]} />
+        </>}>
+        <ListToolbarSelect
+          label="Qué se cambió"
+          wrapValue
+          className="max-sm:flex-[1_1_100%]"
+          value={entity}
+          onChange={(value) => setFilter('entidad', value)}
+          options={[{ value: '', label: 'Todo' }, ...ENTITY_OPTIONS, ...(entity && !ENTITY_OPTIONS.some((option) => option.value === entity) ? [{ value: entity, label: entity }] : [])]}
+        />
+        {canReadStaff ? <ListToolbarSelect label="Quién lo hizo" value={actor} onChange={(value) => setFilter('actor', value)} options={[{ value: '', label: 'Cualquiera' }, ...(actor && !staff.some((person) => String(person.id) === actor) ? [{ value: actor, label: `Usuario #${actor}` }] : []), ...staff.map((person) => ({ value: String(person.id), label: [person.firstName, person.lastName].filter(Boolean).join(' ') || person.email || `Usuario #${person.id}` }))]} /> : <ListToolbarInput label="Responsable (id)" type="number" min="1" value={actor} onChange={(value) => setFilter('actor', value)} />}
+      </ListToolbar>
 
       {loadError ? (
         <LoadError
@@ -553,32 +497,32 @@ const AuditLogPage = () => {
       ) : (
         <div className="mt-4 grid gap-3">
           {rows.map((entry) => (
-            <article key={entry.id} className="rounded-card border border-line bg-surface p-4 shadow-e1">
+            <article key={entry.id} className="min-w-0 rounded-card border border-line bg-surface p-4 shadow-e1">
               <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0">
+                <div className="min-w-0 wrap-anywhere">
                   <p className="font-bold text-ink">{ACTION_LABEL[entry.action] ?? entry.action}</p>
                   <p className="mt-0.5 text-xs text-ink-muted">
                     {staffName(entry.actorId)} · {formatDate(entry.createdAt)} ·{' '}
                     {formatRelative(entry.createdAt)}
                   </p>
                 </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 wrap-anywhere">
                   <span
                     className={cn(
-                      'rounded-pill border px-2 py-1 text-[10px] font-bold',
+                      'rounded-pill border px-2 py-1 text-label-xs font-bold',
                       TONE_CLASS[actionTone(entry.action)],
                     )}
                   >
                     {entry.action}
                   </span>
-                  <span className={cn('rounded-pill border px-2 py-1 text-[10px] font-bold', entry.severity === 'CRITICAL' ? 'border-red-200 bg-red-50 text-red-700' : entry.severity === 'WARNING' ? 'border-accent-200 bg-accent-50 text-accent-700' : 'border-line bg-surface-muted text-ink-muted')}>{entry.severity}</span>
-                  <span className="rounded-pill border border-line bg-surface-muted px-2 py-1 text-[10px] font-bold text-ink-muted">{entry.outcome === 'SUCCESS' ? 'OK' : 'FALLÓ'}</span>
-                  <span className="rounded-pill border border-line bg-surface-muted px-2 py-1 text-[10px] font-bold text-ink-muted">
+                  <span className={cn('rounded-pill border px-2 py-1 text-label-xs font-bold', entry.severity === 'CRITICAL' ? 'border-red-200 bg-red-50 text-red-700' : entry.severity === 'WARNING' ? 'border-accent-200 bg-accent-50 text-accent-700' : 'border-line bg-surface-muted text-ink-muted')}>{entry.severity}</span>
+                  <span className="rounded-pill border border-line bg-surface-muted px-2 py-1 text-label-xs font-bold text-ink-muted">{entry.outcome === 'SUCCESS' ? 'OK' : 'FALLÓ'}</span>
+                  <span className="rounded-pill border border-line bg-surface-muted px-2 py-1 text-label-xs font-bold text-ink-muted">
                     {entityLabel(entry.entity)}
                     {entry.entityId ? ` #${entry.entityId}` : ''}
                   </span>
                 </div>
-                {(entry.correlationId || entry.ip) && <p className="mt-2 text-[11px] text-ink-muted">{entry.ip ? `IP ${entry.ip}` : ''}{entry.correlationId ? ` · Correlación ${entry.correlationId}` : ''}</p>}
+                {(entry.correlationId || entry.ip) && <p className="mt-2 text-label wrap-anywhere text-ink-muted">{entry.ip ? `IP ${entry.ip}` : ''}{entry.correlationId ? ` · Correlación ${entry.correlationId}` : ''}</p>}
               </div>
 
               <AuditDiff entry={entry} />

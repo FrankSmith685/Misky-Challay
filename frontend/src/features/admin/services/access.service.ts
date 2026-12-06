@@ -168,8 +168,8 @@ export const accessApi = {
     return data.data;
   },
 
-  async customers(params: { search?: string; status?: string } = {}): Promise<CustomerRow[]> {
-    const { data } = await api.get<ApiSuccess<CustomerRow[]>>('/access/customers', { params });
+  async customers(params: { search?: string; status?: string } = {}, signal?: AbortSignal): Promise<CustomerRow[]> {
+    const { data } = await api.get<ApiSuccess<CustomerRow[]>>('/access/customers', { params, signal });
     return data.data;
   },
 

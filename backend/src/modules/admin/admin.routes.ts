@@ -37,6 +37,7 @@ router.get(
         search: z.string().max(60).optional(),
         source: z.enum(['WEB', 'POS']).optional(),
         deliveryType: z.enum(['DELIVERY', 'PICKUP', 'DINE_IN']).optional(),
+        requiresAttention: z.enum(['true', 'false']).optional().transform((value) => value === 'true'),
         from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha inicial inválida').optional(),
         to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha final inválida').optional(),
         page: z.coerce.number().int().min(1).optional(),
@@ -155,33 +156,26 @@ router.post(
  * devolvia un 403 cada 30 s y una pantalla en blanco. El bloque de dinero se
  * omite en el servicio segun el permiso real (ver `adminService.reports`).
  */
+const reportQuery = z.object({
+  branchId: z.coerce.number().int().positive().optional(),
+  from: z.string().date('Fecha inicial inválida').optional(),
+  to: z.string().date('Fecha final inválida').optional(),
+}).refine(({ from, to }) => !from || !to || from <= to, {
+  path: ['to'],
+  message: 'La fecha final debe ser igual o posterior a la inicial.',
+});
+
 router.get(
   '/reports',
   requireAnyPermission(PERMISSIONS.REPORT_SALES_READ, PERMISSIONS.REPORT_OPERATIONS_READ),
-  validate(
-    z.object({
-      query: z.object({
-        branchId: z.coerce.number().int().positive().optional(),
-        from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha inicial inválida').optional(),
-        to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha final inválida').optional(),
-      }),
-    }),
-  ),
+  validate(z.object({ query: reportQuery })),
   adminController.reports,
 );
 
 router.get(
   '/reports/export',
   requireAnyPermission(PERMISSIONS.REPORT_SALES_READ, PERMISSIONS.REPORT_OPERATIONS_READ),
-  validate(
-    z.object({
-      query: z.object({
-        branchId: z.coerce.number().int().positive().optional(),
-        from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha inicial inválida').optional(),
-        to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha final inválida').optional(),
-      }),
-    }),
-  ),
+  validate(z.object({ query: reportQuery })),
   adminController.reportsExport,
 );
 

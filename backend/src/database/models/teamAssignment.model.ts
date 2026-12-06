@@ -40,8 +40,8 @@ TeamAssignment.init(
     availability: { type: DataTypes.ENUM(...Object.values(TEAM_AVAILABILITY)), allowNull: false, defaultValue: TEAM_AVAILABILITY.AVAILABLE },
     reason: { type: DataTypes.STRING(255), allowNull: true },
     createdBy: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true },
-    createdAt: DataTypes.DATE,
-    updatedAt: DataTypes.DATE,
+    createdAt: { type: DataTypes.DATE, allowNull: false },
+    updatedAt: { type: DataTypes.DATE, allowNull: false },
   },
   {
     sequelize,

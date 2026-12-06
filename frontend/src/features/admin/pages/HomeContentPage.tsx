@@ -13,6 +13,7 @@ import {
   LayoutTemplate,
   Link2,
   ListOrdered,
+  MoreHorizontal,
   Plus,
   RefreshCw,
   Save,
@@ -23,43 +24,53 @@ import {
   Upload,
 } from 'lucide-react';
 import toast from '@components/mui/MuiToast';
-import { PageHeader } from '@components/common/PageHeader';
-import { PageLoader } from '@components/common/PageLoader';
+import { AdminPageHeader } from '@features/admin/components/AdminPageHeader';
+import { ModuleLoader, TableLoader } from '@components/common/PageLoader';
 import { LoadError } from '@components/common/LoadError';
 import { Alert } from '@components/ui/Alert';
+import { Badge } from '@components/ui/Badge';
 import { Button } from '@components/ui/Button';
+import { Dropdown } from '@components/ui/Dropdown';
 import { FormGrid, FormSection, FormStack } from '@components/ui/FormSection';
 import { Input } from '@components/ui/Input';
 import { Textarea } from '@components/ui/Textarea';
 import { Switch } from '@components/ui/Switch';
 import { Select, SelectOption } from '@components/ui/Select';
 import { Modal } from '@components/ui/Modal';
+import { ResponsiveSectionNav } from '@components/ui/ResponsiveSectionNav';
 import { useConfirm } from '@components/ui/ConfirmDialog';
 import { ROUTES } from '@constants/routes';
 import { cn } from '@lib/cn';
+import { toDateTimeLocal } from '@lib/format';
 import { getApiErrorMessage } from '@services/api/client';
 import { HomeEditorial } from '@features/home/components/HomeLearningContent';
 import { catalogApi } from '@features/catalog/services/catalog.service';
 import type { Product } from '@features/catalog/types';
 import { useStorefront } from '@features/home/content/StorefrontContext';
-import { storefrontApi, type StorefrontHistoryEntry, type StorefrontState } from '@features/home/content/storefront.service';
+import { storefrontApi, type StorefrontAdminState, type StorefrontHistoryEntry, type StorefrontState } from '@features/home/content/storefront.service';
 import { storefrontSchema, type StorefrontContent } from '@features/home/content/storefront.schema';
 import { MediaPicker } from '../components/MediaPicker';
+import { CustomCakeImageSettings } from '../components/CustomCakeImageSettings';
 
 const TABS = [
-  { id: 'sections', label: 'Secciones y orden', icon: ListOrdered },
-  { id: 'hero', label: 'Presentación', icon: LayoutTemplate },
-  { id: 'benefits', label: 'Beneficios', icon: Sparkles },
-  { id: 'links', label: 'Enlaces y destinos', icon: Link2 },
-  { id: 'featured', label: 'Destacados', icon: Star },
-  { id: 'abc', label: 'El ABC del pedido', icon: BookOpen },
-  { id: 'walkthrough', label: 'Personalizador', icon: Image },
-  { id: 'choices', label: 'Opciones de compra', icon: LayoutTemplate },
-  { id: 'extras', label: 'Otros servicios', icon: LayoutTemplate },
-  { id: 'faqs', label: 'Preguntas frecuentes', icon: BookOpen },
-  { id: 'guide', label: 'Guía completa', icon: BookOpen },
-  { id: 'seo', label: 'Buscadores y enlaces', icon: Search },
+  { id: 'sections', label: 'Secciones y orden', icon: ListOrdered, group: 'Portada' },
+  { id: 'hero', label: 'Presentación', icon: LayoutTemplate, group: 'Portada' },
+  { id: 'benefits', label: 'Beneficios', icon: Sparkles, group: 'Portada' },
+  { id: 'links', label: 'Enlaces y destinos', icon: Link2, group: 'Portada' },
+  { id: 'featured', label: 'Destacados', icon: Star, group: 'Portada' },
+  { id: 'abc', label: 'El ABC del pedido', icon: BookOpen, group: 'Guía y servicios' },
+  { id: 'walkthrough', label: 'Personalizador', icon: Image, group: 'Guía y servicios' },
+  { id: 'choices', label: 'Opciones de compra', icon: LayoutTemplate, group: 'Guía y servicios' },
+  { id: 'extras', label: 'Otros servicios', icon: LayoutTemplate, group: 'Guía y servicios' },
+  { id: 'faqs', label: 'Preguntas frecuentes', icon: BookOpen, group: 'Guía y servicios' },
+  { id: 'guide', label: 'Guía completa', icon: BookOpen, group: 'Guía y servicios' },
+  { id: 'seo', label: 'Buscadores y enlaces', icon: Search, group: 'Visibilidad' },
 ] as const;
+const SECTION_GROUPS = ['Portada', 'Guía y servicios', 'Visibilidad'].map((label) => ({
+  label,
+  items: TABS.filter((tab) => tab.group === label).map(({ id, label: name, icon }) => ({ value: id, label: name, icon })),
+}));
+const PAGE_HEADER = { className: 'mb-0', eyebrow: 'Contenido y ayuda', title: 'Contenido del inicio', icon: LayoutTemplate };
 type TabId = (typeof TABS)[number]['id'];
 type LinkAction = StorefrontContent['quickLinks'][number]['action'];
 type Copy = { title: string; description: string; label?: string };
@@ -91,14 +102,6 @@ const FIELD_LABELS: Record<string, string> = {
   guideDescription: 'Descripción SEO de la guía',
   socialImageUrl: 'Imagen para compartir',
 };
-const toDateTimeLocal = (value: string | null | undefined): string => {
-  if (!value) return '';
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return '';
-  const pad = (part: number) => String(part).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-};
-
 const CopyFields = ({
   value,
   onChange,
@@ -142,6 +145,7 @@ const HomeContentPage = () => {
   const tab: TabId = TABS.find((item) => item.id === requested)?.id ?? 'sections';
   const [saved, setSaved] = useState<StorefrontState | null>(null);
   const [draft, setDraft] = useState<StorefrontContent | null>(null);
+  const [savedContent, setSavedContent] = useState<string | null>(null);
   const [draftStatus, setDraftStatus] = useState<'DRAFT' | 'SCHEDULED' | null>(null);
   const [publishAt, setPublishAt] = useState('');
   const [savedPublishAt, setSavedPublishAt] = useState('');
@@ -155,13 +159,14 @@ const HomeContentPage = () => {
   const [error, setError] = useState<string | null>(null);
   const [issues, setIssues] = useState<string[]>([]);
   const [preview, setPreview] = useState(false);
+  const [scheduleValue, setScheduleValue] = useState<string | null>(null);
   const errorSummary = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!error) return;
     errorSummary.current?.scrollIntoView({ block: 'center' });
     errorSummary.current?.focus({ preventScroll: true });
   }, [error]);
-  const dirty = Boolean((draft && saved && JSON.stringify(draft) !== JSON.stringify(saved.content)) || publishAt !== savedPublishAt);
+  const dirty = Boolean((draft && savedContent && JSON.stringify(draft) !== savedContent) || publishAt !== savedPublishAt);
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
       dirty && !saving && currentLocation.pathname !== nextLocation.pathname,
@@ -178,24 +183,31 @@ const HomeContentPage = () => {
     ),
   );
 
+  const applyEditorState = useCallback(({ published, draft: storedDraft }: StorefrontAdminState) => {
+    const content = storedDraft?.content ?? published.content;
+    const scheduledAt = toDateTimeLocal(storedDraft?.publishAt);
+    setSaved(published);
+    setDraft(structuredClone(content));
+    setSavedContent(JSON.stringify(content));
+    setDraftStatus(storedDraft?.status ?? null);
+    setPublishAt(scheduledAt);
+    setSavedPublishAt(scheduledAt);
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     setIssues([]);
     try {
       const state = await storefrontApi.getAdmin();
-      setSaved(state.published);
-      setDraft(structuredClone(state.draft?.content ?? state.published.content));
-      setDraftStatus(state.draft?.status ?? null);
-      setPublishAt(toDateTimeLocal(state.draft?.publishAt));
-      setSavedPublishAt(toDateTimeLocal(state.draft?.publishAt));
+      applyEditorState(state);
       replace(state.published);
     } catch (cause) {
       setError(getApiErrorMessage(cause));
     } finally {
       setLoading(false);
     }
-  }, [replace]);
+  }, [applyEditorState, replace]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -213,7 +225,7 @@ const HomeContentPage = () => {
     });
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (!draft || !saved || saving) return;
+    if (!draft || !saved || saving || !dirty) return;
     const parsed = storefrontSchema.safeParse(draft);
     if (!parsed.success) {
       const first = String(parsed.error.issues[0]?.path[0]);
@@ -236,11 +248,7 @@ const HomeContentPage = () => {
         version: saved.version,
         publishAt: publishAt ? new Date(publishAt).toISOString() : null,
       });
-      setSaved(state.published);
-      setDraft(structuredClone(state.draft?.content ?? parsed.data));
-      setDraftStatus(state.draft?.status ?? null);
-      setPublishAt(toDateTimeLocal(state.draft?.publishAt));
-      setSavedPublishAt(toDateTimeLocal(state.draft?.publishAt));
+      applyEditorState(state);
       toast.success(publishAt ? 'Borrador guardado y publicación programada.' : 'Borrador guardado. Publícalo cuando lo hayas revisado.');
     } catch (cause) {
       setError(getApiErrorMessage(cause));
@@ -249,16 +257,12 @@ const HomeContentPage = () => {
     }
   };
   const publish = async () => {
-    if (!draft || !saved || saving || !dirty) return;
+    if (!draft || saving || dirty || !draftStatus) return;
     setSaving(true);
     setError(null);
     try {
       const state = await storefrontApi.publishDraft(crypto.randomUUID());
-      setSaved(state);
-      setDraft(structuredClone(state.content));
-      setDraftStatus(null);
-      setPublishAt('');
-      setSavedPublishAt('');
+      applyEditorState({ published: state, draft: null });
       replace(state);
       toast.success('Contenido publicado. La portada y la guía ya están actualizadas.');
     } catch (cause) {
@@ -272,11 +276,7 @@ const HomeContentPage = () => {
     setSaving(true);
     try {
       const state = await storefrontApi.discardDraft();
-      setSaved(state.published);
-      setDraft(structuredClone(state.published.content));
-      setDraftStatus(null);
-      setPublishAt('');
-      setSavedPublishAt('');
+      applyEditorState(state);
       replace(state.published);
       toast.success('Borrador descartado.');
     } catch (cause) { setError(getApiErrorMessage(cause)); }
@@ -293,11 +293,7 @@ const HomeContentPage = () => {
     setSaving(true);
     try {
       const state = await storefrontApi.rollback(entry.id, crypto.randomUUID());
-      setSaved(state);
-      setDraft(structuredClone(state.content));
-      setDraftStatus(null);
-      setPublishAt('');
-      setSavedPublishAt('');
+      applyEditorState({ published: state, draft: null });
       replace(state);
       toast.success('Versión restaurada y publicada.');
       await loadHistory();
@@ -333,8 +329,8 @@ const HomeContentPage = () => {
       dirty &&
       !(
         await confirm({
-          title: 'Recargar contenido publicado',
-          message: 'Se descartarán los cambios que todavía no has publicado.',
+          title: 'Recargar contenido guardado',
+          message: 'Se perderán los cambios que todavía no has guardado.',
           confirmLabel: 'Descartar y recargar',
         })
       ).confirmed
@@ -356,30 +352,31 @@ const HomeContentPage = () => {
       [next.hero.slides[index], next.hero.slides[target]] = [next.hero.slides[target], next.hero.slides[index]];
     });
 
-  if (loading) return <PageLoader />;
+  if (loading) return <div className="grid min-w-0 gap-3"><AdminPageHeader {...PAGE_HEADER} /><ModuleLoader /></div>;
   if (!draft || !saved)
     return (
-      <LoadError
-        title="No pudimos cargar el contenido del inicio"
-        message={error ?? 'Reintenta la consulta.'}
-        onRetry={() => void load()}
-      />
+      <div className="grid min-w-0 gap-3">
+        <AdminPageHeader {...PAGE_HEADER} />
+        <LoadError title="No pudimos cargar el contenido del inicio" message={error ?? 'Reintenta la consulta.'} onRetry={() => void load()} />
+      </div>
     );
 
+  const statusLabel = dirty ? 'Cambios sin guardar'
+    : draftStatus === 'SCHEDULED' ? 'Publicación programada'
+      : draftStatus === 'DRAFT' ? 'Borrador guardado' : 'Contenido publicado';
+
   return (
-    <div className="min-w-0">
-      <PageHeader
-        eyebrow="Contenido y ayuda"
-        title="Contenido del inicio"
-        icon={LayoutTemplate}
-        description="Presenta tu pastelería, orienta al cliente y mantén la guía de compra al día."
+    <div className="grid min-w-0 gap-3 sm:gap-4">
+      <AdminPageHeader
+        {...PAGE_HEADER}
         action={
           <>
             <Button
               type="button"
               variant="outline"
+              size="sm"
               onClick={() => setPreview(true)}
-              leftIcon={<Eye className="size-4" />}
+              leftIcon={<Eye aria-hidden="true" className="size-4" />}
             >
               Vista previa
             </Button>
@@ -387,32 +384,49 @@ const HomeContentPage = () => {
               component={Link}
               to={ROUTES.home}
               variant="outline"
-              leftIcon={<Globe className="size-4" />}
+              size="sm"
+              leftIcon={<Globe aria-hidden="true" className="size-4" />}
             >
               Ver inicio
             </Button>
           </>
         }
+        toolbar={
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+            <div role="status" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <Badge variant={dirty ? 'warning' : draftStatus ? 'brand' : 'neutral'}>{statusLabel}</Badge>
+              <span className="text-xs text-ink-muted">Versión {saved.version}</span>
+              {draftStatus === 'SCHEDULED' && savedPublishAt && (
+                <span className="text-xs text-ink-muted">
+                  {new Date(savedPublishAt).toLocaleString('es-PE', { dateStyle: 'medium', timeStyle: 'short' })}
+                </span>
+              )}
+              {!draftStatus && saved.updatedAt && (
+                <time dateTime={saved.updatedAt} className="hidden text-xs text-ink-muted min-[600px]:inline">
+                  Publicado el {new Date(saved.updatedAt).toLocaleString('es-PE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Lima' })}
+                </time>
+              )}
+            </div>
+            <Dropdown
+              trigger={<><MoreHorizontal aria-hidden="true" className="size-4" /><span className="sr-only min-[480px]:not-sr-only min-[480px]:ml-1.5">Más acciones</span></>}
+              align="right"
+              className="[&>button]:min-w-11 [&>button]:px-3"
+              disabled={saving}
+              items={[
+                { label: 'Programar publicación', icon: CalendarClock, onClick: () => setScheduleValue(publishAt) },
+                { label: 'Historial', icon: History, onClick: () => { setHistoryOpen(true); void loadHistory(); } },
+                { label: 'Recargar', icon: RefreshCw, onClick: () => void reload() },
+                { label: 'Exportar JSON', icon: Download, onClick: exportContent },
+                { label: 'Importar JSON', icon: Upload, onClick: () => importInput.current?.click() },
+                ...(draftStatus ? [{ label: 'Descartar borrador', icon: Trash2, danger: true, onClick: () => void discard() }] : []),
+              ]}
+            />
+            <input ref={importInput} type="file" accept="application/json,.json" className="hidden" onChange={(event) => void importContent(event)} />
+          </div>
+        }
       />
-      <div className="mb-6 flex flex-col justify-between gap-3 rounded-card border border-line bg-white p-5 sm:flex-row sm:items-center">
-        <div>
-          <p className="text-sm font-semibold text-ink">{dirty ? 'Tienes cambios sin publicar' : 'Contenido publicado'}</p>
-          <p className="mt-1 text-xs leading-6 text-ink-muted">
-            {saved.updatedAt ? `Última actualización: ${new Intl.DateTimeFormat('es-PE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Lima' }).format(new Date(saved.updatedAt))}` : 'Contenido inicial listo para personalizar'}{' '}· Versión {saved.version}
-          </p>
-          {draftStatus && <p className="mt-1 text-xs font-semibold text-accent-700">{draftStatus === 'SCHEDULED' ? `Publicación programada${publishAt ? ` para ${new Date(publishAt).toLocaleString('es-PE')}` : ''}` : 'Borrador guardado en el servidor'}</p>}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="ghost" onClick={() => void reload()} disabled={saving} leftIcon={<RefreshCw className="size-4" />}>Recargar</Button>
-          <Button type="button" variant="ghost" onClick={() => void discard()} disabled={saving || !draftStatus} leftIcon={<Trash2 className="size-4" />}>Descartar borrador</Button>
-          <Button type="button" variant="ghost" onClick={() => { setHistoryOpen(true); void loadHistory(); }} disabled={saving} leftIcon={<History className="size-4" />}>Historial</Button>
-          <Button type="button" variant="ghost" onClick={exportContent} disabled={saving} leftIcon={<Download className="size-4" />}>Exportar</Button>
-          <Button type="button" variant="ghost" onClick={() => importInput.current?.click()} disabled={saving} leftIcon={<Upload className="size-4" />}>Importar</Button>
-          <input ref={importInput} type="file" accept="application/json,.json" className="hidden" onChange={(event) => void importContent(event)} />
-        </div>
-      </div>
       {error && (
-        <div className="mb-6 outline-none" ref={errorSummary} tabIndex={-1}>
+        <div className="outline-none" ref={errorSummary} tabIndex={-1}>
           <Alert variant="danger" title={error}>
             {issues.length > 0 && (
               <ul className="mt-2 list-inside list-disc text-sm">
@@ -424,40 +438,29 @@ const HomeContentPage = () => {
           </Alert>
         </div>
       )}
-      <div className="grid items-start gap-6 lg:grid-cols-[230px_minmax(0,1fr)]">
-        <nav
-          aria-label="Editar contenido"
-          className="flex flex-wrap gap-2 rounded-card border border-line bg-white p-3 lg:sticky lg:top-5 lg:flex-col"
-        >
-          {TABS.map(({ id, label, icon: Icon }) => (
-            <button
-              type="button"
-              key={id}
-              aria-pressed={tab === id}
-              onClick={() => setParams({ tab: id }, { replace: true })}
-              className={cn(
-                'flex min-h-11 items-center gap-3 rounded-card px-3 py-2 text-left text-sm transition-colors',
-                tab === id
-                  ? 'bg-brand-700 font-semibold text-white'
-                  : 'text-ink-muted hover:bg-brand-50 hover:text-brand-800',
-              )}
-            >
-              <Icon className="size-4 shrink-0" aria-hidden="true" />
-              {label}
-            </button>
-          ))}
-        </nav>
-        <form id="home-content-form" onSubmit={(event) => void save(event)} className="min-w-0">
-          <fieldset disabled={saving} className="min-w-0 space-y-6">
+      <ResponsiveSectionNav
+        variant="sidebar"
+        navigationLabel="Editar contenido"
+        label="Sección del contenido"
+        value={tab}
+        groups={SECTION_GROUPS}
+        onChange={(value) => {
+          if (value === tab) return;
+          setParams({ tab: value }, { replace: true });
+          window.scrollTo({ top: 0, behavior: 'instant' });
+        }}
+      >
+        <form id="home-content-form" onSubmit={(event) => void save(event)} className="@container min-w-0">
+          <fieldset disabled={saving} className="min-w-0 space-y-4">
             {tab === 'sections' && (
               <FormSection
                 title="Secciones de la portada"
-                description="Ordena los bloques con las flechas. Puedes ocultarlos y conservar sus textos para volver a mostrarlos después."
+                description="Usa las flechas para ordenar los bloques y el interruptor para mostrar cada uno."
                 icon={ListOrdered}
+                density="compact"
               >
-                <p className="mb-5 text-xs leading-6 text-ink-muted">
-                  La presentación principal siempre aparece primero. La guía de compra conserva su
-                  propia URL pública, aunque ocultes un bloque del inicio.
+                <p className="mb-4 text-xs leading-relaxed text-ink-muted">
+                  La presentación siempre va primero. La guía de compra conserva su enlace si ocultas un bloque.
                 </p>
                 <div className="space-y-4">
                   {draft.sections.map((section, i) => (
@@ -538,7 +541,7 @@ const HomeContentPage = () => {
               </FormSection>
             )}
             {tab === 'hero' && (
-              <FormSection
+              <FormSection density="compact"
                 title="Presentación principal"
                 description="Explica qué ofreces y ayuda al cliente a elegir su primer paso."
                 icon={LayoutTemplate}
@@ -556,7 +559,7 @@ const HomeContentPage = () => {
                     }
                   />
                   <Input
-                    label="Título principal (H1)"
+                    label="Título de la promoción"
                     value={draft.hero.title}
                     maxLength={130}
                     required
@@ -686,7 +689,7 @@ const HomeContentPage = () => {
               </FormSection>
             )}
             {tab === 'benefits' && (
-              <FormSection title="Beneficios de la portada" description="Edita los tres mensajes de valor que aparecen bajo el carrusel." icon={Sparkles}>
+              <FormSection density="compact" title="Beneficios de la portada" description="Edita los tres mensajes de valor que aparecen bajo el carrusel." icon={Sparkles}>
                 <FormStack>
                   {draft.benefits.map((benefit, i) => (
                     <article key={i} className="space-y-4 rounded-card border border-line bg-surface-muted/40 p-4">
@@ -702,7 +705,7 @@ const HomeContentPage = () => {
               </FormSection>
             )}
             {tab === 'links' && (
-              <FormSection title="Enlaces y destinos" description="Los destinos se eligen de una lista segura de rutas internas y WhatsApp." icon={Link2}>
+              <FormSection density="compact" title="Enlaces y destinos" description="Los destinos se eligen de una lista segura de rutas internas y WhatsApp." icon={Link2}>
                 <FormStack>
                   {draft.quickLinks.map((item, i) => (
                     <article key={item.id} className="space-y-4 rounded-card border border-line bg-surface-muted/40 p-4">
@@ -716,7 +719,7 @@ const HomeContentPage = () => {
               </FormSection>
             )}
             {tab === 'featured' && (
-              <FormSection title="Productos destacados" description="Selecciona hasta 12 productos publicados. Se mostrarán en el orden elegido; si no eliges ninguno se usan los más vendidos." icon={Star}>
+              <FormSection density="compact" title="Productos destacados" description="Selecciona hasta 12 productos publicados. Se mostrarán en el orden elegido; si no eliges ninguno se usan los más vendidos." icon={Star}>
                 <FormStack>
                   <div className="grid gap-3 sm:grid-cols-2">
                     {products.map((product) => {
@@ -731,7 +734,7 @@ const HomeContentPage = () => {
             )}
             {tab === 'abc' &&
               draft.abc.map((step, i) => (
-                <FormSection key={i} title={`${['A', 'B', 'C'][i]}. ${step.title}`}>
+                <FormSection density="compact" key={i} title={`${['A', 'B', 'C'][i]}. ${step.title}`}>
                   <CopyFields
                     value={step}
                     onChange={(patch) =>
@@ -744,7 +747,7 @@ const HomeContentPage = () => {
               ))}
             {tab === 'walkthrough' &&
               draft.walkthrough.map((step, i) => (
-                <FormSection
+                <FormSection density="compact"
                   key={i}
                   title={`0${i + 1}. ${step.title}`}
                   description="Utiliza una captura clara del personalizador. El texto alternativo describe su contenido."
@@ -787,7 +790,7 @@ const HomeContentPage = () => {
               ))}
             {(tab === 'choices' || tab === 'extras') &&
               draft[tab].map((item, i) => (
-                <FormSection
+                <FormSection density="compact"
                   key={i}
                   title={item.title}
                   description={
@@ -800,6 +803,7 @@ const HomeContentPage = () => {
                       : ['Destino: cajas mensuales', 'Destino: experiencias QR'][i]
                   }
                 >
+                  {(item.action ?? (tab === 'choices' ? ['catalog', 'custom', 'business'][i] : ['plans', 'experiences'][i])) === 'custom' && <CustomCakeImageSettings />}
                   <CopyFields
                     value={item}
                     onChange={(patch) =>
@@ -818,7 +822,7 @@ const HomeContentPage = () => {
                 </FormSection>
               ))}
             {tab === 'faqs' && (
-              <FormSection
+              <FormSection density="compact"
                 title="Preguntas frecuentes"
                 description="Se comparten entre el inicio y la guía. Mantén las respuestas alineadas con tus condiciones reales de compra."
                 icon={BookOpen}
@@ -888,7 +892,7 @@ const HomeContentPage = () => {
             )}
             {tab === 'guide' && (
               <>
-                <FormSection
+                <FormSection density="compact"
                   title="Guía de compra"
                   description="Disponible sin iniciar sesión en /como-hacer-tu-pedido. Puedes agregar un enlace a un video propio, si lo tienes."
                 >
@@ -930,7 +934,7 @@ const HomeContentPage = () => {
                   </FormStack>
                 </FormSection>
                 {draft.guide.steps.map((step, i) => (
-                  <FormSection key={i} title={`Paso ${i + 1}`}>
+                  <FormSection density="compact" key={i} title={`Paso ${i + 1}`}>
                     <FormStack>
                       <CopyFields
                         value={step}
@@ -968,7 +972,7 @@ const HomeContentPage = () => {
             )}
             {tab === 'seo' && (
               <>
-                <FormSection
+                <FormSection density="compact"
                   title="Buscadores y enlaces compartidos"
                   description="Escribe títulos y descripciones útiles. Evita repetir palabras clave o prometer cobertura que no ofreces."
                   icon={Search}
@@ -1045,18 +1049,42 @@ const HomeContentPage = () => {
               </>
             )}
           </fieldset>
-          <div className="sticky bottom-4 z-10 mt-6 flex flex-col justify-between gap-4 rounded-card border border-line bg-white/95 p-4 shadow-e2 backdrop-blur sm:flex-row sm:items-center">
-            <div className="flex flex-col gap-2">
-              <p className="text-xs leading-6 text-ink-muted">{dirty ? 'Guarda el borrador y publícalo cuando lo hayas revisado.' : 'La portada está al día. Puedes revisar la vista previa.'}</p>
-              <label className="flex items-center gap-2 text-xs text-ink-muted"><CalendarClock className="size-4" />Programar publicación <input type="datetime-local" value={publishAt} onChange={(event) => setPublishAt(event.target.value)} className="rounded border border-line px-2 py-1 text-xs text-ink" /></label>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={!dirty} isLoading={saving} leftIcon={<Save className="size-4 shrink-0" />}>Guardar borrador</Button>
-              <Button type="button" disabled={!dirty || !draftStatus} isLoading={saving} onClick={() => void publish()} leftIcon={<Globe className="size-4 shrink-0" />}>Publicar ahora</Button>
-            </div>
+          <div
+            role="group"
+            aria-label="Acciones de publicación"
+            className={cn(
+              'z-10 mt-4 grid min-w-0 grid-cols-2 gap-2 rounded-card border border-line bg-surface p-2.5 sm:flex sm:justify-end',
+              (dirty || draftStatus || saving) && 'sticky bottom-[max(0.5rem,env(safe-area-inset-bottom))] shadow-e2',
+            )}
+          >
+            <Button type="submit" size="sm" variant={dirty ? 'primary' : 'outline'} disabled={!dirty} isLoading={saving} sx={{ minHeight: 44, whiteSpace: 'normal' }} leftIcon={<Save aria-hidden="true" className="size-4 shrink-0" />}>Guardar borrador</Button>
+            <Button type="button" size="sm" variant={!dirty && draftStatus ? 'primary' : 'outline'} disabled={dirty || !draftStatus || saving} onClick={() => void publish()} sx={{ minHeight: 44, whiteSpace: 'normal' }}>Publicar ahora</Button>
           </div>
         </form>
-      </div>
+      </ResponsiveSectionNav>
+      <Modal
+        isOpen={scheduleValue !== null}
+        onClose={() => setScheduleValue(null)}
+        title="Programar publicación"
+        description="La fecha se aplica al guardar el borrador."
+        icon={CalendarClock}
+        maxWidth="sm"
+        density="compact"
+        actions={
+          <>
+            <Button type="button" variant="outline" onClick={() => setScheduleValue(null)}>Cancelar</Button>
+            <Button type="button" onClick={() => { setPublishAt(scheduleValue ?? ''); setScheduleValue(null); }}>Aplicar fecha</Button>
+          </>
+        }
+      >
+        <Input
+          label="Fecha y hora de publicación"
+          type="datetime-local"
+          value={scheduleValue ?? ''}
+          hint="Deja el campo vacío para publicar manualmente."
+          onChange={(event) => setScheduleValue(event.target.value)}
+        />
+      </Modal>
       <Modal
         isOpen={preview}
         onClose={() => setPreview(false)}
@@ -1074,7 +1102,7 @@ const HomeContentPage = () => {
         </div>
       </Modal>
       <Modal isOpen={historyOpen} onClose={() => setHistoryOpen(false)} title="Historial de publicaciones" description="Cada restauración crea una nueva versión auditada." maxWidth="lg">
-        {historyLoading ? <PageLoader /> : history.length === 0 ? <p className="text-sm text-ink-muted">Todavía no hay publicaciones registradas.</p> : (
+        {historyLoading ? <TableLoader /> : history.length === 0 ? <p className="text-sm text-ink-muted">Todavía no hay publicaciones registradas.</p> : (
           <div className="space-y-3">
             {history.map((entry) => (
               <article key={entry.id} className="flex flex-col gap-3 rounded-card border border-line p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -1090,7 +1118,7 @@ const HomeContentPage = () => {
         onClose={() => {
           if (blocker.state === 'blocked') blocker.reset();
         }}
-        title="Tienes cambios sin publicar"
+        title="Tienes cambios sin guardar"
         actions={
           <>
             <Button
@@ -1108,13 +1136,13 @@ const HomeContentPage = () => {
                 if (blocker.state === 'blocked') blocker.proceed();
               }}
             >
-              Salir sin publicar
+              Salir sin guardar
             </Button>
           </>
         }
       >
         <p className="text-sm leading-7 text-ink-muted">
-          Publica los cambios antes de salir si quieres que aparezcan en la web.
+          Guarda el borrador para continuar editándolo más adelante.
         </p>
       </Modal>
     </div>

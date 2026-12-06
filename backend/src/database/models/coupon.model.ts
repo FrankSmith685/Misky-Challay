@@ -92,7 +92,10 @@ Coupon.init(
     sequelize,
     modelName: 'Coupon',
     tableName: 'coupons',
-    indexes: [{ name: 'uq_coupons_code', unique: true, fields: ['code'] }],
+    indexes: [
+      { name: 'uq_coupons_code', unique: true, fields: ['code'] },
+      { name: 'idx_coupons_campaign_window', fields: ['is_active', 'valid_from', 'valid_until'] },
+    ],
   },
 );
 

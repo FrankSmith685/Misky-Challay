@@ -4,6 +4,7 @@ import { ApiError } from '@shared/errors/ApiError';
 import { created, noContent, ok } from '@shared/http/ApiResponse';
 import { asyncHandler } from '@shared/utils/asyncHandler';
 import { mediaService, resolveMediaFile } from './media.service';
+import { isMediaVariantWidth, mediaVariant } from './mediaVariants';
 import { audit } from '@shared/utils/audit';
 
 export const mediaController = {
@@ -17,6 +18,17 @@ export const mediaController = {
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     return res.sendFile(filePath);
   }),
+  variant: asyncHandler(async (req: Request, res: Response) => {
+    const { filename, width } = req.params;
+    if (!isMediaVariantWidth(width)) throw ApiError.notFound('Tamaño de imagen no disponible');
+    const source = resolveMediaFile(filename);
+    const result = await mediaVariant(source, Number(width)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') throw ApiError.notFound('Imagen no encontrada');
+      throw error;
+    });
+    res.setHeader('Cache-Control', result.cacheable ? 'public, max-age=31536000, immutable' : 'no-store');
+    return res.sendFile(result.file, { dotfiles: 'allow' });
+  }),
   list: asyncHandler(async (req: Request, res: Response) =>
     ok(res, await mediaService.list(
       typeof req.query.category === 'string' ? req.query.category : undefined,
@@ -26,7 +38,7 @@ export const mediaController = {
   upload: asyncHandler(async (req: Request, res: Response) => {
     const asset = await mediaService.upload({ ...req.body, createdBy: req.user?.sub ?? null });
     await audit(req, { action: 'media.upload', entity: 'media_assets', entityId: asset.id, after: asset });
-    return created(res, asset, 'Imagen optimizada y guardada');
+    return created(res, asset, 'Imagen guardada');
   }),
   importFromUrl: asyncHandler(async (req: Request, res: Response) => {
     const asset = await mediaService.importFromUrl({ ...req.body, createdBy: req.user?.sub ?? null });

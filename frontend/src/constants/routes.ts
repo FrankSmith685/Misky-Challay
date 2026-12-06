@@ -7,12 +7,21 @@ export const ROUTES = {
   adminHomeContent: '/admin/contenido-inicio',
   customCake: '/crea-tu-torta',
   specialCake: '/tortas/diseno-especial',
-  menuMode: (mode: 'STANDARD' | 'CUSTOM' | 'SEMI_CUSTOM' | 'ADVANCED') => mode === 'STANDARD' ? '/menu?modo=STANDARD' : mode === 'ADVANCED' ? '/empresas' : '/crea-tu-torta',
+  menuMode: (mode: 'STANDARD' | 'CUSTOM' | 'SEMI_CUSTOM' | 'ADVANCED') =>
+    mode === 'STANDARD'
+      ? '/menu?modo=STANDARD'
+      : mode === 'ADVANCED'
+        ? '/empresas'
+        : '/crea-tu-torta',
   product: (slug = ':slug') => `/menu/${slug}`,
   builder: '/arma-tu-bowl',
   cake: (slug = ':slug') => `/tortas/${slug}`,
   cakePreview: (token = ':token') => `/vista-3d/${token}`,
   cakeAr: '/experiencia-ar',
+  digitalExperiences: '/experiencias-digitales',
+  navidadCard: '/experiencias/navidad',
+  navidadCardQr: '/experiencias/navidad-qr/imagen',
+  fabianCommunion: '/experiencias/primera-comunion/fabian.html',
   experienceDemo: '/experiencias/renzo',
   experienceDemoQr: '/experiencias/renzo-qr',
   designRequests: '/cuenta/disenos',
@@ -40,8 +49,10 @@ export const ROUTES = {
 
   cart: '/carrito',
   checkout: '/checkout',
+  culqiCheckout: '/checkout/culqi',
   checkoutSuccess: '/checkout/confirmacion',
-  /** Solo desarrollo: reemplaza a la pagina de Stripe mientras no haya claves. */
+  guestOrderDetail: (orderNumber = ':orderNumber') => `/checkout/pedido/${orderNumber}`,
+  /** Solo desarrollo: reemplaza a la pasarela mientras no haya claves reales. */
   paymentSimulator: '/checkout/simulador',
 
   account: '/cuenta',
@@ -87,4 +98,7 @@ export const ROUTES = {
   adminAudit: '/admin/bitacora',
   adminBusiness: '/admin/configuracion-negocio',
   adminDesign: '/admin/sistema-diseno',
+  adminNotifications: '/admin/notificaciones',
 } as const;
+
+export const COOKIE_PREFERENCES_ID = 'preferencias-de-cookies';

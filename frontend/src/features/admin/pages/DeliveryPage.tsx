@@ -1,14 +1,18 @@
 import { useSearchParams } from 'react-router-dom';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bike, CircleCheckBig, Clock3, Download, PackageCheck, Phone, RefreshCw, UserRoundCheck, WifiOff } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Bike, Car, CircleCheckBig, ClipboardList, Clock3, Download, PackageCheck, Phone, RefreshCw, TriangleAlert, UserRoundCheck, WifiOff } from 'lucide-react';
 import toast from '@components/mui/MuiToast';
 import { Card } from '@components/ui/Card';
+import { FormSection } from '@components/ui/FormSection';
 import { Input } from '@components/ui/Input';
 import { Button } from '@components/ui/Button';
+import { ResponsiveSectionNav } from '@components/ui/ResponsiveSectionNav';
 import { Select, SelectOption } from '@components/ui/Select';
+import { Tooltip } from '@components/ui/Tooltip';
 import { useConfirm } from '@components/ui/ConfirmDialog';
-import { PageLoader } from '@components/common/PageLoader';
-import { PageHeader } from '@components/common/PageHeader';
+import { ModuleLoader } from '@components/common/PageLoader';
+import { AdminHeaderRefreshButton } from '@features/admin/components/AdminHeaderControls';
+import { AdminPageHeader } from '@features/admin/components/AdminPageHeader';
 import { EmptyState } from '@components/common/EmptyState';
 import { LoadError } from '@components/common/LoadError';
 import { api, getApiErrorMessage } from '@services/api/client';
@@ -34,6 +38,7 @@ const NEXT_STEP: Partial<Record<DeliveryStatus, { status: DeliveryStatus; label:
   PICKED_UP: { status: 'ON_ROUTE', label: 'Voy en camino' },
   ON_ROUTE: { status: 'DELIVERED', label: 'Entregado' },
 };
+type DeliverySection = 'pending' | 'active' | 'failed' | 'fleet';
 
 /** Tablero y flota viajan juntos: los dos tienen que refrescarse al mismo ritmo. */
 interface DeliveryBoard {
@@ -73,6 +78,8 @@ const driverLabel = (driver: Driver): string => {
  * toque de esta pantalla son parte de que funcione, no un detalle visual.
  */
 const DeliveryPage = () => {
+  const [section, setSection] = useState<DeliverySection | null>(null);
+  const [fleetOpened, setFleetOpened] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [recipients, setRecipients] = useState<Record<number, string>>({});
   /** Asignacion en vuelo, para que el desplegable no muestre a quien NO se asigno. */
@@ -84,11 +91,11 @@ const DeliveryPage = () => {
   } = useActiveBranch({ allowAll: isSuperAdmin });
   const [params] = useSearchParams();
   const linkedDelivery = Number(params.get('reparto'));
-  const appliedDelivery = useRef<number>();
   const confirm = useConfirm();
 
   const canAssign = can(PERM.DELIVERY_ASSIGN);
   const canOperate = can(PERM.DELIVERY_OPERATE);
+  const isFieldDriver = canOperate && !canAssign;
 
   const fetcher = useCallback(
     async (signal: AbortSignal): Promise<DeliveryBoard> => {
@@ -107,11 +114,18 @@ const DeliveryPage = () => {
   );
   const { data, error, isLoading, lastSuccessAt, isStale, refresh } =
     usePolling<DeliveryBoard>(fetcher, 6000);
+  const deliveries = data?.deliveries;
+  const linkedStatus = deliveries?.find((row) => row.id === linkedDelivery)?.status;
+  const linkedSection = linkedStatus === 'FAILED' ? 'failed'
+    : linkedStatus === 'PENDING' && !isFieldDriver ? 'pending'
+      : linkedStatus ? 'active' : null;
 
   useEffect(() => {
-    if (!linkedDelivery || appliedDelivery.current === linkedDelivery || !data?.deliveries.some((row) => row.id === linkedDelivery)) return;
-    appliedDelivery.current = linkedDelivery; document.getElementById(`delivery-${linkedDelivery}`)?.scrollIntoView({ block: 'center' });
-  }, [linkedDelivery, data]);
+    if (!linkedDelivery || !linkedSection) return;
+    setSection(linkedSection);
+    const timer = window.setTimeout(() => document.getElementById(`delivery-${linkedDelivery}`)?.scrollIntoView({ block: 'center' }), 100);
+    return () => clearTimeout(timer);
+  }, [linkedDelivery, linkedSection]);
 
   // Con el sondeo caido nadie provoca renders: sin este reloj la banda diria
   // "hace 3 s" indefinidamente, que es peor que no decir nada.
@@ -223,25 +237,53 @@ const DeliveryPage = () => {
     });
   };
 
-  if ((isLoading && !data) || isLoadingBranches) return <PageLoader />;
+  if ((isLoading && !data) || isLoadingBranches) return <ModuleLoader />;
 
-  const deliveries = data?.deliveries ?? [];
-  const activeDeliveries = deliveries.filter((delivery) => delivery.status !== 'FAILED');
-  const failedDeliveries = deliveries.filter((delivery) => delivery.status === 'FAILED');
+  const rows = deliveries ?? [];
+  const pending = rows.filter((delivery) => delivery.status === 'PENDING');
+  const active = rows.filter((delivery) => delivery.status !== 'PENDING' && delivery.status !== 'FAILED');
+  const failed = rows.filter((delivery) => delivery.status === 'FAILED');
   const drivers = data?.drivers ?? [];
-  const activeBranchName = branchId === null && isSuperAdmin ? 'Todas las sucursales' : branches.find((branch) => branch.id === branchId)?.name ?? null;
-  const waitingAssignment = activeDeliveries.filter((delivery) => delivery.status === 'PENDING').length;
-  const assigned = activeDeliveries.filter((delivery) => delivery.status === 'ASSIGNED').length;
-  const readyForPickup = activeDeliveries.filter(
-    (delivery) => delivery.status === 'ASSIGNED' && delivery.order?.status === 'READY',
-  ).length;
-  const onTheRoad = activeDeliveries.filter(
-    (delivery) => delivery.status === 'PICKED_UP' || delivery.status === 'ON_ROUTE',
-  ).length;
-  const overdue = activeDeliveries.filter((delivery) => delivery.order?.scheduledAt && new Date(delivery.order.scheduledAt).getTime() < now && delivery.status !== 'DELIVERED').length;
+  const branchNames = new Map(branches.map((branch) => [branch.id, branch.name]));
+  const activeBranchName = branchId === null && isSuperAdmin ? 'Todas las sucursales' : branchNames.get(branchId ?? 0);
+  const currentSection = (section === 'fleet' && !canAssign) || (section === 'pending' && isFieldDriver)
+    ? 'active'
+    : section ?? (isFieldDriver ? 'active' : 'pending');
+  const selectSection = (next: DeliverySection) => {
+    if (next === 'fleet') setFleetOpened(true);
+    setSection(next);
+  };
+
+  const nowAtLastRefresh = Math.max(now, lastSuccessAt ?? 0);
+  const assigned = active.filter((delivery) => delivery.status === 'ASSIGNED').length;
+  const readyForPickup = active.filter((delivery) => delivery.status === 'ASSIGNED' && delivery.order?.status === 'READY').length;
+  const onTheRoad = active.filter((delivery) => ['PICKED_UP', 'ON_ROUTE'].includes(delivery.status)).length;
+  const overdue = rows.filter((delivery) => delivery.order?.scheduledAt
+    && new Date(delivery.order.scheduledAt).getTime() < nowAtLastRefresh
+    && delivery.status !== 'FAILED' && delivery.status !== 'DELIVERED').length;
+  const sections = [
+    {
+      label: 'Operación',
+      items: [
+        ...(!isFieldDriver ? [{
+          value: 'pending', label: 'Por asignar', icon: ClipboardList,
+          status: pending.length ? { label: String(pending.length), variant: 'warning' as const } : undefined,
+        }] : []),
+        {
+          value: 'active', label: 'En reparto', icon: Bike,
+          status: active.length ? { label: String(active.length), variant: 'brand' as const } : undefined,
+        },
+        {
+          value: 'failed', label: 'Entregas fallidas', icon: TriangleAlert,
+          status: failed.length ? { label: String(failed.length), variant: 'danger' as const } : undefined,
+        },
+      ],
+    },
+    ...(canAssign ? [{ label: 'Configuración', items: [{ value: 'fleet', label: 'Flota y cupos', icon: Car }] }] : []),
+  ];
 
   const freshnessLabel = (() => {
-    if (lastSuccessAt === null) return 'todavía sin datos de esta cocina';
+    if (lastSuccessAt === null) return 'todavía sin datos de reparto';
     const seconds = Math.max(0, Math.round((now - lastSuccessAt) / 1000));
     return seconds < 90
       ? `datos de hace ${seconds} s`
@@ -249,247 +291,334 @@ const DeliveryPage = () => {
   })();
   const exportDeliveries = () => {
     const escape = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
-    const lines = [['Pedido', 'Sucursal', 'Estado', 'Cliente', 'Fecha programada', 'Repartidor', 'Motivo de fallo', 'Cobro pendiente'], ...deliveries.map((delivery) => [delivery.order?.orderNumber ?? delivery.id, branches.find((branch) => branch.id === delivery.branchId)?.name ?? delivery.branchId, delivery.status, delivery.order?.contactName, delivery.order?.scheduledAt, delivery.driver?.fullName, delivery.failureReason, delivery.cashDue ?? ''])];
-    const blob = new Blob([`\uFEFF${lines.map((line) => line.map(escape).join(',')).join('\n')}\n`], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = `reparto-${new Date().toISOString().slice(0, 10)}.csv`; link.click(); URL.revokeObjectURL(url);
+    const lines = [
+      ['Pedido', 'Sucursal', 'Estado', 'Cliente', 'Fecha programada', 'Repartidor', 'Motivo de fallo', 'Cobro pendiente'],
+      ...rows.map((delivery) => [
+        delivery.order?.orderNumber ?? delivery.id, branchNames.get(delivery.branchId) ?? delivery.branchId,
+        delivery.status, delivery.order?.contactName, delivery.order?.scheduledAt, delivery.driver?.fullName,
+        delivery.failureReason, delivery.cashDue ?? '',
+      ]),
+    ];
+    const blob = new Blob([`\uFEFF${lines.map((line) => line.map(escape).join(',')).join('\n')}`], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `reparto-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const renderDeliveryCard = (delivery: DeliveryRow) => {
+    const next = NEXT_STEP[delivery.status];
+    const order = delivery.order;
+    const orderNumber = order?.orderNumber ?? `Reparto #${delivery.id}`;
+    const isPending = delivery.status === 'PENDING';
+    const isBusy = busyId === delivery.id;
+    const isWaitingForKitchen = next?.status === 'PICKED_UP' && order?.status !== 'READY';
+    const selectedDriverId = pendingDriver[delivery.id] ?? delivery.driver?.id ?? '';
+    const branchDrivers = drivers.filter((driver) => driver.branchId === delivery.branchId);
+    const requiresCar = order?.deliveryVehicleType === 'CAR';
+    const compatibleDrivers = branchDrivers.filter((driver) => !requiresCar || driver.vehicleType === 'CAR');
+    const hasAvailableDriver = compatibleDrivers.some((driver) => driver.status !== 'OFFLINE');
+    const assignmentHint = branchDrivers.length === 0
+      ? 'Registra un repartidor para esta sucursal en Flota y cupos.'
+      : compatibleDrivers.length === 0
+        ? 'Este pedido requiere un repartidor con auto.'
+        : !hasAvailableDriver ? 'Los repartidores compatibles están fuera de turno.' : undefined;
+
+    const assignment = canAssign ? (
+      <Select
+        id={`driver-${delivery.id}`}
+        label={isPending ? 'Asignar repartidor' : 'Repartidor'}
+        value={selectedDriverId}
+        disabled={isBusy || !hasAvailableDriver}
+        hint={assignmentHint}
+        wrapValue
+        slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
+        onChange={(event) => {
+          const driverId = Number(event.target.value);
+          if (!driverId || driverId === delivery.driver?.id) return;
+          void handleAssign(delivery, driverId, compatibleDrivers);
+        }}
+      >
+        <SelectOption value="" disabled>{hasAvailableDriver ? 'Elige un repartidor' : 'Sin repartidores disponibles'}</SelectOption>
+        {delivery.driver && !branchDrivers.some((driver) => driver.id === delivery.driver?.id) && (
+          <SelectOption value={delivery.driver.id} disabled>{delivery.driver.fullName} · fuera de la flota</SelectOption>
+        )}
+        {branchDrivers.map((driver) => (
+          <SelectOption key={driver.id} value={driver.id} disabled={driver.status === 'OFFLINE' || (requiresCar && driver.vehicleType !== 'CAR')}>
+            {driverLabel(driver)}{driver.vehicleType === 'CAR' ? ' · Auto' : requiresCar ? ' · No compatible' : ''}
+          </SelectOption>
+        ))}
+      </Select>
+    ) : !isFieldDriver && delivery.driver ? (
+      <p className="text-sm text-ink-muted">Repartidor <strong className="text-ink">{delivery.driver.fullName}</strong></p>
+    ) : null;
+
+    return (
+      <Card
+        id={`delivery-${delivery.id}`}
+        key={delivery.id}
+        shadow="none"
+        className={cn('grid min-w-0 gap-3 p-3.5', linkedDelivery === delivery.id && 'border-brand-400 ring-2 ring-brand-200')}
+      >
+        <div className="grid min-w-0 gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+            <h3 className="min-w-0 text-base font-extrabold wrap-anywhere">{orderNumber}</h3>
+            <DeliveryStatusBadge status={delivery.status} />
+          </div>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 text-sm">
+            <p className="min-w-0 wrap-anywhere text-ink-muted">{order?.contactName ?? 'Sin contacto'}</p>
+            <strong className="whitespace-nowrap tabular-nums text-brand-800">{formatCurrency(order?.grandTotal ?? 0)}</strong>
+          </div>
+          {(order?.status || branchId === null) && (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              {order?.status && <OrderStatusBadge status={order.status} />}
+              {branchId === null && <span className="text-xs wrap-anywhere text-ink-muted">{branchNames.get(delivery.branchId) ?? `Sucursal ${delivery.branchId}`}</span>}
+            </div>
+          )}
+        </div>
+
+        {requiresCar && (
+          <div className="rounded-field border border-brand-100 bg-brand-50 px-3 py-2 text-xs text-brand-800">
+            <p className="flex items-center gap-2 font-bold"><Car aria-hidden="true" className="size-4 shrink-0" />Entrega en auto obligatoria</p>
+            {order?.deliveryHandlingInstructions && <p className="mt-1 wrap-anywhere">{order.deliveryHandlingInstructions}</p>}
+          </div>
+        )}
+        {isPending && assignment}
+
+        <div className={cn('grid min-w-0 gap-2', isPending && 'border-t border-line pt-3')}>
+          <DeliveryDestination address={order?.addressSnapshotJson ?? null} notes={order?.notes} className="wrap-anywhere" />
+          {order?.contactPhone ? (
+            <Button
+              component="a"
+              href={`tel:${order.contactPhone}`}
+              size="sm"
+              variant="outline"
+              className="justify-self-start"
+              leftIcon={<Phone aria-hidden="true" className="size-4" />}
+              sx={{ minHeight: 44 }}
+            >
+              {order.contactPhone}
+            </Button>
+          ) : <p className="text-xs text-ink-muted">Sin teléfono</p>}
+        </div>
+
+        {delivery.cashDue !== null && delivery.cashDue !== undefined && (
+          <p className="flex flex-wrap justify-between gap-x-2 gap-y-1 rounded-field border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-bold text-amber-900">
+            <span>Cobrar contra entrega</span>
+            <span className="whitespace-nowrap tabular-nums">{formatCurrency(delivery.cashDue)}</span>
+          </p>
+        )}
+        {isWaitingForKitchen && (
+          <p className="rounded-field border border-accent-200 bg-accent-50 px-3 py-2 text-xs font-medium text-accent-800">
+            El retiro se habilita cuando Cocina marque el pedido como listo.
+          </p>
+        )}
+        {!isPending && assignment}
+        {canOperate && delivery.status === 'ON_ROUTE' && (
+          <Input
+            required
+            label="Nombre de quien recibe (o adjunta foto de entrega)"
+            value={recipients[delivery.id] ?? ''}
+            maxLength={120}
+            onChange={(event) => setRecipients((current) => ({ ...current, [delivery.id]: event.target.value }))}
+          />
+        )}
+        {canOperate && !isPending && (
+          <div className="grid gap-2">
+            {next && (
+              <Button size="lg" isLoading={isBusy} disabled={isBusy || isWaitingForKitchen} onClick={() => void handleAdvance(delivery, next)}>
+                {isWaitingForKitchen ? 'Esperando a Cocina' : next.label}
+              </Button>
+            )}
+            <Button variant="outline" disabled={isBusy} onClick={() => void handleFailure(delivery)}>No se pudo entregar</Button>
+          </div>
+        )}
+        {!isPending && <DeliveryEvidence deliveryId={delivery.id} status={delivery.status} evidence={delivery.evidence} canUpload={canOperate} onSaved={refresh} />}
+      </Card>
+    );
+  };
+
+  const orderGrid = (list: DeliveryRow[]) => (
+    <div className="grid min-w-0 items-start gap-3 @min-[600px]:grid-cols-2 @min-[910px]:grid-cols-3">
+      {list.map(renderDeliveryCard)}
+    </div>
+  );
+  const renderSection = () => {
+    switch (currentSection) {
+      case 'pending':
+        return (
+          <FormSection title="Pendientes de asignar" icon={ClipboardList} density="compact" headingLevel={2} className="p-3.5 [&>[data-ui-form-section-header]]:mb-3">
+            {pending.length ? orderGrid(pending) : (
+              <div className="grid gap-3 rounded-card border border-line bg-surface-muted p-3">
+                <p className="text-sm text-ink-muted">No hay pedidos pendientes de asignar.</p>
+                {active.length > 0 && <Button size="sm" variant="outline" className="justify-self-start" onClick={() => selectSection('active')}>Ver pedidos en reparto</Button>}
+              </div>
+            )}
+          </FormSection>
+        );
+      case 'active':
+        return (
+          <FormSection title="En reparto" icon={Bike} density="compact" headingLevel={2}>
+            {active.length ? orderGrid(active) : <p className="text-sm text-ink-muted">{isFieldDriver ? 'No tienes entregas asignadas en esta sucursal.' : 'No hay pedidos asignados ni en camino.'}</p>}
+          </FormSection>
+        );
+      case 'failed':
+        return (
+          <FormSection title="Entregas fallidas" icon={TriangleAlert} density="compact" headingLevel={2}>
+            {failed.length ? (
+              <div className="grid min-w-0 items-start gap-3 @min-[600px]:grid-cols-2 @min-[910px]:grid-cols-3">
+                {failed.map((delivery) => (
+                  <Card
+                    id={`delivery-${delivery.id}`}
+                    key={delivery.id}
+                    shadow="none"
+                    className={cn('grid min-w-0 gap-3 border-red-200 p-3.5', linkedDelivery === delivery.id && 'ring-2 ring-brand-200')}
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                      <h3 className="min-w-0 text-base font-extrabold wrap-anywhere">{delivery.order?.orderNumber ?? `Reparto #${delivery.id}`}</h3>
+                      <DeliveryStatusBadge status={delivery.status} />
+                    </div>
+                    <p className="text-sm wrap-anywhere text-ink-muted">
+                      {delivery.order?.contactName ?? 'Sin contacto'}
+                      {delivery.order?.scheduledAt && ` · ${new Date(delivery.order.scheduledAt).toLocaleString('es-PE', { timeZone: 'America/Lima', dateStyle: 'medium', timeStyle: 'short' })}`}
+                    </p>
+                    <p className="rounded-field bg-red-50 p-3 text-sm wrap-anywhere text-red-800">{delivery.failureReason ?? 'Sin motivo registrado'}</p>
+                    {canAssign && (
+                      <Button
+                        isLoading={busyId === delivery.id}
+                        onClick={() => void run(delivery.id, async () => {
+                          await adminApi.retryDelivery(delivery.id, 'Reprogramada desde Reparto');
+                          toast.success('Entrega reprogramada. Ahora está pendiente de asignar.');
+                        })}
+                      >
+                        Reprogramar entrega
+                      </Button>
+                    )}
+                  </Card>
+                ))}
+              </div>
+            ) : <p className="text-sm text-ink-muted">No hay entregas fallidas en este alcance.</p>}
+          </FormSection>
+        );
+      case 'fleet':
+        return !branchId ? (
+          <FormSection title="Flota y cupos" icon={Car} density="compact" headingLevel={2}>
+            <p className="text-sm text-ink-muted">Selecciona una sucursal para gestionar sus repartidores, vehículos y cupos por horario.</p>
+          </FormSection>
+        ) : null;
+    }
   };
 
   return (
-    <div>
-      <PageHeader
+    <div className="grid min-w-0 gap-4">
+      <AdminPageHeader
+        className="mb-0"
         eyebrow="Última milla"
         title="Reparto"
-        description={
-          canAssign
-            ? 'Asigna repartidores y sigue cada entrega desde que el pedido se confirma.'
-            : 'Tus entregas de esta cocina, con la dirección y el teléfono de cada cliente.'
-        }
         icon={Bike}
-        action={
-          <div className="flex flex-wrap items-center gap-2"><BranchSelector value={branchId} branches={branches} onChange={setBranchId} allowAll={isSuperAdmin} onSelectAll={setGlobalScope} hasError={Boolean(branchesError)} /><Button size="sm" variant="outline" leftIcon={<Download className="size-4" />} disabled={!deliveries.length} onClick={exportDeliveries}>Exportar</Button></div>
+        scope={
+          <BranchSelector
+            fullWidth
+            value={branchId}
+            branches={branches}
+            onChange={setBranchId}
+            allowAll={isSuperAdmin}
+            onSelectAll={setGlobalScope}
+            hasError={Boolean(branchesError)}
+          />
         }
+        action={(
+          <div className="flex gap-2">
+            <AdminHeaderRefreshButton
+              label="Actualizar tablero"
+              disabled={Boolean(branchesError) || (!branchId && !isSuperAdmin)}
+              onClick={refresh}
+            />
+            <Tooltip content="Exportar CSV">
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label="Exportar CSV"
+                disabled={!rows.length || Boolean(branchesError)}
+                onClick={exportDeliveries}
+                sx={{ minWidth: 48, height: 48 }}
+              >
+                <Download aria-hidden="true" className="size-4" />
+                <span className="ml-2 hidden min-[420px]:inline">Exportar CSV</span>
+              </Button>
+            </Tooltip>
+          </div>
+        )}
       />
 
-      <OperationFlowGuide stage="delivery" branchName={activeBranchName} />
-      {data && canAssign && branchId && <CarTransportSettings key={branchId} branchId={branchId} drivers={data.drivers} onFleetSaved={() => void refresh()} />}
-
-      {data && (
-        <OperationsMetricStrip
-          className="mb-5"
-          metrics={[
-            { label: 'Sin asignar', value: waitingAssignment, icon: Clock3, tone: waitingAssignment > 0 ? 'accent' : 'neutral' },
-            { label: 'Asignados', value: assigned, icon: UserRoundCheck, tone: 'brand' },
-            { label: 'Listos para recoger', value: readyForPickup, icon: PackageCheck },
-            { label: 'En traslado', value: onTheRoad, icon: CircleCheckBig },
-            { label: 'Atrasadas', value: overdue, icon: Clock3, tone: overdue > 0 ? 'danger' : 'neutral' },
-          ]}
-          ariaLabel="Carga actual de reparto"
-        />
-      )}
-
-      {branchesError && (
-        <LoadError
-          title="No pudimos cargar las cocinas"
-          message={branchesError}
-          onRetry={() => void reloadBranches()}
-          className="mb-5"
-        />
-      )}
-
-      {/* Banda persistente: en la calle el fallo de red no se ve, y un tablero
-          congelado se lee exactamente igual que uno al dia. */}
-      {error && data && (
+      {error && data && !branchesError && (
         <div
           role="status"
-          className={cn(
-            'mb-5 flex flex-col gap-3 rounded-card border px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between',
-            isStale
-              ? 'border-red-200 bg-red-50 text-red-700'
-              : 'border-accent-200 bg-accent-50 text-accent-700',
-          )}
+          className={cn('flex flex-wrap items-center justify-between gap-2 rounded-card border px-4 py-3 text-sm', isStale ? 'border-red-200 bg-red-50 text-red-700' : 'border-accent-300 bg-accent-50 text-accent-700')}
         >
           <p className="flex items-start gap-2 font-medium">
-            <WifiOff className="mt-0.5 size-4 shrink-0" />
-            {isStale ? 'Sin conexión' : 'No pudimos actualizar'} · {freshnessLabel}. Lo que ves aquí
-            puede haber cambiado.
+            <WifiOff aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+            <span>{isStale ? 'Sin conexión' : 'No pudimos actualizar'} · {freshnessLabel}. Lo que ves aquí puede haber cambiado.</span>
           </p>
-          <Button
-            variant="outline"
-            className="shrink-0"
-            leftIcon={<RefreshCw className="size-4" />}
-            onClick={refresh}
-          >
-            Reintentar
-          </Button>
+          <Button size="sm" variant="outline" leftIcon={<RefreshCw aria-hidden="true" className="size-4" />} onClick={refresh}>Reintentar</Button>
         </div>
       )}
 
-      {!canAssign && !canOperate && (
-        <p className="mb-5 rounded-card border border-line bg-surface-muted px-4 py-3 text-sm text-ink-muted">
-          Estás viendo el reparto en modo consulta: asignar repartidores y registrar entregas
-          necesita permisos de operación.
-        </p>
-      )}
-
-      {error && !data ? (
-        <LoadError message={error} onRetry={refresh} />
-      ) : deliveries.length === 0 ? (
-        <EmptyState
-          icon={Bike}
-          title={canAssign ? 'No hay repartos activos' : 'No tienes repartos asignados'}
-          description={
-            canAssign
-              ? 'Cuando se confirme un pedido para esta cocina, aparecerá aquí para asignar repartidor.'
-              : 'Cuando el despachador te asigne una entrega, aparecerá aquí con la dirección y el teléfono del cliente.'
-          }
-        />
-      ) : (
-        <>
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {activeDeliveries.map((delivery) => {
-            const next = NEXT_STEP[delivery.status];
-            const order = delivery.order;
-            const address = order?.addressSnapshotJson ?? null;
-            const isBusy = busyId === delivery.id;
-            const isWaitingForKitchen = next?.status === 'PICKED_UP' && order?.status !== 'READY';
-            // La seleccion en vuelo manda sobre lo que dice el servidor: es lo que
-            // el usuario acaba de elegir y todavia esta viajando.
-            const selectedDriverId = pendingDriver[delivery.id] ?? delivery.driver?.id ?? '';
-            const isDriverListed =
-              !delivery.driver || drivers.some((driver) => driver.id === delivery.driver?.id);
-            const compatibleDrivers = drivers.filter((driver) => driver.branchId === delivery.branchId && (order?.deliveryVehicleType !== 'CAR' || driver.vehicleType === 'CAR'));
-            const hasAvailableDriver = compatibleDrivers.some((driver) => driver.status !== 'OFFLINE');
-            const assignmentHint = drivers.length === 0
-              ? 'Primero registra un repartidor para esta sucursal desde el aviso superior.'
-              : compatibleDrivers.length === 0
-                ? 'Este pedido requiere auto. Configura el vehículo de un repartidor en Entrega en auto.'
-                : !hasAvailableDriver
-                  ? 'Los repartidores compatibles están fuera de turno.'
-                  : undefined;
-
-            return (
-              <Card id={`delivery-${delivery.id}`} key={delivery.id} className="flex flex-col gap-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="font-semibold text-ink">{order?.orderNumber ?? `Reparto #${delivery.id}`}</p>
-                    {order?.status && (
-                      <div className="mt-1">
-                        <OrderStatusBadge status={order.status} />
-                      </div>
-                    )}
-                  </div>
-                  <DeliveryStatusBadge status={delivery.status} />
+      <ResponsiveSectionNav
+        variant="sidebar"
+        label="Sección de reparto"
+        navigationLabel="Secciones de reparto"
+        value={currentSection}
+        groups={sections}
+        showStatusInOptions
+        onChange={(value) => selectSection(value as DeliverySection)}
+      >
+        <div className="@container grid min-w-0 gap-4">
+          {branchesError ? (
+            <LoadError title="No pudimos cargar las sucursales" message={branchesError} onRetry={() => void reloadBranches()} />
+          ) : !branchId && !isSuperAdmin ? (
+            <EmptyState icon={Bike} title="Sin sucursal seleccionada" description="Elige una sucursal para consultar sus entregas." />
+          ) : error && !data ? (
+            <LoadError title="No pudimos cargar el tablero de reparto" message={error} onRetry={refresh} />
+          ) : (
+            <>
+              {renderSection()}
+              {fleetOpened && canAssign && branchId && data && (
+                <div hidden={currentSection !== 'fleet'}>
+                  <CarTransportSettings key={branchId} branchId={branchId} drivers={drivers} onFleetSaved={refresh} />
                 </div>
+              )}
+              {currentSection !== 'fleet' && data && (
+                <FormSection title="Actividad de reparto" icon={Clock3} density="compact" headingLevel={2}>
+                  <OperationsMetricStrip
+                    className="flex-wrap overflow-visible pb-0"
+                    metrics={[
+                      { label: 'Sin asignar', value: pending.length, tone: pending.length ? 'accent' : 'neutral' },
+                      { label: 'Asignados', value: assigned, icon: UserRoundCheck, tone: 'brand' },
+                      { label: 'Listos para recoger', value: readyForPickup, icon: PackageCheck },
+                      { label: 'En traslado', value: onTheRoad, icon: CircleCheckBig },
+                      { label: 'Atrasados', value: overdue, tone: overdue ? 'danger' : 'neutral' },
+                    ]}
+                    ariaLabel="Carga actual de reparto"
+                  />
+                </FormSection>
+              )}
+            </>
+          )}
 
-                <DeliveryDestination address={address} notes={order?.notes} />
-                {order?.deliveryVehicleType === 'CAR' && <div className="rounded-field border border-brand-100 bg-brand-50 p-3 text-sm"><strong className="text-brand-800">Entrega en auto obligatoria</strong><p className="mt-1 text-xs leading-5 text-ink-muted">{order.deliveryHandlingInstructions}</p></div>}
-
-                <p className="text-sm text-ink-muted">
-                  {order?.contactName ?? 'Sin contacto'} · {formatCurrency(order?.grandTotal ?? 0)}
-                </p>
-
-                {delivery.cashDue !== null && delivery.cashDue !== undefined && <p className="rounded-field border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-bold text-amber-900">Cobrar contra entrega: {formatCurrency(delivery.cashDue)}</p>}
-                <div className="flex flex-wrap gap-2">
-                  {order?.contactPhone ? (
-                    <Button
-                      component="a"
-                      href={`tel:${order.contactPhone}`}
-                      variant="outline"
-                      leftIcon={<Phone className="size-4" />}
-                    >
-                      {order.contactPhone}
-                    </Button>
-                  ) : (
-                    <span className="self-center text-sm text-ink-muted">Sin teléfono</span>
-                  )}
-                </div>
-
-                {isWaitingForKitchen && (
-                  <p className="rounded-field border border-accent-200 bg-accent-50 px-3 py-2 text-xs font-medium text-accent-800">
-                    Esperando a Cocina. Puedes dejar el repartidor asignado, pero el retiro se habilita cuando el pedido este listo.
-                  </p>
-                )}
-
-                {canAssign ? (
-                  <Select
-                    id={`driver-${delivery.id}`}
-                    label={delivery.driver ? 'Repartidor (cambiar)' : 'Asignar repartidor'}
-                    value={selectedDriverId}
-                    disabled={isBusy || !hasAvailableDriver}
-                    hint={assignmentHint}
-                    slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
-                    onChange={(event) => {
-                      const driverId = Number(event.target.value);
-                      if (!driverId || driverId === delivery.driver?.id) return;
-                      void handleAssign(delivery, driverId, drivers);
-                    }}
-                  >
-                    <SelectOption value="" disabled>{hasAvailableDriver ? 'Elige un repartidor' : 'Sin repartidores disponibles'}</SelectOption>
-                    {/* El asignado puede no estar en la flota activa (se dio de baja
-                        a mitad de ruta): sin esta opcion el desplegable saldria vacio. */}
-                    {!isDriverListed && delivery.driver && (
-                      <SelectOption value={delivery.driver.id}>
-                        {delivery.driver.fullName} · fuera de la flota
-                      </SelectOption>
-                    )}
-                    {drivers.map((driver) => (
-                      // OFFLINE es lo unico que el servidor rechaza. Deshabilitar
-                      // tambien a los ocupados era mas restrictivo que el backend y
-                      // dejaba repartos sin asignar en plena hora punta.
-                      <SelectOption
-                        key={driver.id}
-                        value={driver.id}
-                        disabled={driver.status === 'OFFLINE' || (order?.deliveryVehicleType === 'CAR' && driver.vehicleType !== 'CAR')}
-                      >
-                        {driverLabel(driver)}{driver.vehicleType === 'CAR' ? ' · Auto' : order?.deliveryVehicleType === 'CAR' ? ' · No compatible' : ''}
-                      </SelectOption>
-                    ))}
-                  </Select>
-                ) : (
-                  <p className="text-sm text-ink">
-                    {delivery.driver ? (
-                      <>Repartidor: <strong>{delivery.driver.fullName}</strong></>
-                    ) : (
-                      <span className="text-ink-muted">Sin repartidor asignado</span>
-                    )}
-                  </p>
-                )}
-
-                {canOperate && delivery.status === 'ON_ROUTE' && <Input required label="Nombre de quien recibe (o adjunta foto de entrega)" value={recipients[delivery.id] ?? ''} maxLength={120} onChange={(event) => setRecipients((current) => ({ ...current, [delivery.id]: event.target.value }))} />}
-                {canOperate && (next || delivery.status !== 'PENDING') && (
-                  <div className="mt-auto grid gap-2 pt-1">
-                    {next && (
-                      // Se pulsa en la calle, con el móvil en una mano: 48 px.
-                      <Button
-                        size="lg"
-                        className="w-full"
-                        isLoading={isBusy}
-                        disabled={isBusy || isWaitingForKitchen}
-                        onClick={() => void handleAdvance(delivery, next)}
-                      >
-                        {isWaitingForKitchen ? 'Esperando a cocina' : next.label}
-                      </Button>
-                    )}
-                    {delivery.status !== 'PENDING' && (
-                      <Button
-                        variant="outline"
-                        className="w-full"
-                        disabled={isBusy}
-                        onClick={() => void handleFailure(delivery)}
-                      >
-                        No se pudo entregar
-                      </Button>
-                    )}
-                  </div>
-                )}
-                {delivery.status !== 'PENDING' && <DeliveryEvidence deliveryId={delivery.id} status={delivery.status} evidence={delivery.evidence} canUpload={canOperate} onSaved={() => void refresh()} />}
-              </Card>
-            );
-          })}
+          {!canAssign && !canOperate && (
+            <p className="rounded-card border border-line bg-surface p-3 text-sm text-ink-muted">Tu acceso a Reparto es de consulta.</p>
+          )}
+          <details className="rounded-card border border-line bg-surface">
+            <summary className="cursor-pointer px-4 py-3 text-sm font-bold">Guía de entregas</summary>
+            <div className="border-t border-line p-3">
+              <OperationFlowGuide stage="delivery" branchName={activeBranchName} className="mb-0" />
+            </div>
+          </details>
         </div>
-        {failedDeliveries.length > 0 && <section className="mt-6 space-y-3" aria-labelledby="failed-deliveries-title"><div><h2 id="failed-deliveries-title" className="text-lg font-black text-ink">Entregas fallidas</h2><p className="mt-1 text-sm text-ink-muted">Revisa el motivo y reprograma la entrega después de contactar al cliente.</p></div><div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{failedDeliveries.map((delivery) => <Card key={delivery.id} className="border-red-200 bg-red-50/40"><div className="flex items-start justify-between gap-2"><div><p className="font-semibold text-ink">{delivery.order?.orderNumber ?? `Reparto #${delivery.id}`}</p><p className="mt-1 text-xs text-ink-muted">{delivery.order?.contactName ?? ''} · {delivery.order?.scheduledAt ? new Date(delivery.order.scheduledAt).toLocaleString('es-PE', { timeZone: 'America/Lima', dateStyle: 'medium', timeStyle: 'short' }) : 'Sin fecha'}</p></div><DeliveryStatusBadge status={delivery.status} /></div><p className="mt-3 rounded-field border border-red-200 bg-white p-3 text-sm text-red-800"><strong>Motivo:</strong> {delivery.failureReason ?? 'Sin motivo registrado'}</p>{canAssign && <Button className="mt-3 w-full" disabled={busyId === delivery.id} isLoading={busyId === delivery.id} onClick={() => void run(delivery.id, async () => { await adminApi.retryDelivery(delivery.id, 'Reprogramada desde Reparto'); toast.success('Entrega reprogramada'); })}>Reprogramar entrega</Button>}</Card>)}</div></section>}
-        </>
-      )}
+      </ResponsiveSectionNav>
     </div>
   );
 };

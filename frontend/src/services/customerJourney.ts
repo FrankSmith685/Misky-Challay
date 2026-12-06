@@ -26,9 +26,10 @@ export interface CustomerCare {
   productInstructionsJson: Record<string, string>;
 }
 export interface JourneyData {
+  status: string;
   cases: CustomerCase[];
   care: { content: string; products: Array<{ name: string; instructions: string }> };
-  gift?: { token: string; recipientName: string; hidePrices: boolean; message?: string };
+  gift?: { token?: string; recipientName: string; hidePrices: boolean; message?: string };
 }
 const unwrap = <T>(result: { data: { data: T } }) => result.data.data;
 export const subscriptionTermsApi = {

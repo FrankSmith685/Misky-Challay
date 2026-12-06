@@ -6,7 +6,8 @@ import { EmptyState } from '@components/common/EmptyState';
 import { useAppDispatch, useAppSelector } from '@app/hooks';
 import { resetFilters } from '../catalogSlice';
 import type { RequestStatus } from '@/types/api';
-import type { Allergen, Product } from '../types';
+import type { Product } from '../types';
+import { isCakeConfigurator } from '../pastry';
 import { ProductCard } from './ProductCard';
 import { ProductGridSkeleton } from './ProductCardSkeleton';
 
@@ -18,8 +19,6 @@ interface CatalogResultsProps {
   error: string | null;
   /** Vuelve a pedir el menú tras un fallo de red. */
   onRetry: () => void;
-  /** Alérgenos declarados en el perfil: la tarjeta avisa cuando el plato los lleva. */
-  allergenAlerts?: Allergen[];
 }
 
 /** Resultados con ordenamiento local, estados accionables y grilla consistente. */
@@ -28,7 +27,6 @@ export const CatalogResults = ({
   status,
   error,
   onRetry,
-  allergenAlerts,
 }: CatalogResultsProps) => {
   const dispatch = useAppDispatch();
   const onlyFavorites = useAppSelector((state) => state.catalog.filters.onlyFavorites);
@@ -37,7 +35,7 @@ export const CatalogResults = ({
     const rows = [...products];
     if (sort === 'price') return rows.sort((a, b) => displayPrice(a) - displayPrice(b));
     return rows.sort((a, b) => {
-      const builderFirst = Number(b.type === 'CUSTOMIZABLE') - Number(a.type === 'CUSTOMIZABLE');
+      const builderFirst = Number(isCakeConfigurator(b)) - Number(isCakeConfigurator(a));
       return builderFirst || Number(b.isFeatured) - Number(a.isFeatured);
     });
   }, [products, sort]);
@@ -96,10 +94,10 @@ export const CatalogResults = ({
         </div>
       </div>
       <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3 xl:gap-6">
-        {sortedProducts.map((product) => <ProductCard key={product.id} product={product} allergenAlerts={allergenAlerts} />)}
+        {sortedProducts.map((product) => <ProductCard key={product.id} product={product} />)}
       </div>
     </>
   );
 };
 
-const displayPrice = (product: Product) => product.type === 'CUSTOMIZABLE' ? product.priceFrom : product.defaultVariantPrice || product.priceFrom;
+const displayPrice = (product: Product) => isCakeConfigurator(product) ? product.priceFrom : product.defaultVariantPrice || product.priceFrom;

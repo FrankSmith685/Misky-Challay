@@ -1,6 +1,6 @@
 import { col, fn, Op, type WhereOptions } from 'sequelize';
 import {
-  Allergen,
+
   CakeProductProfile,
   BranchProductAvailability,
   Category,
@@ -17,6 +17,9 @@ import {
 import { ORDER_STATUS } from '@config/constants';
 import { PRODUCT_STATUS, type ProductFamily, type PreparationMode } from '@database/models/product.model';
 import { ApiError } from '@shared/errors/ApiError';
+import { profileFor } from './productProfiles';
+import { customerDetailsFor } from './customerDetails';
+import { assortmentFor } from './productChoices';
 
 export interface CatalogFilters {
   branchId?: number;
@@ -24,7 +27,6 @@ export interface CatalogFilters {
   categoryId?: number;
   search?: string;
   dietaryTags?: string[];
-  excludeAllergens?: string[];
   featured?: boolean;
   sort?: 'BEST_SELLERS' | 'RECOMMENDED';
   /** Canal de publicación. Sin filtro se conserva el catálogo para operaciones internas. */
@@ -37,6 +39,7 @@ export interface ProductListItem {
   slug: string;
   description: string | null;
   type: string;
+  catalogOptionsManaged: boolean;
   family: ProductFamily;
   preparationMode: PreparationMode;
   minLeadHours: number;
@@ -51,7 +54,7 @@ export interface ProductListItem {
   defaultVariantName: string | null;
   defaultVariantPrice: number;
   dietaryTags: string[];
-  allergens: string[];
+
   isAvailable: boolean;
   cakeSaleMode: 'STANDARD' | 'SEMI_CUSTOM' | 'ADVANCED';
   /** Unidades vendidas en pedidos confirmados; solo se usa para ordenar la portada. */
@@ -63,7 +66,7 @@ const pickDefaultVariant = (variants: ProductVariant[]): ProductVariant | undefi
 
 const includeForProduct = () => [
   { model: CakeProductProfile, as: 'cakeProfile', required: true, where: { isActive: true } },
-  { model: Category, as: 'category', required: true, where: { isActive: true }, attributes: ['id', 'name', 'imageUrl'] },
+  { model: Category, as: 'category', required: true, where: { isActive: true }, attributes: ['id', 'name', 'slug', 'imageUrl'] },
   {
     model: ProductVariant,
     as: 'variants',
@@ -72,7 +75,7 @@ const includeForProduct = () => [
     include: [],
   },
   { model: DietaryTag, as: 'dietaryTags', through: { attributes: [] }, required: false },
-  { model: Allergen, as: 'allergens', through: { attributes: [] }, required: false },
+
 ];
 
 /** Comprueba las presentaciones preparadas en lote, descontando las reservas. */
@@ -85,18 +88,22 @@ const readyStockAvailability = async (products: Product[], branchId?: number) =>
   const itemIds = [...new Set(recipes.flatMap((recipe) => (recipe.items ?? []).map((line) => line.inventoryItemId)))];
   const stocks = itemIds.length ? await BranchInventory.findAll({ where: { branchId, inventoryItemId: { [Op.in]: itemIds } }, include: [{ model: InventoryItem, as: 'item', where: { isActive: true, itemType: 'FINISHED_PRODUCT' }, required: true }] }) : [];
   const available = new Map(stocks.map((stock) => [stock.inventoryItemId, stock.available]));
-  for (const product of ready) result.set(product.id, (product.variants ?? []).some((variant) => {
+  for (const product of ready) result.set(product.id, (await Promise.all((product.variants ?? []).map(async (variant) => {
+    if (product.type === 'CUSTOMIZABLE') {
+      const assortment = await assortmentFor(product.id, variant.id, branchId);
+      if (assortment) return assortment.available;
+    }
     const recipe = recipes.find((entry) => entry.variantId === variant.id);
     return Boolean(recipe?.items?.length && recipe.items.every((line) => (available.get(line.inventoryItemId) ?? 0)
       >= Number(line.quantity) * (1 + Number(line.wastePercent) / 100) / Math.max(1, Number(recipe.yieldQuantity))));
-  }));
+  }))).some(Boolean));
   return result;
 };
 
 export const catalogService = {
   async listCategories() {
     const profiles = await CakeProductProfile.findAll({ where: { isActive: true, saleMode: { [Op.ne]: 'ADVANCED' } }, attributes: ['productId'] });
-    const products = await Product.findAll({ where: { id: { [Op.in]: profiles.map((profile) => profile.productId) }, status: PRODUCT_STATUS.ACTIVE, allergensReviewedAt: { [Op.ne]: null } }, attributes: ['categoryId'] });
+    const products = await Product.findAll({ where: { id: { [Op.in]: profiles.map((profile) => profile.productId) }, status: PRODUCT_STATUS.ACTIVE }, attributes: ['categoryId'] });
     const categoryIds = [...new Set(products.map((product) => product.categoryId))];
     const relevantIds = new Set(categoryIds);
     let pendingParentIds = categoryIds;
@@ -123,10 +130,6 @@ export const catalogService = {
     });
   },
 
-  async listAllergens() {
-    return Allergen.findAll({ order: [['name', 'ASC']] });
-  },
-
   async listDietaryTags() {
     return DietaryTag.findAll({ order: [['name', 'ASC']] });
   },
@@ -136,7 +139,7 @@ export const catalogService = {
    * RN-005: si se envia branchId, se ocultan los productos que esa cocina no puede preparar.
    */
   async listProducts(filters: CatalogFilters): Promise<ProductListItem[]> {
-    const where: WhereOptions = { status: PRODUCT_STATUS.ACTIVE, allergensReviewedAt: { [Op.ne]: null } };
+    const where: WhereOptions = { status: PRODUCT_STATUS.ACTIVE };
 
     if (filters.categoryId) Object.assign(where, { categoryId: filters.categoryId });
     if (filters.productIds?.length) Object.assign(where, { id: { [Op.in]: filters.productIds } });
@@ -207,7 +210,7 @@ export const catalogService = {
       const variants = product.variants ?? [];
       const variant = pickDefaultVariant(variants);
       const tags = (product.get('dietaryTags') as DietaryTag[] | undefined) ?? [];
-      const allergens = (product.get('allergens') as Allergen[] | undefined) ?? [];
+
       const category = product.get('category') as { imageUrl: string | null; name?: string } | undefined;
 
       return {
@@ -216,11 +219,15 @@ export const catalogService = {
         slug: product.slug,
         description: product.description,
         type: product.type,
+        catalogOptionsManaged: Boolean(product.catalogOptionsManaged),
         family: product.family,
+      productProfile: profileFor(product),
+      linkedProductId: product.linkedProductId,
         preparationMode: product.preparationMode,
         minLeadHours: (product.get('cakeProfile') as CakeProductProfile).minLeadHours,
         categoryId: product.categoryId,
         categoryName: category?.name ?? null,
+        categorySlug: (product.get('category') as { slug?: string } | undefined)?.slug ?? null,
         imageUrl: product.imageUrl,
         categoryImageUrl: category?.imageUrl ?? null,
         isFeatured: product.isFeatured,
@@ -231,7 +238,7 @@ export const catalogService = {
         defaultVariantName: variant?.name ?? null,
         defaultVariantPrice: variant ? Number(variant.basePrice) : 0,
         dietaryTags: tags.map((tag) => tag.code),
-        allergens: allergens.map((allergen) => allergen.code),
+
         isAvailable: !unavailableIds.has(product.id) && readyAvailability.get(product.id) !== false,
         cakeSaleMode: (product.get('cakeProfile') as CakeProductProfile).saleMode,
         salesCount: salesByProduct.get(product.id) ?? 0,
@@ -245,11 +252,6 @@ export const catalogService = {
       if (filters.dietaryTags?.length) {
         const hasAll = filters.dietaryTags.every((tag) => item.dietaryTags.includes(tag));
         if (!hasAll) return false;
-      }
-
-      if (filters.excludeAllergens?.length) {
-        const hasForbidden = filters.excludeAllergens.some((code) => item.allergens.includes(code));
-        if (hasForbidden) return false;
       }
 
       return true;
@@ -270,11 +272,9 @@ export const catalogService = {
 
     return filtered;
   },
-
-  /** Ficha completa: variantes, alergenos y etiquetas. */
   async getProductBySlug(slug: string, branchId?: number) {
     const product = await Product.findOne({
-      where: { slug, status: PRODUCT_STATUS.ACTIVE, allergensReviewedAt: { [Op.ne]: null } },
+      where: { slug, status: PRODUCT_STATUS.ACTIVE },
       include: includeForProduct(),
     });
 
@@ -290,10 +290,11 @@ export const catalogService = {
 
     const variants = product.variants ?? [];
     const tags = (product.get('dietaryTags') as DietaryTag[] | undefined) ?? [];
-    const allergens = (product.get('allergens') as Allergen[] | undefined) ?? [];
+
     const category = product.get('category') as { imageUrl: string | null } | undefined;
     const readyAvailability = await readyStockAvailability([product], branchId);
     isAvailable = isAvailable && readyAvailability.get(product.id) !== false;
+    const linked = product.linkedProductId ? await Product.findOne({ where: { id: product.linkedProductId, status: PRODUCT_STATUS.ACTIVE }, include: [{ model: CakeProductProfile, as: 'cakeProfile', required: true, where: { isActive: true } }] }) : null;
 
     return {
       id: product.id,
@@ -301,10 +302,16 @@ export const catalogService = {
       slug: product.slug,
       description: product.description,
       type: product.type,
+      catalogOptionsManaged: Boolean(product.catalogOptionsManaged),
+      customerDetailsJson: customerDetailsFor(product),
       family: product.family,
+      productProfile: profileFor(product),
+      linkedProductId: product.linkedProductId,
+      relatedProduct: linked ? { id: linked.id, name: linked.name, slug: linked.slug, family: linked.family } : null,
       preparationMode: product.preparationMode,
       minLeadHours: (product.get('cakeProfile') as CakeProductProfile).minLeadHours,
       categoryId: product.categoryId,
+      categorySlug: (product.get('category') as { slug?: string } | undefined)?.slug ?? null,
       imageUrl: product.imageUrl,
       categoryImageUrl: category?.imageUrl ?? null,
       isAvailable,
@@ -314,16 +321,14 @@ export const catalogService = {
         name: variant.name,
         sku: variant.sku,
         basePrice: Number(variant.basePrice),
-        servingSize: variant.servingSize === null ? null : Number(variant.servingSize),
+        servingSize: variant.servingSize === null ? (product.family === 'CAKE' ? null : 1) : Number(variant.servingSize),
         servingUnit: variant.servingUnit,
+        saleFormat: variant.saleFormat,
+        presentationJson: variant.presentationJson,
         isDefault: variant.isDefault,
       })),
       dietaryTags: tags.map((tag) => ({ code: tag.code, name: tag.name })),
-      allergens: allergens.map((allergen) => ({
-        code: allergen.code,
-        name: allergen.name,
-        warning: allergen.warning,
-      })),
+
     };
   },
 };

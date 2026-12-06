@@ -7,7 +7,7 @@ import {
   type NonAttribute,
 } from 'sequelize';
 import { sequelize } from '../connection';
-import { DELIVERY_TYPE, type DeliveryType } from '@config/constants';
+import { DELIVERY_TYPE } from '@config/constants';
 import type { Address } from './address.model';
 import type { Branch } from './branch.model';
 
@@ -25,7 +25,7 @@ export class UserPurchaseContext extends Model<
 > {
   declare id: CreationOptional<number>;
   declare userId: number;
-  declare deliveryType: CreationOptional<DeliveryType>;
+  declare deliveryType: CreationOptional<typeof DELIVERY_TYPE.DELIVERY | typeof DELIVERY_TYPE.PICKUP>;
   declare cityId: CreationOptional<number | null>;
   /** Sede que atiende: la elegida para recojo, o la asignada por cobertura. */
   declare branchId: CreationOptional<number | null>;
@@ -44,15 +44,15 @@ UserPurchaseContext.init(
     id: { type: DataTypes.BIGINT.UNSIGNED, autoIncrement: true, primaryKey: true },
     userId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false },
     deliveryType: {
-      type: DataTypes.ENUM(...Object.values(DELIVERY_TYPE)),
+      type: DataTypes.ENUM(DELIVERY_TYPE.DELIVERY, DELIVERY_TYPE.PICKUP),
       allowNull: false,
       defaultValue: DELIVERY_TYPE.DELIVERY,
     },
     cityId: { type: DataTypes.INTEGER.UNSIGNED, allowNull: true },
     branchId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true },
     addressId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true },
-    createdAt: DataTypes.DATE,
-    updatedAt: DataTypes.DATE,
+    createdAt: { type: DataTypes.DATE, allowNull: false },
+    updatedAt: { type: DataTypes.DATE, allowNull: false },
   },
   {
     sequelize,

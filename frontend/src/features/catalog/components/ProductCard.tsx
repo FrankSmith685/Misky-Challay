@@ -8,30 +8,28 @@ import {
   Stack,
   Typography,
 } from '@mui/material';
-import { AlertTriangle, Clock3, Flame, Plus, Sparkles, Star } from 'lucide-react';
+import { Clock3, Flame, Plus, Sparkles, Star } from 'lucide-react';
 import { ProductMedia } from '@components/ui/ProductMedia';
 import { Button } from '@components/ui/Button';
-import { TagList } from '@components/ui/DietaryTag';
 import { formatCurrency } from '@lib/format';
 import { FavoriteButton } from '@features/favorites/components/FavoriteButton';
 import { AvailabilityAlertButton } from './AvailabilityAlertButton';
 import { productImage } from '../productImage';
-import type { Allergen, Product } from '../types';
-import { preparationLabel, productHref, PRODUCT_FAMILIES } from '../pastry';
+import type { Product } from '../types';
+import { isCakeConfigurator, preparationLabel, productHref, PRODUCT_FAMILIES } from '../pastry';
+import { useAppState } from '@context/AppStateContext';
+import { productAvailabilityLabel } from '../availability';
+import { hasDeliveryDestination } from '@features/checkout/deliveryPreference';
 
 interface ProductCardProps {
   product: Product;
-  /** Alérgenos declarados en el perfil alimentario del cliente. */
-  allergenAlerts?: Allergen[];
+  priority?: boolean;
 }
 
-export const ProductCard = ({ product, allergenAlerts }: ProductCardProps) => {
-  const isBuilder = product.cakeSaleMode === 'SEMI_CUSTOM' || product.cakeSaleMode === 'ADVANCED';
+export const ProductCard = ({ product, priority }: ProductCardProps) => {
+  const context = useAppState();
+  const isBuilder = isCakeConfigurator(product);
   const displayImage = productImage(product);
-  // El aviso solo aparece si el plato choca con lo que el cliente declaró; si no, nada cambia.
-  const allergenWarnings = (allergenAlerts ?? []).filter((allergen) =>
-    product.allergens.includes(allergen.code),
-  );
   const to = productHref(product);
   const displayPrice = isBuilder
     ? product.priceFrom
@@ -85,7 +83,7 @@ export const ProductCard = ({ product, allergenAlerts }: ProductCardProps) => {
           justifyContent: 'flex-start',
         }}
       >
-        <ProductMedia src={displayImage} alt={product.name} ratio="4/3" className="max-h-[18rem] shrink-0 bg-surface-muted sm:max-h-[20rem] xl:max-h-[22rem]">
+        <ProductMedia src={displayImage} alt={product.name} ratio="4/3" priority={priority} className="max-h-[18rem] shrink-0 bg-surface-muted sm:max-h-[20rem] xl:max-h-[22rem]">
             {(isBuilder || displayImage?.endsWith('.svg')) && displayImage && <Chip
             label="Imagen referencial"
             size="small"
@@ -124,7 +122,7 @@ export const ProductCard = ({ product, allergenAlerts }: ProductCardProps) => {
             {isBuilder && (
               <Chip
                 icon={<Sparkles size={13} />}
-                label={product.family && product.family !== 'CAKE' ? 'Personalizable' : 'Crea tu torta'}
+                label={product.cakeSaleMode === 'ADVANCED' ? 'Diseño por cotización' : 'Crea tu torta'}
                 color="secondary"
                 size="small"
                 sx={{ borderRadius: 'var(--radius-pill)', fontWeight: 850 }}
@@ -175,31 +173,11 @@ export const ProductCard = ({ product, allergenAlerts }: ProductCardProps) => {
           )}
 
           <Typography variant="caption" color="text.secondary" sx={{ mt: 1.25 }}>{product.family ? `${PRODUCT_FAMILIES[product.family]} · ` : ''}{preparationLabel(product)}</Typography>
+          <Typography variant="caption" sx={{ mt: .75, color: 'primary.700', fontWeight: 700 }}>{productAvailabilityLabel(product, hasDeliveryDestination(context))}</Typography>
           {product.defaultVariantName && <Typography variant="caption" color="text.secondary" sx={{ mt: .5 }}>{product.defaultVariantName}</Typography>}
 
-          {product.allergens.length > 0 && <Typography variant="caption" color="text.secondary" sx={{ mt: 1.5, lineHeight: 1.6 }}>
-            {isBuilder ? 'Según la personalización, puede incluir' : 'Contiene'}: {product.allergens.map((code) => ({ gluten: 'gluten', lacteos: 'lácteos', huevo: 'huevo', mani: 'maní', 'frutos-secos': 'frutos secos', soya: 'soya', sesamo: 'sésamo', pescado: 'pescado', mariscos: 'mariscos' }[code] ?? code)).join(', ')}
-          </Typography>}
 
-          {allergenWarnings.length > 0 && (
-            <Stack direction="row" sx={{ mt: 1.5, flexWrap: 'wrap', gap: .75 }}>
-              {allergenWarnings.map((allergen) => (
-                <Chip
-                  key={allergen.code}
-                  icon={<AlertTriangle size={13} />}
-                  label={`Contiene ${allergen.name.toLocaleLowerCase('es-PE')}`}
-                  size="small"
-                  color="error"
-                  variant="outlined"
-                  sx={{ borderRadius: 'var(--radius-pill)', fontWeight: 800 }}
-                />
-              ))}
-            </Stack>
-          )}
 
-          {product.dietaryTags.length > 0 && (
-            <TagList tags={product.dietaryTags} max={2} className="mt-3" />
-          )}
 
           <Stack
             direction="row"
@@ -215,7 +193,7 @@ export const ProductCard = ({ product, allergenAlerts }: ProductCardProps) => {
                 {isBuilder ? 'Desde' : 'Precio'}
               </Typography>
               <Typography
-                sx={{ color: 'text.primary', fontSize: 24, fontWeight: 700, letterSpacing: '-.025em', lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' }}
+                sx={{ color: 'text.primary', fontSize: 'var(--type-title-md)', fontWeight: 700, letterSpacing: '-.025em', lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' }}
               >
                 {formatCurrency(displayPrice)}
               </Typography>
@@ -233,7 +211,7 @@ export const ProductCard = ({ product, allergenAlerts }: ProductCardProps) => {
             to={to}
             state={{ customCakeEntry: true }}
             fullWidth
-              variant="outline"
+              variant="primary"
               size="md"
               leftIcon={<Sparkles size={16} />}
             disabled={!product.isAvailable}

@@ -36,8 +36,7 @@ export interface Product {
   imageUrl?: string | null;
   priceFrom: number;
   variants: ProductVariant[];
-  dietaryTags: string[];
-  allergens: string[];
+
   isAvailable: boolean;
 }
 
@@ -77,6 +76,7 @@ export interface CartItem {
   variantName: string;
   imageUrl?: string | null;
   quantity: number;
+  /** Precio base por unidad; extrasTotal se suma una sola vez por unidad. */
   unitPrice: number;
   extrasTotal: number;
   lineTotal: number;
@@ -86,6 +86,7 @@ export interface CartItem {
   theme?: import('@features/cakes/cakeThemes.service').ThemeSnapshot;
   requestedServings?: number;
   preferredSlotId?: number;
+  preferredDelivery?: import('@features/checkout/deliveryPreference').DeliveryPreference;
   preparationMode?: 'MADE_TO_ORDER' | 'READY_STOCK';
   requiresScheduledDelivery?: boolean;
   requiresCarDelivery?: boolean;

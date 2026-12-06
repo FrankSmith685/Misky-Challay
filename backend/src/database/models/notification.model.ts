@@ -44,6 +44,8 @@ export class Notification extends Model<
   declare idempotencyKey: string;
   declare sentAt: CreationOptional<Date | null>;
   declare readAt: CreationOptional<Date | null>;
+  /** Fecha en que el aviso se ocultó de la bandeja del usuario. */
+  declare dismissedAt: CreationOptional<Date | null>;
   declare createdAt: CreationOptional<Date>;
   declare updatedAt: CreationOptional<Date>;
 }
@@ -74,6 +76,7 @@ Notification.init(
     idempotencyKey: { type: DataTypes.STRING(120), allowNull: false },
     sentAt: { type: DataTypes.DATE, allowNull: true },
     readAt: { type: DataTypes.DATE, allowNull: true },
+    dismissedAt: { type: DataTypes.DATE, allowNull: true },
     createdAt: DataTypes.DATE,
     updatedAt: DataTypes.DATE,
   },
@@ -87,6 +90,7 @@ Notification.init(
       { name: 'idx_notifications_order', fields: ['order_id'] },
       { name: 'idx_notifications_feed', fields: ['user_id', 'audience', 'channel', 'status', 'id'] },
       { name: 'idx_notifications_unread', fields: ['user_id', 'read_at', 'channel', 'status'] },
+      { name: 'idx_notifications_dismissed', fields: ['user_id', 'dismissed_at', 'read_at', 'channel', 'status'] },
     ],
   },
 );

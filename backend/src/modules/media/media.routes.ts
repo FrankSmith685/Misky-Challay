@@ -25,6 +25,7 @@ const listQuery = z.object({
 
 const router = Router();
 router.get('/files/:filename', mediaController.file);
+router.get('/files/:filename/variants/v1/:width.webp', mediaController.variant);
 router.use(authenticate);
 const canUseMedia = requireAnyPermission(PERMISSIONS.CATALOG_PRODUCT_WRITE, PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE, PERMISSIONS.INVENTORY_MANAGE);
 const canManageMedia = requireAnyPermission(PERMISSIONS.CATALOG_PRODUCT_WRITE, PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE);

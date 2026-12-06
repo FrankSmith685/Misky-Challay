@@ -23,12 +23,12 @@ router.get('/permissions', requireSuperAdmin, accessController.permissions);
 // El personal que administra usuarios necesita leer el catalogo de roles para
 // asignar perfiles operativos; editar, archivar e impactar roles sigue siendo
 // exclusivo del superadmin.
-router.get('/roles', requireAnyPermission(PERMISSIONS.ROLE_READ, PERMISSIONS.USER_READ), validate(z.object({ query: z.object({ includeArchived: z.coerce.boolean().optional() }) })), accessController.roles);
+router.get('/roles', requireAnyPermission(PERMISSIONS.ROLE_READ, PERMISSIONS.USER_READ), validate(z.object({ query: z.object({ includeArchived: z.enum(['true', 'false']).optional() }) })), accessController.roles);
 router.get('/roles/:roleId/impact', requireSuperAdmin, validate(z.object({ params: z.object({ roleId: z.coerce.number().int().positive() }) })), accessController.roleImpact);
 
 router.get('/teams/overview', requirePermissions(PERMISSIONS.USER_READ), accessController.teamsOverview);
 
-router.get('/teams', requirePermissions(PERMISSIONS.USER_READ), validate(z.object({ query: z.object({ includeInactive: z.coerce.boolean().optional() }) })), accessController.teams);
+router.get('/teams', requirePermissions(PERMISSIONS.USER_READ), validate(z.object({ query: z.object({ includeInactive: z.enum(['true', 'false']).optional() }) })), accessController.teams);
 router.post('/teams', requireSuperAdmin, validate(z.object({ body: z.object({ key: z.string().min(3).max(50).regex(/^[a-z0-9_-]+$/), name: z.string().min(3).max(100), description: z.string().max(255).optional(), route: z.string().min(1).max(120), icon: z.string().max(40).optional(), roleCodes: z.array(z.string().min(1).max(50)), branchRequired: z.boolean().optional(), minimumPerBranch: z.number().int().min(0).max(100).optional(), sortOrder: z.number().int().min(0).max(10000).optional() }) })), accessController.createTeam);
 router.patch('/teams/:teamId', requireSuperAdmin, validate(z.object({ params: z.object({ teamId: z.coerce.number().int().positive() }), body: z.object({ name: z.string().min(3).max(100).optional(), description: z.string().max(255).nullable().optional(), route: z.string().min(1).max(120).optional(), icon: z.string().max(40).nullable().optional(), roleCodes: z.array(z.string().min(1).max(50)).optional(), branchRequired: z.boolean().optional(), minimumPerBranch: z.number().int().min(0).max(100).optional(), sortOrder: z.number().int().min(0).max(10000).optional(), isActive: z.boolean().optional() }) })), accessController.updateTeam);
 router.post('/teams/:teamId/archive', requireSuperAdmin, validate(z.object({ params: z.object({ teamId: z.coerce.number().int().positive() }) })), accessController.archiveTeam);
@@ -85,7 +85,7 @@ router.delete(
 );
 
 // --- Usuarios internos ---
-router.get('/staff', requirePermissions(PERMISSIONS.USER_READ), validate(z.object({ query: z.object({ search: z.string().trim().max(80).optional(), status: z.enum(['PENDING', 'ACTIVE', 'BLOCKED', 'DELETED']).optional(), roleId: z.coerce.number().int().positive().optional(), branchId: z.coerce.number().int().positive().optional(), includeArchived: z.coerce.boolean().optional() }) })), accessController.staff);
+router.get('/staff', requirePermissions(PERMISSIONS.USER_READ), validate(z.object({ query: z.object({ search: z.string().trim().max(80).optional(), status: z.enum(['PENDING', 'ACTIVE', 'BLOCKED', 'DELETED']).optional(), roleId: z.coerce.number().int().positive().optional(), branchId: z.coerce.number().int().positive().optional(), includeArchived: z.enum(['true', 'false']).optional() }) })), accessController.staff);
 
 router.get('/customers', requirePermissions(PERMISSIONS.CUSTOMER_READ), validate(z.object({ query: z.object({ search: z.string().trim().max(80).optional(), status: z.enum(['ACTIVE', 'BLOCKED', 'DELETED']).optional() }) })), accessController.customers);
 router.patch('/customers/:userId/status', requirePermissions(PERMISSIONS.CUSTOMER_MANAGE), validate(z.object({ params: z.object({ userId: z.coerce.number().int().positive() }), body: z.object({ status: z.enum(['ACTIVE', 'BLOCKED']), expectedVersion: z.coerce.number().int().positive().optional(), reason: z.string().trim().max(255).optional() }) })), accessController.setCustomerStatus);

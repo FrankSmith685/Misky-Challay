@@ -65,6 +65,33 @@ const contextualLabel = (query: string, context: AddressContext) =>
     .filter((value, index, rows): value is string => !!value && rows.indexOf(value) === index)
     .join(', ');
 
+/**
+ * Resultado local para continuar al mapa cuando el proveedor externo no
+ * responde. La zona elegida sirve de contexto; el pin confirmará la entrada.
+ */
+const contextualSuggestion = (
+  query: string,
+  context: AddressContext,
+  hierarchy: AddressContext['hierarchy'],
+  selectedGeography: ReturnType<typeof peruUbigeoService.matchDistrict>,
+): AddressSuggestion => ({
+  id: `context-${query.toLowerCase().replace(/\s+/g, '-')}`,
+  label: contextualLabel(query, context),
+  line1: query.trim(),
+  district: hierarchy.district ?? selectedGeography?.name ?? context.district?.name ?? null,
+  districtId: context.district?.id ?? null,
+  ubigeoCode: selectedGeography?.code ?? context.district?.ubigeoCode ?? null,
+  city: hierarchy.province ?? context.city?.name ?? null,
+  province: hierarchy.province ?? context.city?.name ?? null,
+  region: hierarchy.department ?? selectedGeography?.department ?? null,
+  postcode: null,
+  latitude: null,
+  longitude: null,
+  source: 'context',
+  precision: 'manual',
+  hasHouseNumber: /\d/.test(query),
+});
+
 const normalizeName = (value: string) => value
   .normalize('NFD')
   .replace(/[\u0300-\u036f]/g, '')
@@ -279,7 +306,9 @@ export const geocodingService = {
     if (cached && cached.expiresAt > Date.now()) return cached.rows;
 
     let rows: AddressSuggestion[] = [];
-    if (env.GEOAPIFY_API_KEY) {
+    let providerUnavailable = false;
+    try {
+      if (env.GEOAPIFY_API_KEY) {
       const params = new URLSearchParams({
         text: label,
         format: 'json',
@@ -299,7 +328,7 @@ export const geocodingService = {
       rows = (payload.results ?? [])
         .map((row) => fromGeoapify(row, context))
         .filter((row) => row.label);
-    } else {
+      } else {
       const params = new URLSearchParams({
         q: label,
         limit: '10',
@@ -317,6 +346,12 @@ export const geocodingService = {
       rows = (payload.features ?? [])
         .map((feature) => fromPhoton(feature, context))
         .filter((row): row is AddressSuggestion => row !== null);
+      }
+    } catch {
+      // Las sugerencias son una ayuda, no un requisito: si Photon/Geoapify
+      // falla, el cliente puede escribir la calle y ubicar el pin manualmente.
+      providerUnavailable = true;
+      rows = [];
     }
 
     if (selectedGeography) {
@@ -335,24 +370,13 @@ export const geocodingService = {
       )
       .slice(0, 8);
 
-    if (!rows.length) rows.push({
-      id: `context-${query.toLowerCase().replace(/\s+/g, '-')}`,
-      label,
-      line1: query.trim(),
-      district: hierarchy.district ?? selectedGeography?.name ?? context.district?.name ?? null,
-      districtId: context.district?.id ?? null,
-      ubigeoCode: selectedGeography?.code ?? context.district?.ubigeoCode ?? null,
-      city: hierarchy.province ?? context.city?.name ?? null,
-      province: hierarchy.province ?? context.city?.name ?? null,
-      region: hierarchy.department ?? selectedGeography?.department ?? null,
-      postcode: null,
-      latitude: null,
-      longitude: null,
-      source: 'context',
-      precision: 'manual',
-      hasHouseNumber: /\d/.test(query),
+    if (!rows.length) rows.push(contextualSuggestion(query, context, hierarchy, selectedGeography));
+    cache.set(cacheKey, {
+      // No conservamos un fallback local durante horas: cuando el proveedor
+      // vuelva, las sugerencias reales deben aparecer sin reiniciar la API.
+      expiresAt: Date.now() + (providerUnavailable ? 60 * 1000 : 12 * 60 * 60 * 1000),
+      rows,
     });
-    cache.set(cacheKey, { expiresAt: Date.now() + 12 * 60 * 60 * 1000, rows });
     return rows;
   },
 
@@ -379,6 +403,7 @@ export const geocodingService = {
       });
       const response = await fetch(`${env.NOMINATIM_BASE_URL}/search?${params}`, {
         headers: { 'User-Agent': `DulceFlow/1.0 (${env.FRONTEND_URL}; contact: ${env.MAIL_FROM})` },
+        signal: AbortSignal.timeout(7000),
       });
       if (!response.ok) throw new Error('No pudimos consultar el servicio de mapas');
       const rows = await response.json() as Array<{ place_id: number; display_name: string; lat: string; lon: string; address?: Record<string, string> }>;
@@ -443,6 +468,7 @@ export const geocodingService = {
       });
       const response = await fetch(`${env.NOMINATIM_BASE_URL}/reverse?${params}`, {
         headers: { 'User-Agent': `DulceFlow/1.0 (${env.FRONTEND_URL}; contact: ${env.MAIL_FROM})` },
+        signal: AbortSignal.timeout(7000),
       });
       if (!response.ok) throw new Error('No pudimos consultar la direccion de ese punto');
       const payload = await response.json() as {

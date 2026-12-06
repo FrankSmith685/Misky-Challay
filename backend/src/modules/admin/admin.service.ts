@@ -1,5 +1,5 @@
 import { orderDesignImages } from '@modules/cakes/cakeOrderImages.service';
-import { col, fn, literal, Op, type Transaction } from 'sequelize';
+import { col, fn, literal, Op, type FindOptions, type Transaction } from 'sequelize';
 import {
   AuditLog,
   Branch,
@@ -54,6 +54,7 @@ export interface OrderBoardFilters extends PaginationQuery {
   search?: string;
   source?: 'WEB' | 'POS';
   deliveryType?: 'DELIVERY' | 'PICKUP' | 'DINE_IN';
+  requiresAttention?: boolean;
 }
 
 export interface AuditLogQuery extends PaginationQuery {
@@ -170,15 +171,38 @@ type OrderPaymentSummary = {
   refundPending: boolean;
 };
 
+const PAYMENT_REVIEW_STATES = new Set<OrderPaymentSummary['state']>(['REVIEW', 'OBSERVED', 'REFUND_PENDING']);
+const CLOSED_ORDER_STATUSES = new Set<OrderStatus>([ORDER_STATUS.DELIVERED, ORDER_STATUS.CANCELLED, ORDER_STATUS.REFUNDED]);
+const ORDER_AGE_LIMITS = new Map<OrderStatus, number>([
+  [ORDER_STATUS.CONFIRMED, 10],
+  [ORDER_STATUS.PREPARING, 25],
+  [ORDER_STATUS.READY, 15],
+  [ORDER_STATUS.OUT_FOR_DELIVERY, 40],
+]);
+
+const boardAttention = (order: Order, now: Date, today: string) => {
+  if (CLOSED_ORDER_STATUSES.has(order.status)) return { kind: 'CLOSED', late: false } as const;
+  const ticket = order.get('kitchenTicket') as KitchenTicket | undefined;
+  if (order.status === ORDER_STATUS.READY && ticket?.notes?.toLowerCase().includes('producto preparado')) {
+    return { kind: 'AUTOMATIC_READY', late: false } as const;
+  }
+  const tasks = (order.get('cakeTasks') as CakeProductionTask[] | undefined) ?? [];
+  const pendingTasks = tasks.filter((task) => task.status !== 'DONE');
+  if (pendingTasks.some((task) => task.workDate < today)) return { kind: 'PRODUCTION_LATE', late: true } as const;
+  if (pendingTasks.some((task) => task.status === 'BLOCKED')) return { kind: 'PRODUCTION_BLOCKED', late: true } as const;
+  if (pendingTasks.some((task) => task.workDate === today)) return { kind: 'PRODUCTION_TODAY', late: false } as const;
+  if (order.serviceMode === 'SCHEDULED' && order.scheduledAt && order.scheduledAt > now) {
+    return { kind: 'SCHEDULED', late: false } as const;
+  }
+  const minutes = Math.max(0, Math.floor((now.getTime() - order.placedAt.getTime()) / 60_000));
+  return { kind: 'ELAPSED', late: minutes > (ORDER_AGE_LIMITS.get(order.status) ?? 15) } as const;
+};
+
 const summarizeOrderPayments = (
-  orderId: number,
-  payments: Payment[],
-  claims: MobilePaymentClaim[],
-  pendingRefunds: Refund[],
+  rows: Payment[],
+  claimByPayment: ReadonlyMap<number, MobilePaymentClaim>,
+  pendingRefundIds: ReadonlySet<number>,
 ): OrderPaymentSummary => {
-  const rows = payments.filter((payment) => payment.payableId === orderId);
-  const claimByPayment = new Map(claims.map((claim) => [claim.paymentId, claim]));
-  const pendingRefundIds = new Set(pendingRefunds.map((refund) => refund.paymentId));
   const amount = money(rows.reduce((sum, payment) => sum + Number(payment.amount), 0));
   const refundPending = rows.some((payment) => pendingRefundIds.has(payment.id));
   const directClaim = rows
@@ -312,23 +336,40 @@ export const adminService = {
         ]
       : null;
 
-    const { rows, count } = await Order.findAndCountAll({
-      where: searchClause ? { ...where, [Op.or]: searchClause } : where,
+    const boardWhere = searchClause ? { ...where, [Op.or]: searchClause } : where;
+    const pageOptions = {
       attributes: { exclude: ['termsAcceptanceJson'] },
       include: [
         { model: OrderItem, as: 'items', attributes: ['id', 'productNameSnapshot', 'quantity'] },
         { model: Branch, as: 'branch', attributes: ['id', 'name', 'prepMinutes'] },
         { model: DiningTable, as: 'diningTable', attributes: ['id', 'code', 'area'] },
-        { model: KitchenTicket, as: 'kitchenTicket', attributes: ['id', 'status', 'targetAt'] },
+        { model: KitchenTicket, as: 'kitchenTicket', attributes: ['id', 'status', 'targetAt', 'notes', 'readyAt', 'prepMinutesActual'] },
         { model: CakeProductionTask, as: 'cakeTasks', attributes: ['id', 'station', 'workDate', 'plannedMinutes', 'status', 'assignedTo'], separate: true },
       ],
       order: [['id', 'DESC']],
-      limit: pagination.limit,
-      offset: pagination.offset,
-      distinct: true,
-    });
-
-    const matchingOrders = await Order.findAll({ where: searchClause ? { ...where, [Op.or]: searchClause } : where, attributes: ['id', 'status', 'grandTotal'] });
+    } satisfies FindOptions;
+    const now = new Date();
+    const today = limaBusinessDate(now);
+    const [unfilteredPage, matchingOrders] = await Promise.all([
+      filters.requiresAttention ? undefined : Order.findAndCountAll({
+        ...pageOptions,
+        where: boardWhere,
+        limit: pagination.limit,
+        offset: pagination.offset,
+        distinct: true,
+      }),
+      Order.findAll({
+        where: boardWhere,
+        attributes: filters.requiresAttention
+          ? ['id', 'status', 'grandTotal', 'placedAt', 'serviceMode', 'scheduledAt']
+          : ['id', 'status', 'grandTotal'],
+        include: filters.requiresAttention ? [
+          { model: KitchenTicket, as: 'kitchenTicket', attributes: ['id', 'notes'] },
+          { model: CakeProductionTask, as: 'cakeTasks', attributes: ['id', 'status', 'workDate'], separate: true },
+        ] : undefined,
+        order: filters.requiresAttention ? pageOptions.order : undefined,
+      }),
+    ]);
     const matchingOrderIds = matchingOrders.map((order) => order.id);
     const paymentRows = matchingOrderIds.length
       ? await Payment.findAll({ where: { payableType: PAYABLE_TYPE.ORDER, payableId: matchingOrderIds }, attributes: ['id', 'payableId', 'provider', 'amount', 'status'] })
@@ -340,21 +381,40 @@ export const adminService = {
           Refund.findAll({ where: { status: 'PENDING', paymentId: { [Op.in]: paymentIds } }, attributes: ['paymentId', 'amount'] }),
         ])
       : [[], []];
+    const paymentsByOrder = new Map<number, Payment[]>();
+    for (const payment of paymentRows) {
+      const payments = paymentsByOrder.get(payment.payableId) ?? [];
+      payments.push(payment);
+      paymentsByOrder.set(payment.payableId, payments);
+    }
+    const claimByPayment = new Map(claims.map((claim) => [claim.paymentId, claim]));
+    const pendingRefundIds = new Set(pendingRefunds.map((refund) => refund.paymentId));
+    const includedOrderIds: number[] = [];
+    const paymentSummaryByOrder = new Map<number, OrderPaymentSummary>();
     const summaryCounts: Record<string, number> = {};
+    const paymentCounts: Record<string, number> = {};
     let summaryAmount = 0;
+    let pendingPaymentAmount = 0;
     for (const order of matchingOrders) {
+      const payments = paymentsByOrder.get(order.id) ?? [];
+      const summary = summarizeOrderPayments(payments, claimByPayment, pendingRefundIds);
+      if (filters.requiresAttention && !PAYMENT_REVIEW_STATES.has(summary.state) && !boardAttention(order, now, today).late) continue;
+
+      includedOrderIds.push(order.id);
+      paymentSummaryByOrder.set(order.id, summary);
       summaryCounts[order.status] = (summaryCounts[order.status] ?? 0) + 1;
       summaryAmount += Number(order.grandTotal);
-    }
-    const paymentSummaryByOrder = new Map<number, OrderPaymentSummary>();
-    for (const order of matchingOrders) paymentSummaryByOrder.set(order.id, summarizeOrderPayments(order.id, paymentRows, claims, pendingRefunds));
-    const paymentCounts: Record<string, number> = {};
-    const pendingRefundAmount = money(pendingRefunds.reduce((sum, refund) => sum + Number(refund.amount), 0));
-    let pendingPaymentAmount = 0;
-    for (const summary of paymentSummaryByOrder.values()) {
       paymentCounts[summary.state] = (paymentCounts[summary.state] ?? 0) + 1;
       if (['PENDING_PAYMENT', 'REVIEW', 'OBSERVED'].includes(summary.state)) pendingPaymentAmount += summary.amount;
     }
+    // Todo pedido con una devolución pendiente entra en el filtro de atención.
+    const pendingRefundAmount = pendingRefunds.reduce((sum, refund) => sum + Number(refund.amount), 0);
+    // Los candidatos ya vienen ordenados por ID descendente.
+    const pageIds = includedOrderIds.slice(pagination.offset, pagination.offset + pagination.limit);
+    const { rows, count } = unfilteredPage ?? {
+      rows: pageIds.length ? await Order.findAll({ ...pageOptions, where: { ...boardWhere, id: { [Op.in]: pageIds } } }) : [],
+      count: includedOrderIds.length,
+    };
 
     return {
       orders: rows.map((order) => {
@@ -363,6 +423,7 @@ export const adminService = {
         return {
           ...order.toJSON(),
           cakeTasks: productionSummary(tasks),
+          attention: boardAttention(order, now, today),
           paymentSummary: paymentSummaryByOrder.get(order.id) ?? { state: 'NO_PAYMENT', amount: 0, provider: null, refundPending: false },
           kitchenReleaseAt: order.scheduledAt
             ? kitchenReleaseAtForTasks(order.scheduledAt, branch?.prepMinutes ?? 20, tasks)
@@ -573,7 +634,7 @@ export const adminService = {
         },
         { model: Branch, as: 'branch', attributes: ['id', 'name', 'prepMinutes'] },
         { model: DiningTable, as: 'diningTable', attributes: ['id', 'code', 'area'] },
-        { model: KitchenTicket, as: 'kitchenTicket', attributes: ['id', 'status', 'targetAt'] },
+        { model: KitchenTicket, as: 'kitchenTicket', attributes: ['id', 'status', 'targetAt', 'notes', 'readyAt', 'prepMinutesActual'] },
         { model: CakeProductionTask, as: 'cakeTasks', attributes: ['id', 'station', 'workDate', 'plannedMinutes', 'status', 'assignedTo'], separate: true },
         {
           model: OrderStatusHistory,
@@ -623,6 +684,17 @@ export const adminService = {
       contactName: order.contactName,
       termsAcceptanceJson: order.termsAcceptanceJson,
       contactPhone: order.contactPhone,
+      // Los datos del regalo solo se exponen en el panel interno. El token
+      // publico nunca debe viajar a Super Admin: aqui solo se necesita
+      // coordinar la entrega y respetar la indicacion de ocultar precios.
+      gift: order.giftJson
+        ? {
+            recipientName: order.giftJson.recipientName,
+            recipientPhone: order.giftJson.recipientPhone ?? null,
+            hidePrices: order.giftJson.hidePrices,
+            message: order.giftJson.message ?? null,
+          }
+        : null,
       customerEmail: customer?.email ?? null,
       customerContactJson: order.customerContactJson,
       notes: order.notes,
@@ -701,7 +773,7 @@ export const adminService = {
           quantity: customization.quantity,
           priceDelta: money(customization.priceDelta),
         })),
-        allergens: item.allergenSnapshotJson ?? [],
+
       })),
 
       statusHistory: history.map((entry) => ({

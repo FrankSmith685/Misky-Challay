@@ -33,8 +33,8 @@ CakeCommission.init({
   liquidatedAt: { type: DataTypes.DATE, allowNull: true },
   liquidatedBy: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true },
   notes: { type: DataTypes.STRING(500), allowNull: true },
-  createdAt: DataTypes.DATE,
-  updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false },
+  updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, {
   sequelize,
   modelName: 'CakeCommission',

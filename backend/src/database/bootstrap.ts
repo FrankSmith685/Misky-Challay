@@ -1,4 +1,5 @@
 import mysql from 'mysql2/promise';
+import { DataTypes } from 'sequelize';
 import { env } from '@config/env';
 import { logger } from '@config/logger';
 import { seedCheckoutTerms } from './seeders/checkoutTerms.seeder';
@@ -46,19 +47,21 @@ const ensureDatabaseExists = async (): Promise<void> => {
 /**
  * Compatibilidad para bases de desarrollo creadas antes del QR de salón.
  *
- * `sequelize.sync({ alter: true })` agrega un UUID NOT NULL como `''` a cada
- * fila existente y acto seguido intenta crear su índice único. El índice falla
- * porque todas las mesas comparten ese valor vacío. La columna del modelo se
- * mantiene nullable durante el alter (varios NULL sí son válidos en un UNIQUE)
- * y aquí convertimos NULL/vacíos en UUID reales. Se ejecuta dos veces: antes,
- * para reparar un arranque parcial, y después, para completar una columna nueva.
+ * Si falta el token en una base anterior al QR, primero se crea la columna
+ * nullable y se asigna un UUID a cada mesa. Así sync puede exigir NOT NULL y
+ * crear el índice único también cuando ya hay mesas cargadas.
  */
 const repairDiningQrTokens = async (): Promise<void> => {
   const [tables] = await sequelize.query("SHOW TABLES LIKE 'dining_tables'");
   if (!Array.isArray(tables) || tables.length === 0) return;
 
   const [columns] = await sequelize.query("SHOW COLUMNS FROM `dining_tables` LIKE 'qr_token'");
-  if (!Array.isArray(columns) || columns.length === 0) return;
+  if (!Array.isArray(columns) || columns.length === 0) {
+    await sequelize.getQueryInterface().addColumn('dining_tables', 'qr_token', {
+      type: DataTypes.UUID,
+      allowNull: true,
+    });
+  }
 
   const [, metadata] = await sequelize.query(
     "UPDATE `dining_tables` SET `qr_token` = UUID() WHERE `qr_token` IS NULL OR `qr_token` = ''",
@@ -126,8 +129,7 @@ export const initDatabase = async (options: DatabaseStartupOptions): Promise<voi
   if (options.seed) {
     await runSeeders();
   } else {
-    // Los alérgenos son necesarios para revisar y publicar productos. También
-    // deben existir cuando se omite el bootstrap de roles y datos de ejemplo.
+    // Mantiene las etiquetas del catálogo cuando se omiten los datos de ejemplo.
     await seedFoodTaxonomy();
   }
   await seedCheckoutTerms();

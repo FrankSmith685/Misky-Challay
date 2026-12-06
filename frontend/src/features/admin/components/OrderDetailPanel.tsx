@@ -3,13 +3,15 @@ import { useLiveRefresh } from '@services/realtime';
 import { OrderTermsEvidence } from '@features/orders/components/OrderTermsEvidence';
 import { OrderCustomerContact } from './OrderCustomerContact';
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { CalendarClock, ChefHat, ClipboardList, CreditCard, FileCheck2, ReceiptText, Store, Undo2 } from 'lucide-react';
+import { CalendarClock, Check, ChefHat, ClipboardList, CreditCard, FileCheck2, Gift, History, ReceiptText, Store, Undo2 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import toast from '@components/mui/MuiToast';
 import { Badge } from '@components/ui/Badge';
 import { Button } from '@components/ui/Button';
+import { FormSection } from '@components/ui/FormSection';
 import { Modal } from '@components/ui/Modal';
 import { Input } from '@components/ui/Input';
+import { ResponsiveSectionNav } from '@components/ui/ResponsiveSectionNav';
 import { Spinner } from '@components/ui/Spinner';
 import { useConfirm } from '@components/ui/ConfirmDialog';
 import { LoadError } from '@components/common/LoadError';
@@ -34,15 +36,16 @@ interface OrderDetailPanelProps {
   onClose: () => void;
   /** Se llama cuando la ficha cambia algo del pedido (un reembolso). */
   onChanged?: () => void;
+  presentation?: 'modal' | 'page';
 }
 
-type DetailSection = 'summary' | 'payments' | 'documents' | 'history';
-const DETAIL_SECTIONS: Array<{ id: DetailSection; label: string }> = [
-  { id: 'summary', label: 'Resumen' },
-  { id: 'payments', label: 'Pago y devoluciones' },
-  { id: 'documents', label: 'Ticket y comprobante' },
-  { id: 'history', label: 'Historial' },
-];
+const DETAIL_SECTIONS = [
+  { value: 'summary', label: 'Resumen', icon: ClipboardList },
+  { value: 'payments', label: 'Pago y devoluciones', icon: CreditCard },
+  { value: 'documents', label: 'Ticket y comprobante', icon: ReceiptText },
+  { value: 'history', label: 'Historial', icon: History },
+] as const;
+type DetailSection = (typeof DETAIL_SECTIONS)[number]['value'];
 
 const PAYMENT_STATUS_LABEL: Record<string, string> = {
   CREATED: 'Iniciado',
@@ -100,6 +103,9 @@ const orderGuidance = (order: AdminOrderDetail): { title: string; description: s
 };
 
 const kitchenGuidance = (order: AdminOrderDetail, releaseAt: Date | null): { title: string; description: string } => {
+  if (order.status === 'READY' && order.kitchenTicket?.notes?.toLowerCase().includes('producto preparado')) {
+    return { title: 'Producto preparado; no requiere Cocina', description: order.deliveryType === 'DELIVERY' ? 'El stock ya fue descontado automáticamente. Reparto debe recogerlo y completar la entrega.' : 'El stock ya fue descontado automáticamente. Entrega el pedido en mostrador y confirma el recojo.' };
+  }
   if (['CANCELLED', 'REFUNDED'].includes(order.status)) {
     if (order.kitchenTicket && !['CANCELLED', 'DISPATCHED'].includes(order.kitchenTicket.status)) return { title: 'Revisar comanda de un pedido cerrado', description: 'El pedido está cerrado, pero su comanda aún figura activa. Comprueba en Cocina que no continúe preparándose.' };
     return { title: 'Sin preparación pendiente', description: 'El pedido está cerrado; no debe seguir preparándose en Cocina.' };
@@ -142,7 +148,7 @@ const remainingToRefund = (payment: AdminOrderPayment): number => {
  * Tambien es el unico sitio del producto donde `payment.refund` tiene interfaz:
  * el endpoint existia y no lo llamaba nadie.
  */
-export const OrderDetailPanel = ({ orderNumber, onClose, onChanged }: OrderDetailPanelProps) => {
+export const OrderDetailPanel = ({ orderNumber, onClose, onChanged, presentation = 'modal' }: OrderDetailPanelProps) => {
   const { can } = usePermissions();
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -159,6 +165,7 @@ export const OrderDetailPanel = ({ orderNumber, onClose, onChanged }: OrderDetai
   const [invoiceForm, setInvoiceForm] = useState({ series: '', number: '', providerReference: '', pdfUrl: '', xmlUrl: '' });
   const [invoiceAttempted, setInvoiceAttempted] = useState(false);
   const [isRegisteringInvoice, setIsRegisteringInvoice] = useState(false);
+  const hasInvoiceDraft = Object.values(invoiceForm).some((value) => value.trim());
   // Token de secuencia: abrir un pedido y cambiar a otro deja la primera peticion
   // en vuelo, y ganaba la ultima en RESOLVER, no la ultima pedida.
   const requestId = useRef(0);
@@ -318,6 +325,15 @@ export const OrderDetailPanel = ({ orderNumber, onClose, onChanged }: OrderDetai
     : null;
   const guidance = detail ? orderGuidance(detail) : null;
   const kitchen = detail ? kitchenGuidance(detail, scheduledReleaseAt) : null;
+  const isPreparedReady = Boolean(detail?.status === 'READY' && detail.kitchenTicket?.notes?.toLowerCase().includes('producto preparado'));
+  const paymentTotals = detail?.payments.reduce((totals, payment) => {
+    if (['SUCCEEDED', 'REFUNDED'].includes(payment.status)) totals.paid += Number(payment.amount);
+    for (const refund of payment.refunds) {
+      if (refund.status === 'SUCCEEDED') totals.refunded += Number(refund.amount);
+      if (refund.status === 'PENDING') totals.pendingRefund += Number(refund.amount);
+    }
+    return totals;
+  }, { paid: 0, refunded: 0, pendingRefund: 0 }) ?? { paid: 0, refunded: 0, pendingRefund: 0 };
   const operationalLink = detail && (
     (detail.status === 'PENDING_PAYMENT' && can(PERM.PAYMENT_VERIFY))
       ? { to: ROUTES.adminCash, label: 'Revisar pago en Caja' }
@@ -327,13 +343,15 @@ export const OrderDetailPanel = ({ orderNumber, onClose, onChanged }: OrderDetai
       ? { to: `${ROUTES.adminKitchen}?pedido=${encodeURIComponent(detail.orderNumber)}&branchId=${detail.branch?.id ?? ''}`, label: 'Abrir en Cocina' }
       : (detail.status === 'READY' || detail.status === 'OUT_FOR_DELIVERY') && detail.deliveryType === 'DELIVERY' && (can(PERM.DELIVERY_READ) || can(PERM.DELIVERY_ASSIGN) || can(PERM.DELIVERY_OPERATE))
         ? { to: ROUTES.adminDelivery, label: 'Abrir Reparto' }
+       : detail.status === 'READY' && detail.deliveryType === 'PICKUP' && detail.kitchenTicket?.status === 'READY' && can(PERM.KITCHEN_OPERATE)
+           ? { to: `${ROUTES.adminKitchen}?pedido=${encodeURIComponent(detail.orderNumber)}&branchId=${detail.branch?.id ?? ''}`, label: isPreparedReady ? 'Registrar entrega del producto preparado' : 'Registrar recojo en mostrador' }
         : detail.status === 'READY' && detail.deliveryType === 'DINE_IN' && (can(PERM.DINING_READ) || can(PERM.DINING_OPERATE))
           ? { to: ROUTES.adminDining, label: 'Abrir Salón' }
           : null
   );
   const closePanel = async (): Promise<boolean> => {
     if (isRegisteringInvoice || refundingId !== null || capturingId !== null) return false;
-    if (Object.values(invoiceForm).some((value) => value.trim())) {
+    if (hasInvoiceDraft) {
       const { confirmed } = await confirm({
         title: '¿Descartar datos del comprobante?',
         message: 'Hay datos escritos que todavía no se registraron. Si cierras, tendrás que escribirlos otra vez.',
@@ -345,7 +363,7 @@ export const OrderDetailPanel = ({ orderNumber, onClose, onChanged }: OrderDetai
     return true;
   };
 
-  const openOperationalArea = async (event: MouseEvent<HTMLAnchorElement>, path: string) => {
+  const openOperationalArea = async (event: MouseEvent<HTMLElement>, path: string) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     if (await closePanel()) navigate(path);
@@ -360,8 +378,12 @@ export const OrderDetailPanel = ({ orderNumber, onClose, onChanged }: OrderDetai
       description={detail ? `Recibido el ${formatDate(detail.placedAt)}` : undefined}
       eyebrow="OPERACIÓN · DETALLE"
       icon={ClipboardList}
-      maxWidth="lg"
-      actions={<Button variant="outline" onClick={() => void closePanel()}>Cerrar detalle</Button>}
+      maxWidth="xl"
+      fullScreenAt="md"
+      inline={presentation === 'page'}
+      density="compact"
+      contentLayout="sections"
+      actions={presentation === 'page' ? undefined : <Button variant="outline" onClick={() => void closePanel()}>Cerrar detalle</Button>}
     >
       {isLoading && !detail && (
         <div className="grid place-items-center py-16">
@@ -372,53 +394,87 @@ export const OrderDetailPanel = ({ orderNumber, onClose, onChanged }: OrderDetai
       {!isLoading && error && <LoadError message={error} onRetry={() => void load()} />}
 
       {detail && (
-        <div className="grid gap-5">
-          <section className="flex flex-wrap items-center gap-2 rounded-card bg-surface-muted px-4 py-3" aria-label="Estado y entrega del pedido">
-            <OrderStatusBadge status={detail.status} />
-            {detail.kitchenTicket && <KitchenStatusBadge status={detail.kitchenTicket.status} />}
-            <Badge variant="outline">
-              {detail.deliveryType === 'DELIVERY' ? (detail.deliveryVehicleType === 'CAR' ? 'Entrega en auto' : 'Delivery') : detail.deliveryType === 'DINE_IN' ? 'Consumo en salón' : 'Recojo en taller'}
-            </Badge>
-            {detail.serviceMode === 'SCHEDULED' && detail.scheduledAt && (
-              <Badge variant="accent">Programado {formatDate(detail.scheduledAt)}</Badge>
+        <div className="grid min-w-0 gap-4">
+          <section aria-label="Estado, total y siguiente acción" className="@container/order-brief min-w-0 rounded-card border border-line bg-surface px-4 py-3 shadow-e1">
+            <div className="grid items-start gap-2.5 @min-[480px]/order-brief:grid-cols-[minmax(0,1fr)_auto] @min-[480px]/order-brief:gap-4">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <OrderStatusBadge status={detail.status} />
+                {isPreparedReady
+                  ? <Badge variant="success">Listo automáticamente</Badge>
+                  : detail.kitchenTicket && <KitchenStatusBadge status={detail.kitchenTicket.status} />}
+                <Badge variant="outline">
+                  {detail.deliveryType === 'DELIVERY' ? (detail.deliveryVehicleType === 'CAR' ? 'Entrega en auto' : 'Delivery') : detail.deliveryType === 'DINE_IN' ? 'Consumo en salón' : 'Recojo en taller'}
+                </Badge>
+                {detail.serviceMode === 'SCHEDULED' && detail.scheduledAt && (
+                  <Badge variant="accent">Programado {formatDate(detail.scheduledAt)}</Badge>
+                )}
+              </div>
+              <dl className="min-w-0 @min-[480px]/order-brief:text-right">
+                <dt className="text-xs font-semibold text-ink-muted">Total del pedido</dt>
+                <dd className="wrap-anywhere text-xl leading-tight font-extrabold text-ink tabular-nums">{formatCurrency(detail.grandTotal)}</dd>
+              </dl>
+            </div>
+            {guidance && (
+              <div className="mt-3 grid items-center gap-2 border-t border-line pt-3 @min-[640px]/order-brief:grid-cols-[minmax(0,1fr)_auto] @min-[640px]/order-brief:gap-4">
+                <div className="min-w-0">
+                  <h2 className="text-xs font-bold text-brand-700">Siguiente acción</h2>
+                  {guidance.title !== statusLabel(detail.status) && <p className="mt-0.5 text-sm font-bold text-ink">{guidance.title}</p>}
+                  <p className="mt-0.5 text-sm leading-snug text-ink-muted">{guidance.description}</p>
+                </div>
+                {operationalLink && (
+                  <Button
+                    component={Link}
+                    to={operationalLink.to}
+                    onClick={(event) => void openOperationalArea(event, operationalLink.to)}
+                    size="sm"
+                    variant="outline"
+                    className="justify-self-start"
+                    sx={{ minHeight: 44, textAlign: 'left', whiteSpace: 'normal' }}
+                  >
+                    {operationalLink.label}
+                  </Button>
+                )}
+              </div>
             )}
           </section>
 
-          <nav aria-label="Secciones del pedido" className="grid grid-cols-2 gap-2 border-b border-line pb-2 sm:flex sm:flex-wrap">
-            {DETAIL_SECTIONS.map((item) => <button key={item.id} type="button" aria-pressed={section === item.id} onClick={() => setSection(item.id)} className={`min-h-11 rounded-lg px-3 py-2 text-center text-sm font-bold leading-tight transition-colors ${section === item.id ? 'bg-brand-700 text-white' : 'bg-surface-muted text-ink-muted hover:bg-brand-50 hover:text-brand-800'}`}>{item.label}{item.id === 'documents' && Object.values(invoiceForm).some((value) => value.trim()) ? ' · sin guardar' : ''}</button>)}
-          </nav>
-
-          {section === 'summary' && <div className="grid gap-4 lg:grid-cols-2">
-          {guidance && <section className="rounded-card border border-brand-200 bg-brand-50 p-4">
-            <p className="text-xs font-black uppercase tracking-wide text-brand-700">Qué significa el estado actual</p>
-            <h3 className="mt-1 text-base font-black text-ink">{guidance.title}</h3>
-            <p className="mt-1 text-sm leading-6 text-ink-muted">{guidance.description}</p>
-            {operationalLink && <Link to={operationalLink.to} onClick={(event) => void openOperationalArea(event, operationalLink.to)} className="mt-3 inline-flex min-h-10 items-center rounded-lg border border-brand-300 bg-white px-3 text-sm font-bold text-brand-700 hover:bg-brand-100">{operationalLink.label} →</Link>}
-          </section>}
-
-          <section className="flex items-start gap-3 rounded-card border border-accent-200 bg-accent-50 p-4">
-            <span className="grid size-11 shrink-0 place-items-center rounded-card bg-accent-100 text-accent-700">
-              {detail.kitchenTicket ? <ChefHat className="size-5" /> : <CalendarClock className="size-5" />}
-            </span>
-            <div>
-              <p className="text-xs font-black uppercase tracking-wide text-accent-700">Estado operativo de Cocina</p>
-              <p className="mt-1 font-extrabold text-ink">{kitchen?.title}</p>
-              <p className="mt-1 text-sm leading-5 text-ink-muted">{kitchen?.description}</p>
-            </div>
-          </section>
-          {Boolean(detail.cakeTasks?.length) && <section className="rounded-card border border-line bg-white p-4 lg:col-span-2">
+          <ResponsiveSectionNav
+            variant="sidebar"
+            label="Sección del pedido"
+            navigationLabel="Secciones del pedido"
+            value={section}
+            groups={[{ items: DETAIL_SECTIONS.map((item) => ({ ...item, pending: item.value === 'documents' && hasInvoiceDraft })) }]}
+            onChange={(value) => {
+              const item = DETAIL_SECTIONS.find((entry) => entry.value === value);
+              if (item) setSection(item.value);
+            }}
+          >
+          <div className="@container/order-detail grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+          {section === 'summary' && <>
+          <FormSection
+            title={isPreparedReady ? 'Disponibilidad y entrega' : 'Estado operativo de Cocina'}
+            icon={isPreparedReady ? Store : detail.kitchenTicket ? ChefHat : CalendarClock}
+            density="compact"
+            headingLevel={2}
+          >
+            <p className="text-sm font-bold text-ink">{kitchen?.title}</p>
+            <p className="mt-1 text-sm leading-5 text-ink-muted">{kitchen?.description}</p>
+          </FormSection>
+          {Boolean(detail.cakeTasks?.length) && <section className="rounded-card border border-line bg-white p-4">
             <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-black text-ink">Plan de producción de la torta</h3><span className="text-xs font-bold text-brand-700">{detail.cakeTasks?.filter((task) => task.status === 'DONE').length} de {detail.cakeTasks?.length} etapas terminadas</span></div>
             <ol className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{detail.cakeTasks?.map((task) => <li key={task.id} className={`rounded-lg border p-3 text-sm ${task.status === 'BLOCKED' ? 'border-red-300 bg-red-50' : task.status === 'DONE' ? 'border-green-200 bg-green-50' : 'border-line bg-surface-muted'}`}><p className="font-bold text-ink">{({ DESIGN: 'Diseño', BAKING: 'Horneado', COOLING: 'Enfriado', FILLING: 'Relleno', DECORATING: 'Decoración', QA: 'Calidad', DISPATCH: 'Despacho' } as Record<string, string>)[task.station] ?? task.station}</p><p className="mt-1 text-xs text-ink-muted">{task.workDate} · {task.status === 'DONE' ? 'Terminada' : task.status === 'IN_PROGRESS' ? 'En proceso' : task.status === 'BLOCKED' ? 'Bloqueada' : task.assigned ? 'Asignada' : 'Sin responsable'}</p></li>)}</ol>
           </section>}
-          </div>}
+          </>}
 
-          {section === 'documents' && <>
+          {section === 'documents' && <FormSection title="Ticket y comprobante" icon={ReceiptText} density="compact" headingLevel={2}>
+          <div className="grid min-w-0 gap-4">
           {detail.receiptMode !== 'INTERNAL_ONLY' && <section className="rounded-card border border-line bg-white p-4">
             <p className="text-xs font-bold uppercase tracking-wide text-brand-700">Ticket interno</p>
             <p className="mt-1 text-sm text-ink-muted">Resumen para identificar la entrega. No sustituye la boleta o factura.</p>
             <Button className="mt-3" size="sm" variant="outline" leftIcon={<ReceiptText className="size-4" />} onClick={() => setReceiptOpen(true)}>Ver e imprimir ticket</Button>
           </section>}
           {detail.receiptMode === 'INTERNAL_ONLY' && (
+            <div className="grid gap-4 @min-[640px]/order-detail:grid-cols-2">
             <section className="rounded-card border border-brand-200 bg-brand-50 p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
@@ -430,10 +486,24 @@ export const OrderDetailPanel = ({ orderNumber, onClose, onChanged }: OrderDetai
               </div>
               <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-brand-200 pt-3">
                 <Button size="sm" leftIcon={<ReceiptText className="size-4" />} onClick={() => setReceiptOpen(true)}>{detail.internalReceiptPrintCount > 0 ? 'Reimprimir ticket' : 'Ver e imprimir ticket'}</Button>
-                {can(PERM.INVOICE_MANAGE) && <Button size="sm" variant="ghost" onClick={() => setShowExternalFiscal((value) => !value)}>{showExternalFiscal ? 'Ocultar contingencia fiscal' : 'Registrar CPE externo'}</Button>}
                 <span className="text-xs text-ink-muted">{detail.internalReceiptPrintCount ? `${detail.internalReceiptPrintCount} apertura${detail.internalReceiptPrintCount === 1 ? '' : 's'} de impresión registrada${detail.internalReceiptPrintCount === 1 ? '' : 's'}` : 'Aún no se abrió la impresión'}</span>
               </div>
             </section>
+            <section className="rounded-card border border-line bg-white p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wide text-ink-muted">Comprobante fiscal</p>
+                  <p className="mt-1 font-bold text-ink">{detail.documentType === 'FACTURA' ? 'Factura electrónica' : 'Boleta de venta electrónica'}</p>
+                  <p className="mt-0.5 text-xs text-ink-muted">{detail.billingName || detail.contactName || 'Consumidor final'}{detail.billingDocNumber ? ` · ${detail.billingDocType} ${detail.billingDocNumber}` : ''}</p>
+                </div>
+                <Badge variant={detail.invoiceStatus === 'ISSUED' ? 'success' : detail.invoiceStatus === 'FAILED' || detail.invoiceStatus === 'VOIDED' ? 'danger' : 'accent'}>
+                  {detail.invoiceStatus === 'ISSUED' ? 'Emitido' : detail.invoiceStatus === 'FAILED' ? 'Falló la emisión' : detail.invoiceStatus === 'VOIDED' ? 'Anulado' : 'Pendiente'}
+                </Badge>
+              </div>
+              <p className="mt-3 border-t border-line pt-3 text-xs leading-5 text-ink-muted">El ticket interno sirve para la entrega. El comprobante fiscal se registra después de emitirlo con tu OSE o integrador SUNAT.</p>
+              {can(PERM.INVOICE_MANAGE) && !['PENDING_PAYMENT', 'CANCELLED', 'REFUNDED'].includes(detail.status) && <Button className="mt-3" size="sm" variant="outline" onClick={() => setShowExternalFiscal((value) => !value)}>{showExternalFiscal ? 'Ocultar formulario fiscal' : 'Registrar CPE externo'}</Button>}
+            </section>
+            </div>
           )}
 
           {(detail.receiptMode !== 'INTERNAL_ONLY' || showExternalFiscal) && <section className="rounded-card border border-line bg-gradient-to-r from-surface-muted to-white p-4">
@@ -488,7 +558,8 @@ export const OrderDetailPanel = ({ orderNumber, onClose, onChanged }: OrderDetai
               </>
             )}
           </section>}
-          </>}
+          </div>
+          </FormSection>}
 
           {section === 'summary' && <>
           <OrderTermsEvidence acceptance={detail.termsAcceptanceJson} />
@@ -498,10 +569,9 @@ export const OrderDetailPanel = ({ orderNumber, onClose, onChanged }: OrderDetai
             </p>
           )}
 
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+          <div className="grid gap-4">
           {/* --- Contacto: lo primero que necesita quien atiende la llamada --- */}
-          <section className="order-1 rounded-card border border-line bg-white p-4">
-            <SectionTitle>Contacto y entrega</SectionTitle>
+          <FormSection title="Contacto y entrega" icon={Store} density="compact" headingLevel={2}>
             <div className="grid gap-2.5 text-sm">
               <p className="flex items-center gap-2 rounded-field border border-line bg-surface-muted px-3 py-2 text-ink">
                 <Store className="size-4 shrink-0 text-brand-700" />
@@ -511,8 +581,40 @@ export const OrderDetailPanel = ({ orderNumber, onClose, onChanged }: OrderDetai
                 </span>
               </p>
               <p className="font-medium text-ink">{detail.contactName ?? 'Sin nombre'}</p>
-              <OrderCustomerJourney order={detail} staff onChanged={() => void load(true)} />
-              <OrderCustomerContact key={detail.orderNumber} order={detail} onRecorded={async () => { await load(true); onChanged?.(); }} />
+              {detail.gift && (
+                <div className="rounded-card border border-violet-200 bg-violet-50/70 p-3">
+                  <div className="flex items-start gap-3">
+                    <span className="grid size-9 shrink-0 place-items-center rounded-full bg-white text-violet-700 shadow-sm ring-1 ring-violet-200" aria-hidden="true">
+                      <Gift className="size-4" />
+                    </span>
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div>
+                        <p className="text-xs font-bold uppercase tracking-[0.12em] text-violet-800">Pedido para regalo</p>
+                        <p className="mt-1 font-bold text-ink">Destinatario: {detail.gift.recipientName}</p>
+                      </div>
+                      {detail.gift.recipientPhone && (
+                        <p className="text-sm text-ink-muted">
+                          Teléfono del destinatario:{' '}
+                          <a className="font-semibold text-brand-700 underline decoration-brand-300 underline-offset-2" href={`tel:${detail.gift.recipientPhone}`}>
+                            {detail.gift.recipientPhone}
+                          </a>
+                        </p>
+                      )}
+                      {detail.gift.message && (
+                        <div className="rounded-field border border-violet-200 bg-white px-3 py-2 text-sm text-ink">
+                          <span className="font-semibold">Mensaje:</span>{' '}
+                          <span className="whitespace-pre-wrap">{detail.gift.message}</span>
+                        </div>
+                      )}
+                      <p className="text-xs font-semibold text-violet-900">
+                        {detail.gift.hidePrices ? 'Precios ocultos para el destinatario' : 'Precios visibles para el destinatario'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+              {!isPreparedReady && <OrderCustomerJourney order={detail} staff onChanged={() => void load(true)} />}
+              <OrderCustomerContact key={detail.orderNumber} order={detail} prepared={isPreparedReady} onRecorded={async () => { await load(true); onChanged?.(); }} />
               {detail.deliveryType === 'DELIVERY' ? (
                 <div className="space-y-4"><DeliveryDestination address={address} notes={detail.notes} />
                   {detail.deliveryVehicleType === 'CAR' && <p className="text-sm text-ink-muted">{detail.deliveryHandlingInstructions}</p>}
@@ -531,20 +633,35 @@ export const OrderDetailPanel = ({ orderNumber, onClose, onChanged }: OrderDetai
                 </p>
               ) : null}
             </div>
+          </FormSection>
+
+          <div className="grid min-w-0 content-start items-start gap-4 @min-[640px]/order-detail:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+          {/* --- Resumen operativo: tarjetas del mismo nivel, sin huecos artificiales --- */}
+          <section className="min-w-0 rounded-card border border-line bg-white p-4">
+            <SectionTitle>Importes</SectionTitle>
+            <dl className="grid gap-1.5 text-sm">
+              <Amount label="Subtotal" value={detail.subtotal} />
+              {detail.deliveryFee > 0 && <Amount label={detail.deliveryVehicleType === 'CAR' ? 'Entrega en auto' : 'Delivery'} value={detail.deliveryFee} />}
+              {detail.cakeDeliveryFee && detail.cakeDeliveryFee > 0 && <p className="text-xs text-ink-muted">Incluye {formatCurrency(detail.cakeDeliveryFee)} por manejo especial de torta.</p>}
+              {detail.discountTotal > 0 && <Amount label="Descuentos" value={-detail.discountTotal} />}
+              {detail.walletAmount > 0 && <Amount label="Pagado con saldo" value={-detail.walletAmount} />}
+              <Amount label="Total" value={detail.grandTotal} strong />
+              {detail.taxTotal > 0 && <p className="text-xs text-ink-muted">Incluye IGV {formatCurrency(detail.taxTotal)}</p>}
+            </dl>
           </section>
 
           {/* --- Lineas con su personalizacion completa --- */}
-          <section className="order-3 rounded-card border border-line bg-white p-4 lg:col-span-2">
+          <section className="min-w-0 rounded-card border border-line bg-white p-4">
             <SectionTitle>Platos ({detail.detailItems.length})</SectionTitle>
             <ul className="grid gap-3">
               {detail.detailItems.map((item) => (
                 <li key={item.id} className="rounded-card border border-line p-3">
                   <div className="flex items-baseline justify-between gap-3">
-                    <p className="font-medium text-ink">
+                    <p className="min-w-0 wrap-anywhere font-medium text-ink">
                       {item.quantity}x {item.productNameSnapshot}
                       {item.variantNameSnapshot ? ` · ${item.variantNameSnapshot}` : ''}
                     </p>
-                    <span className="shrink-0 text-sm font-medium">
+                    <span className="min-w-0 max-w-[50%] wrap-anywhere text-right text-sm font-medium tabular-nums">
                       {formatCurrency(item.lineTotal)}
                     </span>
                   </div>
@@ -565,15 +682,6 @@ export const OrderDetailPanel = ({ orderNumber, onClose, onChanged }: OrderDetai
                     </ul>
                   )}
 
-                  {item.allergens.length > 0 && (
-                    <p className="mt-2 flex flex-wrap gap-1">
-                      {item.allergens.map((allergen) => (
-                        <Badge key={allergen} variant="danger">
-                          {allergen}
-                        </Badge>
-                      ))}
-                    </p>
-                  )}
 
                   {item.specialInstructions && (
                     <p className="mt-2 whitespace-pre-wrap text-sm text-ink">
@@ -586,36 +694,21 @@ export const OrderDetailPanel = ({ orderNumber, onClose, onChanged }: OrderDetai
             </ul>
           </section>
 
-          {/* --- Importes --- */}
-          <section className="order-2 rounded-card border border-line bg-white p-4">
-            <SectionTitle>Importes</SectionTitle>
-            <dl className="grid gap-1.5 text-sm">
-              <Amount label="Subtotal" value={detail.subtotal} />
-              {detail.deliveryFee > 0 && <Amount label={detail.deliveryVehicleType === 'CAR' ? 'Entrega en auto' : 'Delivery'} value={detail.deliveryFee} />}
-              {detail.cakeDeliveryFee && detail.cakeDeliveryFee > 0 && <p className="text-xs text-ink-muted">Incluye {formatCurrency(detail.cakeDeliveryFee)} por manejo especial de torta.</p>}
-              {detail.discountTotal > 0 && (
-                <Amount label="Descuentos" value={-detail.discountTotal} />
-              )}
-              {detail.walletAmount > 0 && (
-                <Amount label="Pagado con saldo" value={-detail.walletAmount} />
-              )}
-              <Amount label="Total" value={detail.grandTotal} strong />
-              {detail.taxTotal > 0 && (
-                <p className="text-xs text-ink-muted">
-                  Incluye IGV {formatCurrency(detail.taxTotal)}
-                </p>
-              )}
-            </dl>
-          </section>
+          </div>
           </div>
           </>}
 
-          {section === 'payments' && <>
-          {/* --- Pago y devoluciones --- */}
-          <section className="rounded-card border border-line bg-white p-4 sm:p-5">
-            <SectionTitle>Pago</SectionTitle>
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-card bg-surface-muted px-4 py-3 text-sm"><span className="text-ink-muted">Total del pedido</span><strong className="text-lg text-ink">{formatCurrency(detail.grandTotal)}</strong></div>
-            <p className="mb-3 text-xs leading-5 text-ink-muted">Aquí ves si el dinero fue cobrado, sigue pendiente o se devolvió. El estado del cobro puede requerir atención incluso después de cancelar el pedido.</p>
+          {section === 'payments' && <FormSection title="Pago y devoluciones" icon={CreditCard} density="compact" headingLevel={2}>
+            <div className="mb-3 flex flex-wrap items-start gap-2">
+              <Badge variant={paymentTotals.pendingRefund > 0 ? 'warning' : paymentTotals.refunded > 0 ? 'success' : 'neutral'}>
+                {paymentTotals.pendingRefund > 0 ? 'Devolución en curso' : paymentTotals.refunded > 0 ? 'Con devoluciones' : 'Sin devoluciones'}
+              </Badge>
+            </div>
+            <div className="mb-4 grid gap-3 @min-[568px]/order-detail:grid-cols-3">
+              <div className="min-w-0 rounded-card border border-line bg-surface-muted p-3"><p className="text-xs text-ink-muted">Total del pedido</p><p className="mt-1 wrap-anywhere text-lg font-black text-ink tabular-nums">{formatCurrency(detail.grandTotal)}</p></div>
+              <div className="min-w-0 rounded-card border border-brand-200 bg-brand-50/60 p-3"><p className="text-xs text-brand-700">Cobrado</p><p className="mt-1 wrap-anywhere text-lg font-black text-brand-900 tabular-nums">{formatCurrency(paymentTotals.paid)}</p></div>
+              <div className="min-w-0 rounded-card border border-accent-200 bg-accent-50/60 p-3"><p className="text-xs text-accent-700">Devuelto / en curso</p><p className="mt-1 wrap-anywhere text-lg font-black text-accent-900 tabular-nums">{formatCurrency(paymentTotals.refunded + paymentTotals.pendingRefund)}</p></div>
+            </div>
             {detail.payments.length === 0 ? (
               <p className="text-sm text-ink-muted">
                 {can(PERM.PAYMENT_READ) || can(PERM.PAYMENT_REFUND)
@@ -623,14 +716,14 @@ export const OrderDetailPanel = ({ orderNumber, onClose, onChanged }: OrderDetai
                   : 'Tu rol no incluye el permiso para ver los cobros.'}
               </p>
             ) : (
-              <ul className="grid gap-3">
+              <ul className="grid gap-4">
                 {detail.payments.map((payment) => {
                   const remaining = remainingToRefund(payment);
                   const canRefund =
                     can(PERM.PAYMENT_REFUND) && payment.provider !== 'wallet' && payment.status === 'SUCCEEDED' && remaining > 0;
 
                   return (
-                    <li key={payment.id} className="rounded-card border border-line p-3">
+                    <li key={payment.id} className="rounded-card border border-line bg-surface-muted/20 p-4 shadow-e1">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="inline-flex items-center gap-2 text-sm font-medium text-ink">
                           <CreditCard className="size-4" />
@@ -683,9 +776,9 @@ export const OrderDetailPanel = ({ orderNumber, onClose, onChanged }: OrderDetai
                       )}
 
                       {payment.refunds.length > 0 && (
-                        <ul className="mt-2 grid gap-1 border-t border-line pt-2 text-sm text-ink-muted">
+                        <ul className="mt-3 grid gap-2 border-t border-line pt-3 text-sm text-ink-muted">
                           {payment.refunds.map((refund) => (
-                            <li key={refund.id}>
+                            <li key={refund.id} className="rounded-card bg-surface-muted p-2.5">
                               {formatCurrency(refund.amount)} ·{' '}
                               {REFUND_STATUS_LABEL[refund.status] ?? refund.status} ·{' '}
                               {refund.reason}
@@ -696,7 +789,7 @@ export const OrderDetailPanel = ({ orderNumber, onClose, onChanged }: OrderDetai
 
                       {['yape', 'plin'].includes(payment.provider) && (can(PERM.PAYMENT_VERIFY) || can(PERM.PAYMENT_REFUND)) && <div className="mt-3 border-t border-line pt-3"><Button variant="outline" size="sm" onClick={() => navigate(`${ROUTES.adminDirectPayments}?pedido=${encodeURIComponent(detail.orderNumber)}`)}>Ver reporte y devoluciones de {payment.provider === 'yape' ? 'Yape' : 'Plin'}</Button></div>}
                       {canRefund && !['yape', 'plin'].includes(payment.provider) && (
-                        <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-line pt-3">
+                        <div className="mt-4 grid gap-3 rounded-card border border-red-200 bg-red-50/40 p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
                           {/* El importe es OBLIGATORIO en el esquema del servidor:
                               no hay reembolso "total" implicito. Se precarga con lo
                               que queda para que el caso normal sea un solo toque. */}
@@ -724,7 +817,7 @@ export const OrderDetailPanel = ({ orderNumber, onClose, onChanged }: OrderDetai
                           >
                             Devolver
                           </Button>
-                          <p className="w-full text-xs text-ink-muted">
+                          <p className="text-xs text-ink-muted sm:col-span-2">
                             {manualRefund(payment.provider)
                               ? `Quedan ${formatCurrency(remaining)}. Entrega o transfiere el dinero antes de registrar la devolución; el sistema solo deja constancia.`
                               : `Quedan ${formatCurrency(remaining)}. La devolución se solicitará al proveedor de pago.`}
@@ -736,33 +829,70 @@ export const OrderDetailPanel = ({ orderNumber, onClose, onChanged }: OrderDetai
                 })}
               </ul>
             )}
-          </section>
-          </>}
+          </FormSection>}
 
-          {section === 'history' && <>
-          {/* --- Historial: quien lo movio, cuando y por que --- */}
-          <section className="rounded-card border border-line bg-white p-4 sm:p-5">
-            <SectionTitle>Historial</SectionTitle>
-            <p className="mb-3 text-xs text-ink-muted">Muestra cuándo cambió el pedido, quién inició el cambio y cualquier motivo guardado.</p>
-            <ol className="grid gap-2 text-sm">
-              {detail.statusHistory.map((entry) => (
-                <li key={entry.id} className="border-l-2 border-line pl-3">
-                  <p className="text-ink">
-                    {entry.fromStatus ? `${statusLabel(entry.fromStatus)} → ` : ''}
-                    {statusLabel(entry.toStatus)}
-                  </p>
-                  <p className="text-xs text-ink-muted">
-                    {formatDate(entry.createdAt)} · {sourceLabel[entry.source] ?? entry.source}
-                    {entry.comment ? ` · ${entry.comment}` : ''}
-                  </p>
-                </li>
-              ))}
-              {detail.statusHistory.length === 0 && (
-                <li className="text-ink-muted">Sin cambios de estado registrados.</li>
-              )}
-            </ol>
-          </section>
-          </>}
+          {section === 'history' && <FormSection title="Historial del pedido" icon={History} density="compact" headingLevel={2}>
+            <Badge variant="neutral">{detail.statusHistory.length} {detail.statusHistory.length === 1 ? 'evento' : 'eventos'}</Badge>
+
+            {(() => {
+              const latestHistory = detail.statusHistory[detail.statusHistory.length - 1];
+              return (
+                <>
+                  <div className="mt-4 grid gap-3 @min-[568px]/order-detail:grid-cols-3">
+                    <div className="rounded-card border border-line bg-surface-muted/35 p-3">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Estado actual</p>
+                      <div className="mt-2"><OrderStatusBadge status={detail.status} /></div>
+                    </div>
+                    <div className="rounded-card border border-line bg-surface-muted/35 p-3">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Último cambio</p>
+                      <p className="mt-2 text-sm font-semibold text-ink">{latestHistory ? formatDate(latestHistory.createdAt) : 'Sin movimientos'}</p>
+                    </div>
+                    <div className="rounded-card border border-line bg-surface-muted/35 p-3">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Origen</p>
+                      <p className="mt-2 text-sm font-semibold text-ink">{latestHistory ? (sourceLabel[latestHistory.source] ?? latestHistory.source) : '—'}</p>
+                    </div>
+                  </div>
+
+                  {detail.statusHistory.length > 0 ? (
+                    <ol className="mt-6 grid gap-0">
+                      {detail.statusHistory.map((entry, index) => {
+                        const isLatest = index === detail.statusHistory.length - 1;
+                        return (
+                          <li key={entry.id} className="relative grid grid-cols-[28px_minmax(0,1fr)] gap-3 pb-5 last:pb-0 after:absolute after:bottom-0 after:left-[13px] after:top-8 after:w-px after:bg-line last:after:hidden">
+                            <span className={'relative z-10 grid size-7 place-items-center rounded-full border-2 ' + (isLatest ? 'border-brand-600 bg-brand-600 text-white' : 'border-brand-200 bg-brand-50 text-brand-700')}>
+                              <Check className="size-3.5" strokeWidth={3} aria-hidden="true" />
+                            </span>
+                            <article className={'rounded-card border p-3 sm:p-4 ' + (isLatest ? 'border-brand-200 bg-brand-50/50' : 'border-line bg-surface-muted/25')}>
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <p className="font-semibold text-ink">
+                                  {entry.fromStatus ? statusLabel(entry.fromStatus) + ' → ' : ''}
+                                  {statusLabel(entry.toStatus)}
+                                </p>
+                                {isLatest && <Badge variant="success">Actual</Badge>}
+                              </div>
+                              <p className="mt-1 text-xs text-ink-muted">
+                                {formatDate(entry.createdAt)} · {sourceLabel[entry.source] ?? entry.source}
+                              </p>
+                              {entry.comment && (
+                                <p className="mt-3 rounded-card border border-line bg-white/80 px-3 py-2 text-sm text-ink-muted">{entry.comment}</p>
+                              )}
+                            </article>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  ) : (
+                    <div className="mt-5 rounded-card border border-dashed border-line bg-surface-muted/30 px-4 py-8 text-center">
+                      <p className="text-sm font-semibold text-ink">Sin cambios de estado registrados</p>
+                      <p className="mt-1 text-xs text-ink-muted">Los movimientos aparecerán aquí cuando el pedido avance.</p>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+          </FormSection>}
+          </div>
+          </ResponsiveSectionNav>
         </div>
       )}
     </Modal>
@@ -778,6 +908,6 @@ const SectionTitle = ({ children }: { children: ReactNode }) => (
 const Amount = ({ label, value, strong }: { label: string; value: number; strong?: boolean }) => (
   <div className="flex items-baseline justify-between gap-3">
     <dt className={strong ? 'font-semibold text-ink' : 'text-ink-muted'}>{label}</dt>
-    <dd className={strong ? 'font-bold text-ink' : 'text-ink'}>{formatCurrency(value)}</dd>
+    <dd className={`min-w-0 wrap-anywhere text-right text-ink tabular-nums ${strong ? 'font-bold' : ''}`}>{formatCurrency(value)}</dd>
   </div>
 );

@@ -19,6 +19,7 @@ export class SubscriptionPlan extends Model<InferAttributes<SubscriptionPlan>, I
   declare name: string;
   declare description: string;
   declare monthlyPrice: number;
+  declare providerPlanId: CreationOptional<string | null>;
   declare itemsJson: Array<{ variantId: number; quantity: number }>;
   declare branchIdsJson: number[];
   declare leadDays: CreationOptional<number>;
@@ -39,6 +40,7 @@ SubscriptionPlan.init({
   name: { type: DataTypes.STRING(100), allowNull: false },
   description: { type: DataTypes.TEXT, allowNull: false },
   monthlyPrice: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
+  providerPlanId: { type: DataTypes.STRING(100), allowNull: true },
   itemsJson: { type: DataTypes.JSON, allowNull: false },
   branchIdsJson: { type: DataTypes.JSON, allowNull: false },
   leadDays: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false, defaultValue: 3 },
@@ -49,9 +51,10 @@ SubscriptionPlan.init({
   version: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false, defaultValue: 1 },
   effectiveFrom: { type: DataTypes.DATE, allowNull: true },
   archivedAt: { type: DataTypes.DATE, allowNull: true },
-  createdAt: DataTypes.DATE,
-  updatedAt: DataTypes.DATE,
-}, { sequelize, modelName: 'SubscriptionPlan', tableName: 'subscription_plans' });
+  createdAt: { type: DataTypes.DATE, allowNull: false },
+  updatedAt: { type: DataTypes.DATE, allowNull: false },
+}, { sequelize, modelName: 'SubscriptionPlan', tableName: 'subscription_plans',
+    indexes: [{ name: 'idx_subscription_plans_publication', fields: ['is_active', 'effective_from', 'archived_at'] }] });
 
 export const SUBSCRIPTION_STATUS = {
   PENDING: 'PENDING', ACTIVE: 'ACTIVE', PAST_DUE: 'PAST_DUE', CANCELED: 'CANCELED',
@@ -83,9 +86,9 @@ export class Subscription extends Model<InferAttributes<Subscription>, InferCrea
 
 Subscription.init({
   id: { type: DataTypes.BIGINT.UNSIGNED, primaryKey: true, autoIncrement: true },
-  planId: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false },
-  userId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false },
-  branchId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false },
+  planId: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false, references: { model: 'subscription_plans', key: 'id' }, onDelete: 'RESTRICT' },
+  userId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false, references: { model: 'users', key: 'id' }, onDelete: 'RESTRICT' },
+  branchId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false, references: { model: 'branches', key: 'id' }, onDelete: 'RESTRICT' },
   status: { type: DataTypes.ENUM(...Object.values(SUBSCRIPTION_STATUS)), allowNull: false, defaultValue: SUBSCRIPTION_STATUS.PENDING },
   providerReference: { type: DataTypes.STRING(100), allowNull: true, unique: true },
   planNameSnapshot: { type: DataTypes.STRING(100), allowNull: false },
@@ -100,12 +103,13 @@ Subscription.init({
   lastSyncAt: { type: DataTypes.DATE, allowNull: true },
   lastSyncError: { type: DataTypes.STRING(500), allowNull: true },
   cancellationReason: { type: DataTypes.STRING(500), allowNull: true },
-  createdAt: DataTypes.DATE,
-  updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false },
+  updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'Subscription', tableName: 'subscriptions', indexes: [
-  { name: 'idx_subscriptions_user_status', fields: ['user_id', 'status'] },
-  { name: 'idx_subscriptions_plan_status', fields: ['plan_id', 'status'] },
-] });
+      { name: 'idx_subscriptions_user_status', fields: ['user_id', 'status'] },
+      { name: 'idx_subscriptions_plan_status', fields: ['plan_id', 'status'] },
+      { name: 'idx_subscriptions_billing', fields: ['status', 'next_charge_at'] },
+    ] });
 
 export class SubscriptionCycle extends Model<InferAttributes<SubscriptionCycle>, InferCreationAttributes<SubscriptionCycle>> {
   declare id: CreationOptional<number>;
@@ -123,16 +127,16 @@ export class SubscriptionCycle extends Model<InferAttributes<SubscriptionCycle>,
 
 SubscriptionCycle.init({
   id: { type: DataTypes.BIGINT.UNSIGNED, primaryKey: true, autoIncrement: true },
-  subscriptionId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false },
+  subscriptionId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false, references: { model: 'subscriptions', key: 'id' }, onDelete: 'RESTRICT' },
   providerInvoiceId: { type: DataTypes.STRING(100), allowNull: false, unique: true },
   providerPaymentId: { type: DataTypes.STRING(100), allowNull: true },
   amount: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
   paidAt: { type: DataTypes.DATE, allowNull: false },
   expiresAt: { type: DataTypes.DATE, allowNull: false },
-  orderId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true, unique: true },
+  orderId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true, unique: true, references: { model: 'orders', key: 'id' }, onDelete: 'RESTRICT' },
   scheduledAt: { type: DataTypes.DATE, allowNull: true },
-  createdAt: DataTypes.DATE,
-  updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false },
+  updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'SubscriptionCycle', tableName: 'subscription_cycles', indexes: [
   { name: 'idx_subscription_cycles_subscription', fields: ['subscription_id', 'paid_at'] },
 ] });

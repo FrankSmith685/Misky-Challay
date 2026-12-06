@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CircleCheck, Gift, Pencil, Plus, RotateCcw, Sparkles, Users, Wallet } from 'lucide-react';
+import { Menu, MenuItem, Tooltip } from '@mui/material';
+import { BarChart3, ChevronDown, Gift, MoreHorizontal, Pencil, Plus, RotateCcw, SlidersHorizontal, Wallet } from 'lucide-react';
 import toast from '@components/mui/MuiToast';
-import { Card, CardDescription } from '@components/ui/Card';
+import { Card } from '@components/ui/Card';
 import { Badge } from '@components/ui/Badge';
 import { Button } from '@components/ui/Button';
 import { Input } from '@components/ui/Input';
 import { Select, SelectOption } from '@components/ui/Select';
 import { Modal } from '@components/ui/Modal';
+import { FormGrid, FormSection } from '@components/ui/FormSection';
+import { ListToolbar, ListToolbarSelect } from '@components/ui/ListToolbar';
+import { ResponsiveSectionNav } from '@components/ui/ResponsiveSectionNav';
 import { useConfirm } from '@components/ui/ConfirmDialog';
-import { PageLoader } from '@components/common/PageLoader';
-import { PageHeader } from '@components/common/PageHeader';
+import { EmptyState } from '@components/common/EmptyState';
+import { ModuleLoader } from '@components/common/PageLoader';
+import { AdminPageHeader } from '@features/admin/components/AdminPageHeader';
 import { LoadError } from '@components/common/LoadError';
 import { getApiErrorMessage } from '@services/api/client';
 import { formatCurrency } from '@lib/format';
@@ -22,7 +27,6 @@ import {
   type AdminPlan,
   type AdminPlanBenefit,
 } from '../services/commercialAdmin.service';
-import { OperationsMetricStrip } from '../components/OperationsMetricStrip';
 
 const EMPTY = { code: '', name: '', description: '', price: '', grantedCredit: '', validityDays: '30' };
 const EMPTY_BENEFIT = {
@@ -34,6 +38,10 @@ const EMPTY_BENEFIT = {
 
 /** Los tres importes que se teclean en la tarjeta: lo unico que hay que proteger. */
 type PlanAmounts = Pick<AdminPlan, 'price' | 'grantedCredit' | 'validityDays'>;
+type RechargeSection = 'plans' | 'summary';
+type PlanStatusFilter = 'ALL' | 'ACTIVE' | 'INACTIVE';
+
+const planStatus = activeStateMap('Activo', 'Apagado');
 
 const amountsOf = (plan: AdminPlan): PlanAmounts => ({
   price: plan.price,
@@ -88,6 +96,11 @@ const PlansAdminPage = () => {
   const [form, setForm] = useState(EMPTY);
   const [editing, setEditing] = useState<AdminPlan | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [section, setSection] = useState<RechargeSection>('plans');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<PlanStatusFilter>('ALL');
+  const [planMenu, setPlanMenu] = useState<{ plan: AdminPlan; anchor: HTMLElement } | null>(null);
 
   const [benefit, setBenefit] = useState(EMPTY_BENEFIT);
 
@@ -176,274 +189,382 @@ const PlansAdminPage = () => {
     );
   };
 
-  if (isLoading) return <PageLoader />;
+  if (isLoading) return <ModuleLoader />;
+
+  const term = query.trim().toLocaleLowerCase('es');
+  const hasFilters = Boolean(term) || statusFilter !== 'ALL';
+  const activeCount = plans.filter((plan) => plan.isActive).length;
+  const visiblePlans = plans
+    .filter((plan) =>
+      (statusFilter === 'ALL' || plan.isActive === (statusFilter === 'ACTIVE')) &&
+      `${plan.name} ${plan.code}`.toLocaleLowerCase('es').includes(term),
+    )
+    .sort((first, second) => Number(second.isActive) - Number(first.isActive));
+  const clearFilters = () => {
+    setQuery('');
+    setStatusFilter('ALL');
+  };
 
   return (
-    <div>
-      <PageHeader
-        eyebrow="Fidelización"
-        title="Planes"
-        description="El cliente paga el precio y recibe saldo; la diferencia corresponde a la bonificación."
-        icon={Wallet}
-        action={
-          canManage ? (
-            <Button leftIcon={<Plus className="size-4" />} onClick={() => setIsCreating(true)}>Nuevo plan</Button>
-          ) : undefined
-        }
-      />
+    <div className="grid min-w-0 gap-4">
+      <AdminPageHeader className="mb-0" eyebrow="Fidelización" title="Recargas anteriores" icon={Wallet} />
 
-      <OperationsMetricStrip
-        className="mb-5"
-        ariaLabel="Resumen de fidelización"
-        metrics={[
-          { label: 'Planes', value: plans.length, icon: Wallet },
-          { label: 'Publicados', value: plans.filter((plan) => plan.isActive).length, icon: CircleCheck, tone: 'brand' },
-          { label: 'Clientes vigentes', value: plans.reduce((total, plan) => total + (plan.activeSubscribers ?? 0), 0), icon: Users, tone: 'neutral' },
-          { label: 'Beneficios activos', value: plans.reduce((total, plan) => total + plan.benefits.filter((benefit) => benefit.isActive !== false).length, 0), icon: Sparkles, tone: 'accent' },
+      <ResponsiveSectionNav
+        variant="sidebar"
+        label="Sección de recargas"
+        navigationLabel="Secciones de recargas"
+        value={section}
+        groups={[
+          { label: 'Fidelización', items: [{ value: 'plans', label: 'Planes de recarga', icon: Wallet }] },
+          { label: 'Seguimiento', items: [{ value: 'summary', label: 'Resumen', icon: BarChart3 }] },
         ]}
-      />
-
-      {/* Con las tarjetas ya pintadas, un fallo de recarga se avisa encima en vez
-          de vaciar la pantalla y llevarse lo que se estaba tecleando. */}
-      {loadError && plans.length > 0 && (
-        <div
-          role="alert"
-          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-card border border-red-200 bg-red-50/60 px-4 py-3 text-sm text-red-800"
-        >
-          <span>No pudimos actualizar los planes: {loadError}</span>
-          <Button size="sm" variant="outline" onClick={() => void load()}>
-            Reintentar
-          </Button>
-        </div>
-      )}
-
-      {loadError && plans.length === 0 ? (
-        <LoadError
-          title="No pudimos cargar los planes"
-          message={loadError}
-          onRetry={() => void load()}
-        />
-      ) : plans.length === 0 ? (
-        <p className="rounded-card border border-dashed border-line p-10 text-center text-sm text-ink-muted">
-          Todavía no hay planes configurados.
-        </p>
-      ) : (
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {plans.map((plan) => {
-          const dirty = isDirty(plan);
-          const server = serverPlan(plan.id);
-          const bonus = Math.max(0, plan.grantedCredit - plan.price);
-          const bonusPercent = plan.price > 0 ? Math.round((bonus / plan.price) * 100) : 0;
-
-          return (
-          <Card key={plan.id} className={cn('flex flex-col overflow-hidden', plan.isActive ? 'border-brand-100' : 'bg-surface-muted/40 opacity-70')}>
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <p className="font-semibold text-ink">{plan.name}</p>
-                <p className="text-xs text-ink-muted">
-                  {plan.code}
-                  {plan.activeSubscribers !== undefined && ` · ${plan.activeSubscribers} vigente${plan.activeSubscribers === 1 ? '' : 's'}`}
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {dirty && <Badge variant="warning">Sin guardar</Badge>}
-                <StatusBadge status={String(plan.isActive)} map={activeStateMap('Activo', 'Apagado')} />
-              </div>
+        onChange={(value) => setSection(value as RechargeSection)}
+      >
+        <div className="@container grid min-w-0 gap-4">
+          {loadError && plans.length > 0 && (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-red-200 bg-red-50/60 px-3 py-2 text-sm text-red-800">
+              <span className="min-w-0 wrap-anywhere">No pudimos actualizar los planes: {loadError}</span>
+              <Button size="sm" variant="outline" onClick={() => void load()}>Reintentar</Button>
             </div>
+          )}
 
-            <div className="mt-4 rounded-card border border-brand-100 bg-gradient-to-br from-brand-50 via-white to-accent-50/40 p-4">
-              <p className="text-[10px] font-extrabold uppercase tracking-[.14em] text-brand-700">Propuesta de valor</p>
-              <div className="mt-3 grid grid-cols-3 divide-x divide-brand-100 text-center">
-                <div className="px-2"><p className="text-[10px] text-ink-muted">Paga</p><p className="mt-1 text-lg font-black text-ink">{formatCurrency(plan.price)}</p></div>
-                <div className="px-2"><p className="text-[10px] text-ink-muted">Recibe</p><p className="mt-1 text-lg font-black text-brand-800">{formatCurrency(plan.grantedCredit)}</p></div>
-                <div className="px-2"><p className="text-[10px] text-ink-muted">Gana extra</p><p className="mt-1 text-lg font-black text-accent-700">{bonusPercent}%</p></div>
+          {section === 'plans' ? (
+            <FormSection
+              title="Planes de recarga"
+              icon={Wallet}
+              density="compact"
+              headingLevel={2}
+              className="min-w-0 p-3.5 [&>[data-ui-form-section-header]]:mb-3"
+            >
+              <div className="mb-3 flex min-w-0 items-center gap-2">
+                <button
+                  type="button"
+                  aria-expanded={filtersOpen}
+                  aria-controls="recharge-plan-filters"
+                  className="flex min-h-11 min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-field border border-line bg-surface px-2.5 py-2 text-left hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-brand-600"
+                  onClick={() => setFiltersOpen((current) => !current)}
+                >
+                  <span className="flex items-center gap-1.5 text-sm font-semibold">
+                    <SlidersHorizontal aria-hidden="true" className="size-4 shrink-0 text-brand-700" />
+                    <span className="hidden min-[400px]:inline">Buscar y filtrar</span>
+                    <span className="min-[400px]:hidden">Filtros</span>
+                  </span>
+                  <span className="flex items-center gap-1">
+                    {!loadError && (hasFilters ? (
+                      <Badge variant="brand">{visiblePlans.length} {visiblePlans.length === 1 ? 'resultado' : 'resultados'}</Badge>
+                    ) : (
+                      <Badge variant={activeCount ? 'success' : 'neutral'}>{activeCount} {activeCount === 1 ? 'activo' : 'activos'}</Badge>
+                    ))}
+                    <ChevronDown aria-hidden="true" className={cn('size-4 shrink-0 text-ink-muted', filtersOpen && 'rotate-180')} />
+                  </span>
+                </button>
+                {canManage && (
+                  <Tooltip title="Nuevo plan">
+                    <Button
+                      size="sm"
+                      aria-label="Nuevo plan"
+                      onClick={() => setIsCreating(true)}
+                      sx={{ minWidth: 44, minHeight: 44, gap: 1 }}
+                    >
+                      <Plus aria-hidden="true" className="size-4" />
+                      <span className="hidden min-[460px]:inline">Nuevo plan</span>
+                    </Button>
+                  </Tooltip>
+                )}
               </div>
-              <p className="mt-3 text-center text-xs font-semibold text-accent-800">Bonificación real: {formatCurrency(bonus)}</p>
-            </div>
 
-            {canManage ? (
-              <div className="mt-4 rounded-card border border-line bg-surface-muted/45 p-3">
-                <p className="mb-3 text-[10px] font-extrabold uppercase tracking-wide text-ink-muted">Configuración comercial</p>
-                <div className="grid gap-2 sm:grid-cols-3">
-                <Input
-                  label="Precio"
-                  type="number"
-                  step="10"
-                  value={plan.price}
-                  onChange={(e) => patchPlan(plan.id, { price: Number(e.target.value) })}
-                />
-                <Input
-                  label="Saldo"
-                  type="number"
-                  step="10"
-                  value={plan.grantedCredit}
-                  onChange={(e) => patchPlan(plan.id, { grantedCredit: Number(e.target.value) })}
-                />
-                <Input
-                  label="Días bono/beneficios"
-                  type="number"
-                  value={plan.validityDays}
-                  onChange={(e) => patchPlan(plan.id, { validityDays: Number(e.target.value) })}
-                />
-                </div>
+              <div id="recharge-plan-filters" hidden={!filtersOpen} className="mb-3">
+                <ListToolbar
+                  className="shadow-none"
+                  ariaLabel="Buscar y filtrar planes de recarga"
+                  search={{ label: 'Buscar plan', placeholder: 'Nombre o código', value: query, onChange: setQuery }}
+                  results={`${visiblePlans.length} de ${plans.length} planes`}
+                  onReset={hasFilters ? clearFilters : undefined}
+                >
+                  <ListToolbarSelect<PlanStatusFilter>
+                    label="Estado"
+                    value={statusFilter}
+                    onChange={(value) => setStatusFilter(value as PlanStatusFilter)}
+                    options={[
+                      { value: 'ALL', label: 'Todos' },
+                      { value: 'ACTIVE', label: 'Activos' },
+                      { value: 'INACTIVE', label: 'Apagados' },
+                    ]}
+                  />
+                </ListToolbar>
               </div>
-            ) : (
-              <dl className="mt-4 grid grid-cols-3 gap-2 text-sm">
-                {[
-                  { label: 'Precio', value: formatCurrency(plan.price) },
-                  { label: 'Saldo', value: formatCurrency(plan.grantedCredit) },
-                  { label: 'Vigencia', value: `${plan.validityDays} días` },
-                ].map((item) => (
-                  <div key={item.label}>
-                    <dt className="text-xs text-ink-muted">{item.label}</dt>
-                    <dd className="font-semibold text-ink">{item.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            )}
 
-            <div className="mt-3 flex-1">
-              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-muted">
-                Beneficios
-              </p>
-
-              {plan.benefits.length === 0 ? (
-                <CardDescription className="text-xs">Sin beneficios todavia.</CardDescription>
+              {loadError && plans.length === 0 ? (
+                <LoadError title="No pudimos cargar los planes de recarga" message={loadError} onRetry={() => void load()} />
+              ) : visiblePlans.length === 0 ? (
+                <EmptyState
+                  variant="inset"
+                  icon={hasFilters ? SlidersHorizontal : Wallet}
+                  title={plans.length ? 'Ningún plan coincide' : 'Todavía no hay planes de recarga'}
+                  description={plans.length ? 'Ajusta la búsqueda o el estado para ver otros planes.' : undefined}
+                  action={hasFilters ? <Button size="sm" variant="outline" onClick={clearFilters}>Quitar filtros</Button> : undefined}
+                />
               ) : (
-                <ul className="space-y-1.5">
-                  {plan.benefits.map((entry) => {
-                    const off = entry.isActive === false;
+                <div role="list" aria-label="Listado de planes de recarga" className="grid gap-3 @min-[550px]:grid-cols-2 @min-[930px]:grid-cols-3">
+                  {visiblePlans.map((plan) => {
+                    const dirty = isDirty(plan);
+                    const server = serverPlan(plan.id);
+                    const bonus = Math.max(0, plan.grantedCredit - plan.price);
+                    const bonusPercent = plan.price > 0 ? Math.round((bonus / plan.price) * 100) : 0;
+                    const activeBenefits = plan.benefits.filter((entry) => entry.isActive !== false).length;
+                    const toggling = busy === `toggle-${plan.id}`;
 
                     return (
-                    <li
-                      key={entry.id}
-                      className="flex items-center justify-between gap-2 text-xs text-ink-muted"
-                    >
-                      <span className={cn('flex items-center gap-1', off && 'line-through opacity-70')}>
-                        <Gift className={cn('size-3', off ? 'text-ink-muted' : 'text-brand-600')} />
-                        {entry.description}
-                      </span>
+                      <Card
+                        key={plan.id}
+                        role="listitem"
+                        shadow="none"
+                        className={cn('flex min-w-0 flex-col gap-2.5 p-3 @min-[580px]:p-4', plan.isActive && 'border-brand-200')}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
+                            <h3 className="min-w-0 text-sm font-extrabold wrap-anywhere text-ink sm:text-base">{plan.name}</h3>
+                            <div className="flex flex-wrap items-center gap-1">
+                              {dirty && <Badge variant="warning">Sin guardar</Badge>}
+                              <StatusBadge status={String(plan.isActive)} map={planStatus} />
+                            </div>
+                          </div>
+                          <p className="mt-0.5 text-xs wrap-anywhere text-ink-muted">
+                            {plan.code}
+                            {plan.activeSubscribers !== undefined && ` · ${plan.activeSubscribers} cliente${plan.activeSubscribers === 1 ? ' vigente' : 's vigentes'}`}
+                          </p>
+                        </div>
 
-                      {canManage && (
-                        off ? (
-                          /* Apagado, no borrado: la fila sigue ahi y el backend la
-                             reactiva al volver a guardarla (indice unico plan+tipo). */
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            isLoading={busy === `ben-${entry.id}`}
-                            disabled={busy !== null}
-                            onClick={() =>
-                              void run(
-                                `ben-${entry.id}`,
-                                () =>
-                                  commercialApi.setPlanBenefit(plan.id, {
-                                    type: entry.type,
-                                    value: entry.value,
-                                    maxAmountPerOrder: entry.maxAmountPerOrder,
-                                    description: entry.description,
-                                  }),
-                                'Beneficio activado',
-                              )
-                            }
-                          >
-                            Activar
-                          </Button>
+                        <div className="rounded-field bg-brand-50/60 px-2.5 py-2">
+                          <dl className="grid grid-cols-2 gap-2">
+                            <div className="min-w-0">
+                              <dt className="text-xs text-ink-muted">Precio</dt>
+                              <dd className="text-sm font-extrabold wrap-anywhere tabular-nums text-ink @min-[580px]:text-base">{formatCurrency(plan.price)}</dd>
+                            </div>
+                            <div className="min-w-0">
+                              <dt className="text-xs text-ink-muted">Saldo otorgado</dt>
+                              <dd className="text-sm font-extrabold wrap-anywhere tabular-nums text-brand-900 @min-[580px]:text-base">{formatCurrency(plan.grantedCredit)}</dd>
+                            </div>
+                          </dl>
+                          <p className="mt-1 text-xs wrap-anywhere text-ink-muted">
+                            Bonificación {formatCurrency(bonus)} ({bonusPercent}%) · Bono y beneficios por {plan.validityDays} días
+                          </p>
+                        </div>
+
+                        {plan.benefits.length ? (
+                          <details className="group text-xs text-ink-muted">
+                            <summary className="flex min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-field font-semibold text-brand-800 focus-visible:outline-2 focus-visible:outline-brand-600 [&::-webkit-details-marker]:hidden">
+                              <Gift aria-hidden="true" className="size-3.5 shrink-0" />
+                              Beneficios
+                              <Badge variant="neutral">{activeBenefits} {activeBenefits === 1 ? 'activo' : 'activos'}</Badge>
+                              <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 group-open:rotate-180" />
+                            </summary>
+                            <ul className="mt-2 grid gap-2">
+                              {plan.benefits.map((entry) => {
+                                const off = entry.isActive === false;
+
+                                return (
+                                  <li
+                                    key={entry.id}
+                                    className="flex min-w-0 flex-wrap items-center justify-between gap-1 rounded-field bg-surface-muted px-2 py-1 text-xs text-ink-muted"
+                                  >
+                                    <span className={cn('flex min-w-0 items-start gap-1 wrap-anywhere', off && 'line-through opacity-70')}>
+                                      <Gift className={cn('mt-0.5 size-3 shrink-0', off ? 'text-ink-muted' : 'text-brand-600')} />
+                                      {entry.description}
+                                    </span>
+
+                                    {canManage && (
+                                      off ? (
+                                        /* Apagado, no borrado: la fila sigue ahi y el backend la
+                                           reactiva al volver a guardarla (indice unico plan+tipo). */
+                                        <Button
+                                          size="sm"
+                                          variant="ghost"
+                                          isLoading={busy === `ben-${entry.id}`}
+                                          disabled={busy !== null}
+                                          onClick={() =>
+                                            void run(
+                                              `ben-${entry.id}`,
+                                              () =>
+                                                commercialApi.setPlanBenefit(plan.id, {
+                                                  type: entry.type,
+                                                  value: entry.value,
+                                                  maxAmountPerOrder: entry.maxAmountPerOrder,
+                                                  description: entry.description,
+                                                }),
+                                              'Beneficio activado',
+                                            )
+                                          }
+                                        >
+                                          Activar
+                                        </Button>
+                                      ) : (
+                                        <span className="flex shrink-0 items-center">
+                                          <Button
+                                            size="sm"
+                                            variant="ghost"
+                                            aria-label={`Editar ${entry.description}`}
+                                            sx={{ minWidth: 44, minHeight: 44, p: 0 }}
+                                            onClick={() => openBenefit(plan, entry)}
+                                          >
+                                            <Pencil className="size-3.5" />
+                                          </Button>
+                                          <Button
+                                            size="sm"
+                                            variant="ghost"
+                                            isLoading={busy === `ben-${entry.id}`}
+                                            disabled={busy !== null}
+                                            onClick={() => void removeBenefit(plan, entry)}
+                                          >
+                                            Quitar
+                                          </Button>
+                                        </span>
+                                      )
+                                    )}
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </details>
                         ) : (
-                          <span className="flex shrink-0 items-center">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              aria-label={`Editar ${entry.description}`}
-                              onClick={() => openBenefit(plan, entry)}
-                            >
-                              <Pencil className="size-3.5" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              isLoading={busy === `ben-${entry.id}`}
-                              disabled={busy !== null}
-                              onClick={() => void removeBenefit(plan, entry)}
-                            >
-                              Quitar
-                            </Button>
-                          </span>
-                        )
-                      )}
-                    </li>
+                          <p className="text-xs text-ink-muted">Sin beneficios configurados</p>
+                        )}
+
+                        {canManage && (
+                          <div className="mt-auto flex flex-wrap items-start justify-between gap-1.5 border-t border-line pt-2">
+                            <details className="group min-w-0 flex-1">
+                              <summary className="box-border inline-flex min-h-[44px] cursor-pointer list-none items-center gap-1.5 rounded-field border border-line px-2.5 text-sm font-bold text-ink hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-brand-600 [&::-webkit-details-marker]:hidden">
+                                <Pencil aria-hidden="true" className="size-3.5 shrink-0" />
+                                Editar importes
+                                <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 group-open:rotate-180" />
+                              </summary>
+                              <div className="mt-2 grid min-w-0 gap-2.5 rounded-field bg-surface-muted/50 p-2.5">
+                                <FormGrid minColumnWidth={128} maxColumns={3}>
+                                  <Input
+                                    label="Precio"
+                                    type="number"
+                                    step="10"
+                                    value={plan.price}
+                                    onChange={(event) => patchPlan(plan.id, { price: Number(event.target.value) })}
+                                  />
+                                  <Input
+                                    label="Saldo"
+                                    type="number"
+                                    step="10"
+                                    value={plan.grantedCredit}
+                                    onChange={(event) => patchPlan(plan.id, { grantedCredit: Number(event.target.value) })}
+                                  />
+                                  <Input
+                                    label="Días bono/beneficios"
+                                    type="number"
+                                    value={plan.validityDays}
+                                    onChange={(event) => patchPlan(plan.id, { validityDays: Number(event.target.value) })}
+                                  />
+                                </FormGrid>
+                                <div className="flex flex-wrap gap-1.5">
+                                  <Button
+                                    size="sm"
+                                    disabled={!dirty || busy !== null}
+                                    isLoading={busy === `plan-${plan.id}`}
+                                    onClick={() => void run(
+                                      `plan-${plan.id}`,
+                                      () => commercialApi.updatePlan(plan.id, amountsOf(plan)),
+                                      'Plan actualizado',
+                                    )}
+                                  >
+                                    {dirty ? 'Guardar' : 'Guardado'}
+                                  </Button>
+                                  {dirty && server && (
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      aria-label={`Descartar los cambios de ${plan.name}`}
+                                      onClick={() => patchPlan(plan.id, amountsOf(server))}
+                                      sx={{ minWidth: 44, p: 0 }}
+                                    >
+                                      <RotateCcw aria-hidden="true" className="size-4" />
+                                    </Button>
+                                  )}
+                                </div>
+                              </div>
+                            </details>
+                            <Tooltip title="Más acciones">
+                              <span className="inline-flex">
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  aria-label={`Más acciones para ${plan.name}`}
+                                  aria-haspopup="menu"
+                                  aria-expanded={planMenu?.plan.id === plan.id}
+                                  isLoading={toggling}
+                                  onClick={(event) => setPlanMenu({ plan, anchor: event.currentTarget })}
+                                  sx={{ minWidth: 44, minHeight: 44, p: 0, '& .MuiButton-startIcon': { m: 0 } }}
+                                >
+                                  {!toggling && <MoreHorizontal aria-hidden="true" className="size-5" />}
+                                </Button>
+                              </span>
+                            </Tooltip>
+                          </div>
+                        )}
+                      </Card>
                     );
                   })}
-                </ul>
+                </div>
               )}
-            </div>
-
-            {canManage && (
-            <div className="mt-4 flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                className="flex-1"
-                disabled={!dirty || busy !== null}
-                isLoading={busy === `plan-${plan.id}`}
-                onClick={() =>
-                  void run(
-                    `plan-${plan.id}`,
-                    () =>
-                      commercialApi.updatePlan(plan.id, {
-                        price: plan.price,
-                        grantedCredit: plan.grantedCredit,
-                        validityDays: plan.validityDays,
-                      }),
-                    'Plan actualizado',
-                  )
-                }
-              >
-                {dirty ? 'Guardar' : 'Guardado'}
-              </Button>
-
-              {dirty && server && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={`Descartar los cambios de ${plan.name}`}
-                  onClick={() => patchPlan(plan.id, amountsOf(server))}
-                >
-                  <RotateCcw className="size-3.5" />
-                </Button>
+            </FormSection>
+          ) : (
+            <FormSection title="Resumen de recargas" icon={BarChart3} density="compact" headingLevel={2} className="min-w-0">
+              {loadError && plans.length === 0 ? (
+                <LoadError title="No pudimos cargar el resumen" message={loadError} onRetry={() => void load()} />
+              ) : (
+                <>
+                  <dl className="grid grid-cols-2 gap-2 @min-[720px]:grid-cols-4">
+                    {[
+                      { label: 'Planes', value: plans.length },
+                      { label: 'Activos', value: activeCount },
+                      { label: 'Clientes vigentes', value: plans.reduce((total, plan) => total + (plan.activeSubscribers ?? 0), 0) },
+                      { label: 'Beneficios activos', value: plans.reduce((total, plan) => total + plan.benefits.filter((entry) => entry.isActive !== false).length, 0) },
+                    ].map(({ label, value }) => (
+                      <div key={label} className="rounded-card border border-line bg-surface p-3">
+                        <dt className="text-xs font-semibold text-ink-muted">{label}</dt>
+                        <dd className="mt-1 text-xl font-extrabold tabular-nums text-ink">{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <p className="mt-3 text-sm text-ink-muted">La bonificación es la diferencia entre el saldo otorgado y el precio del plan.</p>
+                </>
               )}
+            </FormSection>
+          )}
+        </div>
+      </ResponsiveSectionNav>
 
-              <Button size="sm" variant="outline" onClick={() => openBenefit(plan)}>
-                Añadir beneficio
-              </Button>
-
-              <Button
-                size="sm"
-                variant="ghost"
-                isLoading={busy === `toggle-${plan.id}`}
-                disabled={busy !== null}
-                onClick={() =>
-                  void run(
-                    `toggle-${plan.id}`,
-                    () => commercialApi.updatePlan(plan.id, { isActive: !plan.isActive }),
-                    plan.isActive ? 'Plan apagado' : 'Plan activado',
-                  )
-                }
-              >
-                {plan.isActive ? 'Apagar' : 'Activar'}
-              </Button>
-            </div>
-            )}
-
-            {!canManage && (
-              <p className="mt-4 rounded-card border border-dashed border-line px-3 py-2 text-xs text-ink-muted">
-                Solo lectura: necesitas el permiso de gestión de planes para editarlos.
-              </p>
-            )}
-          </Card>
-          );
-        })}
-      </div>
-      )}
+      <Menu
+        anchorEl={planMenu?.anchor ?? null}
+        open={canManage && Boolean(planMenu)}
+        onClose={() => setPlanMenu(null)}
+        slotProps={{ list: { 'aria-label': 'Acciones del plan' } }}
+      >
+        {canManage && planMenu && [
+          <MenuItem key="add" sx={{ minHeight: 44, gap: 1.5 }} onClick={() => {
+            setPlanMenu(null);
+            openBenefit(planMenu.plan);
+          }}>
+            <Gift aria-hidden="true" className="size-4" /> Añadir beneficio
+          </MenuItem>,
+          <MenuItem key="toggle" disabled={busy !== null} sx={{ minHeight: 44 }} onClick={() => {
+            const { plan } = planMenu;
+            setPlanMenu(null);
+            void run(
+              `toggle-${plan.id}`,
+              () => commercialApi.updatePlan(plan.id, { isActive: !plan.isActive }),
+              plan.isActive ? 'Plan apagado' : 'Plan activado',
+            );
+          }}>
+            {planMenu.plan.isActive ? 'Apagar' : 'Activar'}
+          </MenuItem>,
+        ]}
+      </Menu>
 
       {/* Crear plan */}
       <Modal
@@ -458,7 +579,7 @@ const PlansAdminPage = () => {
         <div className="grid gap-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <Input
-              label="Codigo"
+              label="Código"
               value={form.code}
               onChange={(e) => setForm((c) => ({ ...c, code: e.target.value.toUpperCase() }))}
               placeholder="TRIMESTRAL"
@@ -472,7 +593,7 @@ const PlansAdminPage = () => {
           </div>
 
           <Input
-            label="Descripcion"
+            label="Descripción"
             value={form.description}
             onChange={(e) => setForm((c) => ({ ...c, description: e.target.value }))}
           />
@@ -582,7 +703,7 @@ const PlansAdminPage = () => {
           )}
 
           <Input
-            label="Descripcion (la ve el cliente)"
+            label="Descripción (la ve el cliente)"
             value={benefit.description}
             onChange={(e) => setBenefit((c) => ({ ...c, description: e.target.value }))}
             placeholder="5% de descuento en cada pedido"
@@ -593,7 +714,7 @@ const PlansAdminPage = () => {
             isLoading={busy === 'benefit'}
             onClick={() => {
               if (!editing || benefit.description.length < 3) {
-                toast.error('Escribe la descripcion del beneficio');
+                toast.error('Escribe la descripción del beneficio');
                 return;
               }
 

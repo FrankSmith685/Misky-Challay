@@ -9,6 +9,7 @@ export const CakeCustomServingsChoice = ({
   quoteRange,
   startingPrice,
   className = '',
+  label,
 }: {
   rule: CakeCustomServings | null | undefined;
   selected: boolean;
@@ -16,6 +17,7 @@ export const CakeCustomServingsChoice = ({
   quoteRange?: { min: number; max: number };
   startingPrice?: number;
   className?: string;
+  label?: string;
 }) => (
   <button
     type="button"
@@ -35,10 +37,10 @@ export const CakeCustomServingsChoice = ({
       )}
     </span>
     <span className="mt-2 block text-sm font-bold leading-5 text-ink sm:mt-3 sm:text-base">
-      {quoteRange ? 'Otras porciones' : rule?.enabled ? 'Más porciones' : 'Personalizado'}
+      {label ?? (quoteRange ? 'Otras porciones' : rule?.enabled ? 'Otra cantidad' : 'Tamaño personalizado')}
     </span>
     {startingPrice !== undefined && (
-      <span className="mt-0.5 block text-[10px] leading-4 text-ink-muted sm:text-xs">
+      <span className="mt-0.5 block text-label-xs leading-4 text-ink-muted sm:text-xs">
         Desde {formatCurrency(startingPrice)} · precio según las porciones
       </span>
     )}
@@ -48,16 +50,16 @@ export const CakeCustomServingsChoice = ({
           {quoteRange
             ? `${quoteRange.min}–${quoteRange.max} porciones`
             : rule?.enabled
-              ? 'Elige tu cantidad'
-              : 'A medida'}
+              ? `${rule.minServings}–${rule.maxServings} porciones`
+              : 'Solicita una cotización'}
         </span>
-        <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-semibold text-brand-700">
-          {!quoteRange && rule?.enabled ? 'Elegir' : 'Cotizar'}
+        <span className="inline-flex shrink-0 items-center gap-0.5 text-label font-semibold text-brand-700">
+          {!quoteRange && rule?.enabled ? 'Elegir' : 'Solicitar'}
           <ChevronRight className="size-3" />
         </span>
       </span>
-      <span className="mt-1 block text-[10px] leading-4 text-ink-muted sm:text-[11px]">
-        {rule?.enabled ? 'Indica cuántas necesitas' : 'Tu cantidad'}
+      <span className="mt-1 block text-label-xs leading-4 text-ink-muted sm:text-label">
+        {rule?.enabled ? 'Indica cuántas necesitas' : 'Cuéntanos tu idea'}
       </span>
     </span>
   </button>

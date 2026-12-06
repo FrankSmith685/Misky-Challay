@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { CreditCard, Timer, X } from 'lucide-react';
 import toast from '@components/mui/MuiToast';
 import { Button } from '@components/ui/Button';
@@ -17,6 +17,7 @@ interface PendingOrderBannerProps {
   onResolved: () => void;
   recoveryError?: string;
   onRetry?: () => void;
+  onResume?: (checkoutUrl: string) => void;
 }
 
 /**
@@ -29,14 +30,15 @@ interface PendingOrderBannerProps {
  * Da las dos unicas salidas sensatas: terminar de pagarlo o cancelarlo (lo que
  * devuelve todo lo reservado).
  */
-export const PendingOrderBanner = ({ pending, onResolved, recoveryError, onRetry }: PendingOrderBannerProps) => {
+export const PendingOrderBanner = ({ pending, onResolved, recoveryError, onRetry, onResume }: PendingOrderBannerProps) => {
+  const navigate = useNavigate();
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
   const [resuming, setResuming] = useState(false);
 
   if (!pending) return recoveryError ? <Card className="mb-5 border-amber-300 bg-amber-50 p-4"><p role="status">{recoveryError}</p><Button className="mt-3" variant="outline" onClick={onRetry}>Reintentar recuperación del pedido</Button></Card> : null;
 
-  const online = ['mercadopago', 'stripe', 'mock'].includes(pending.payment?.provider ?? '');
+  const online = ['culqi', 'mercadopago', 'stripe', 'mock'].includes(pending.payment?.provider ?? '');
 
   const handleCancel = async () => {
     setIsCancelling(true);
@@ -76,7 +78,23 @@ export const PendingOrderBanner = ({ pending, onResolved, recoveryError, onRetry
                 size="sm"
                 leftIcon={<CreditCard className="size-4" />}
                 isLoading={resuming}
-                onClick={() => { setResuming(true); void checkoutApi.retryPayment(pending.order.orderNumber).then(({ checkoutUrl }) => { if (checkoutUrl) window.location.assign(checkoutUrl); }).catch((error) => toast.error(getApiErrorMessage(error))).finally(() => setResuming(false)); }}
+                onClick={() => {
+                  setResuming(true);
+                  void checkoutApi.retryPayment(pending.order.orderNumber)
+                    .then(({ checkoutUrl }) => {
+                      if (!checkoutUrl) return;
+                      if (onResume) {
+                        onResume(checkoutUrl);
+                        return;
+                      }
+                      const target = new URL(checkoutUrl, window.location.origin);
+                      if (target.origin === window.location.origin)
+                        navigate(`${target.pathname}${target.search}${target.hash}`, { replace: true });
+                      else window.location.replace(checkoutUrl);
+                    })
+                    .catch((error) => toast.error(getApiErrorMessage(error)))
+                    .finally(() => setResuming(false));
+                }}
               >
                 Reanudar pago
               </Button>

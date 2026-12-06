@@ -8,7 +8,9 @@ import { deliveryEvidenceService } from '@modules/delivery/deliveryEvidence.serv
 import { geoService } from '@modules/geo/geo.service';
 import { commercialAdminService } from '@modules/admin/commercialAdmin.service';
 beforeEach(() => {
-  mock.method(geoService, 'getBranchOrFail', async () => ({ id: 2 }));
+  mock.method(geoService, 'getBranchOrFail', async () => Branch.build({
+    id: 2, cityId: 1, name: 'Prueba', slug: 'car-transport-test', addressLine: 'Local de prueba',
+  }));
   mock.method(geoService, 'slotWithinSchedule', () => true);
 });
 afterEach(() => mock.restoreAll());

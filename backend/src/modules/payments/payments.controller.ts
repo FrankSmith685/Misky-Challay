@@ -5,12 +5,14 @@ import { asyncHandler } from '@shared/utils/asyncHandler';
 import { ApiError } from '@shared/errors/ApiError';
 import { env, isProduction } from '@config/env';
 import { PERMISSIONS } from '@config/constants';
-import { getPaymentProvider } from '@integrations/payments';
+import { getPaymentProvider, getPaymentProviderFor } from '@integrations/payments';
 import { paymentsService } from './payments.service';
 import { subscriptionsService } from '@modules/subscriptions/subscriptions.service';
 import { audit } from '@shared/utils/audit';
 import { branchScopeCheck, resolveBranchId } from '@shared/utils/scope';
 import { directPaymentsService } from './directPayments.service';
+import { validateCulqiWebhookAuth } from '@integrations/payments/culqi.provider';
+import { guestTokenFromRequest } from '@modules/orders/guestAccess';
 
 export const paymentsController = {
   captureCash: asyncHandler(async (req: Request, res: Response) => {
@@ -36,32 +38,50 @@ export const paymentsController = {
     return ok(res, result, req.body.decision === 'APPROVE' ? 'Pago aprobado y pedido enviado a cocina' : 'Pago rechazado y reservas liberadas');
   }),
 
+  chargeCulqi: asyncHandler(async (req: Request, res: Response) => {
+    const result = await paymentsService.chargeCulqi(
+      Number(req.params.paymentId),
+      req.user?.sub ?? null,
+      req.body.sourceId,
+      {
+        deviceFingerprintId: req.body.deviceFingerprintId,
+        authentication3DS: req.body.authentication3DS,
+        guestToken: guestTokenFromRequest(req),
+      },
+    );
+    return ok(res, result, result.reason);
+  }),
+
   /**
    * Webhook del proveedor. Es la unica via por la que un pedido se confirma (RN-014).
    * Llega con el body CRUDO (Buffer) para poder verificar la firma.
    */
   webhook: asyncHandler(async (req: Request, res: Response) => {
-    const provider = getPaymentProvider();
     const webhookProvider = req.route.path.replace('/webhooks/', '');
-    if (webhookProvider !== provider.name && webhookProvider !== 'mercadopago') throw ApiError.notFound('Proveedor de pago no activo');
+    const provider = getPaymentProviderFor(webhookProvider);
+    if (!provider) throw ApiError.notFound('Proveedor de pago no configurado');
     const signature =
       webhookProvider === 'stripe'
         ? (req.headers['stripe-signature'] as string | undefined)
         : webhookProvider === 'mercadopago'
           ? (req.headers['x-signature'] as string | undefined)
+          : webhookProvider === 'culqi'
+            ? (req.headers.authorization as string | undefined)
           : (req.headers['x-mock-signature'] as string | undefined);
 
     const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body));
-    const body = Buffer.isBuffer(req.body) ? JSON.parse(req.body.toString('utf8') || '{}') as { type?: string; data?: { id?: string | number } } : req.body as { type?: string; data?: { id?: string | number } };
-    const rawResourceId = typeof req.query['data.id'] === 'string' ? req.query['data.id'] : body?.data?.id;
+    const body = Buffer.isBuffer(req.body) ? JSON.parse(req.body.toString('utf8') || '{}') as { type?: string; data?: { id?: string | number } | string } : req.body as { type?: string; data?: { id?: string | number } | string };
+    const bodyData = typeof body.data === 'string' ? JSON.parse(body.data) as { id?: string | number; [key: string]: unknown } : body.data ?? {};
+    const rawResourceId = typeof req.query['data.id'] === 'string' ? req.query['data.id'] : bodyData?.id;
     const resourceId = typeof rawResourceId === 'string' || typeof rawResourceId === 'number' ? String(rawResourceId) : undefined;
     const requestId = typeof req.headers['x-request-id'] === 'string' ? req.headers['x-request-id'] : undefined;
-    if (webhookProvider === 'mercadopago' && (body?.type === 'subscription_preapproval' || body?.type === 'subscription_authorized_payment' || body?.type === 'payment')) {
-      const result = await subscriptionsService.handleWebhook(signature, requestId, resourceId, body.type);
+    if (webhookProvider === 'culqi' && body?.type?.startsWith('subscription.')) {
+      validateCulqiWebhookAuth(signature);
+      const data = bodyData as Record<string, unknown>;
+      const result = await subscriptionsService.handleCulqiWebhook(body.type, data);
       return ok(res, result);
     }
-    if (webhookProvider !== provider.name) throw ApiError.notFound('Proveedor de pago no activo');
-    const result = await paymentsService.handleWebhook(rawBody, signature, { requestId, resourceId });
+    const result = await paymentsService.handleWebhook(rawBody, signature, { requestId, resourceId }, provider);
 
     // Siempre 200 cuando la firma es valida: si devolvemos error, el proveedor reintenta.
     return ok(res, result, result.reason);

@@ -19,6 +19,7 @@ const statusLabels: Record<string, string> = {
 export function OrderCustomerJourney({
   order,
   staff = false,
+  prepared = false,
   onChanged,
 }: {
   order: {
@@ -34,6 +35,7 @@ export function OrderCustomerJourney({
     }>;
   };
   staff?: boolean;
+  prepared?: boolean;
   onChanged?: () => void;
 }) {
   const [data, setData] = useState<JourneyData | null>(null);
@@ -142,7 +144,12 @@ export function OrderCustomerJourney({
           }
         />
       ))}
-      {staff ? (
+      {staff && prepared ? (
+        <div className="rounded-card border border-accent-200 bg-accent-50 p-3 text-sm text-accent-900">
+          <p className="font-bold">Producto preparado: no requiere diseño</p>
+          <p className="mt-1 text-xs leading-5">El stock ya fue validado automáticamente. Continúa con la entrega o el recojo del pedido.</p>
+        </div>
+      ) : staff ? (
         <div className="space-y-3">
           <Textarea
             label="Ficha final del diseño o nueva versión del acuerdo"
@@ -261,14 +268,22 @@ export function OrderCustomerJourney({
       {data?.gift && (
         <div className="border-t border-line pt-3 text-sm">
           <p>Regalo para {data.gift.recipientName}</p><p>{data.gift.hidePrices ? 'La ficha del destinatario oculta precios.' : 'El comprador permite mostrar el importe en la ficha.'}</p><p className="whitespace-pre-wrap">{data.gift.message}</p>
-          <a
-            className="underline"
-            href={`/regalos/${data.gift.token}`}
-            target="_blank"
-            rel="noreferrer"
-          >
-            Abrir ficha para compartir con el destinatario
-          </a>
+          {data.gift.token ? (
+            <a
+              className="underline"
+              href={`/regalos/${data.gift.token}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Abrir ficha para compartir con el destinatario
+            </a>
+          ) : (
+            <p className="mt-2 text-xs text-ink-muted">
+              {data.status === 'PENDING_PAYMENT'
+                ? 'La ficha se habilitará cuando el pago quede confirmado.'
+                : 'La ficha no está disponible para este pedido.'}
+            </p>
+          )}
         </div>
       )}
     </section>

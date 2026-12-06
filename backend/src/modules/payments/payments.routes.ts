@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { authenticate } from '@middlewares/auth.middleware';
+import { authenticate, optionalAuth } from '@middlewares/auth.middleware';
 import { requirePermissions } from '@middlewares/rbac.middleware';
 import { validate } from '@middlewares/validate.middleware';
 import { PERMISSIONS } from '@config/constants';
@@ -49,9 +49,30 @@ router.post('/:paymentId/cash/capture', authenticate, requirePermissions(PERMISS
   body: z.object({ reference: z.string().trim().min(3).max(120) }),
 })), paymentsController.captureCash);
 
-// Stripe apunta aqui: stripe listen --forward-to localhost:4000/api/v1/payments/webhooks/stripe
+router.post(
+  '/:paymentId/culqi/charge',
+  optionalAuth,
+  validate(z.object({
+    params: z.object({ paymentId: z.coerce.number().int().positive() }),
+    body: z.object({
+      sourceId: z.string().trim().regex(/^(tkn|ype)_(test|live)_[A-Za-z0-9_-]+$/, 'Token de Culqi invalido').max(100),
+        deviceFingerprintId: z.string().trim().min(8).max(100).optional(),
+        authentication3DS: z.object({
+          eci: z.string().trim().min(1).max(20),
+          xid: z.string().trim().min(1).max(200),
+          cavv: z.string().trim().min(1).max(200),
+          protocolVersion: z.string().trim().min(1).max(20),
+          directoryServerTransactionId: z.string().trim().min(1).max(100).optional(),
+        }).optional(),
+    }),
+  })),
+  paymentsController.chargeCulqi,
+);
+
+// Stripe/Culqi apuntan aqui durante las pruebas locales con sus respectivos tuneles.
 router.post('/webhooks/stripe', paymentsController.webhook);
 router.post('/webhooks/mercadopago', paymentsController.webhook);
+router.post('/webhooks/culqi', paymentsController.webhook);
 // Mismo handler para el simulador local (firma HMAC propia).
 router.post('/webhooks/mock', paymentsController.webhook);
 

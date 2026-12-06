@@ -27,10 +27,13 @@ import { DeliverySlot } from './deliverySlot.model';
 import { CakeProductProfile, CakeStationCapacity, CakeCapacityReservation, CakeProductionTask, CakeDesignRequest, CakeDesignQuote, CakeDesignReference } from './cakeProduction.model';
 import { CakeCommission } from './cakeCommission.model';
 import { CakeCommissionSettlement } from './cakeCommissionSettlement.model';
+import { PlatformBillingAccount, PlatformCommissionStatement, PlatformCommissionMovement, PlatformCommissionPayment } from './platformBilling.model';
+export { PlatformBillingAccount, PlatformCommissionStatement, PlatformCommissionMovement, PlatformCommissionPayment };
 import { CakeFinanceEntry } from './cakeFinanceEntry.model';
 import { CakeOrderCostSnapshot } from './cakeOrderCostSnapshot.model';
 import { CakeTheme } from './cakeTheme.model';
 import { CakePreviewShare } from './cakePreviewShare.model';
+import { CakeVisualPreviewUsage } from './cakeVisualPreviewUsage.model';
 
 // Catalogo
 import { Category } from './category.model';
@@ -85,6 +88,7 @@ import { KitchenTicketEvent } from './kitchenTicketEvent.model';
 import { InventoryItem } from './inventoryItem.model';
 import { BranchInventory } from './branchInventory.model';
 import { InventoryMovement } from './inventoryMovement.model';
+import { StockProductionRecipe, StockProductionBatch } from './stockProduction.model';
 import { InventoryTransfer, InventoryTransferItem } from './inventoryTransfer.model';
 import { InventoryCountSession, InventoryCountItem } from './inventoryCount.model';
 import { Supplier, PurchaseOrder, PurchaseOrderItem, InventoryLot } from './procurement.model';
@@ -149,6 +153,7 @@ export const models = {
   CakeTheme,
   ExperienceTemplate, ExperiencePackage, ExperienceProject, ExperienceAsset, ExperienceEvent,
   CakePreviewShare,
+  CakeVisualPreviewUsage,
   User,
   Role,
   Permission,
@@ -176,6 +181,7 @@ export const models = {
   CakeDesignReference,
   CakeCommission,
   CakeCommissionSettlement,
+  PlatformBillingAccount, PlatformCommissionStatement, PlatformCommissionMovement, PlatformCommissionPayment,
   CakeFinanceEntry,
   CakeOrderCostSnapshot,
   Category,
@@ -224,6 +230,8 @@ export const models = {
   InventoryItem,
   BranchInventory,
   InventoryMovement,
+  StockProductionRecipe,
+  StockProductionBatch,
   InventoryTransfer,
   InventoryTransferItem,
   InventoryCountSession,
@@ -285,7 +293,9 @@ export type Models = typeof models;
  *   - borrar una billetera borraba el libro mayor del saldo
  *   - borrar un cupon borraba el registro de quien lo habia canjeado
  *
- * A partir de aqui cada asociacion declara la suya con una de estas tres.
+ * Las claves foráneas usan la política del esquema migrado. Las asociaciones
+ * sin una restricción en las migraciones conservan sus consultas y métodos
+ * mediante constraints: false. Algunas columnas declaran la clave en su modelo.
  * ========================================================================== */
 
 /**
@@ -313,11 +323,11 @@ let registered = false;
 
 export const registerModels = (): Models => {
   if (registered) return models;
-  ExperienceProject.belongsTo(Order, { foreignKey: 'orderId', as: 'order', onDelete: 'CASCADE' });
-  Order.hasOne(ExperienceProject, { foreignKey: 'orderId', as: 'experience', onDelete: 'CASCADE' });
-  ExperienceEvent.belongsTo(ExperienceProject, { foreignKey: 'projectId', onDelete: 'CASCADE' });
-  ExperiencePackage.belongsTo(ExperienceTemplate, { foreignKey: 'templateId', onDelete: 'SET NULL' });
-  ExperienceAsset.belongsTo(ExperienceProject, { foreignKey: 'projectId', onDelete: 'CASCADE' });
+  ExperienceProject.belongsTo(Order, { foreignKey: 'orderId', as: 'order', constraints: false });
+  Order.hasOne(ExperienceProject, { foreignKey: 'orderId', as: 'experience', constraints: false });
+  ExperienceEvent.belongsTo(ExperienceProject, { foreignKey: 'projectId', constraints: false });
+  ExperiencePackage.belongsTo(ExperienceTemplate, { foreignKey: 'templateId', constraints: false });
+  ExperienceAsset.belongsTo(ExperienceProject, { foreignKey: 'projectId', constraints: false });
 
   // --- Identidad y permisos (RBAC) ---
   User.belongsToMany(Role, {
@@ -329,21 +339,21 @@ export const registerModels = (): Models => {
   });
   User.hasOne(UserPreference, { foreignKey: 'userId', as: 'foodPreferences', ...OWNED });
   UserPreference.belongsTo(User, { foreignKey: 'userId', as: 'user', ...OWNED });
-  User.hasMany(UserSession, { foreignKey: 'userId', as: 'sessions', ...OWNED });
-  UserSession.belongsTo(User, { foreignKey: 'userId', as: 'user', ...OWNED });
-  User.hasMany(TeamAssignment, { foreignKey: 'userId', as: 'teamAssignments', ...OWNED });
-  TeamAssignment.belongsTo(User, { foreignKey: 'userId', as: 'user', ...CONTEXT });
+  User.hasMany(UserSession, { foreignKey: 'userId', as: 'sessions', constraints: false });
+  UserSession.belongsTo(User, { foreignKey: 'userId', as: 'user', constraints: false });
+  User.hasMany(TeamAssignment, { foreignKey: 'userId', as: 'teamAssignments', constraints: false });
+  TeamAssignment.belongsTo(User, { foreignKey: 'userId', as: 'user', constraints: false });
   // owner_user_id es obligatorio: un borrador sin dueno no tiene a quien mostrarse.
   User.hasMany(AdminDraft, { foreignKey: 'ownerUserId', as: 'adminDrafts', ...OWNED });
   AdminDraft.belongsTo(User, { foreignKey: 'ownerUserId', as: 'owner', ...OWNED });
   User.hasMany(UxEvent, { foreignKey: 'userId', as: 'uxEvents', ...CONTEXT });
   UxEvent.belongsTo(User, { foreignKey: 'userId', as: 'user', ...CONTEXT });
-  User.hasMany(ProductFavorite, { foreignKey: 'userId', as: 'productFavorites', ...OWNED });
-  ProductFavorite.belongsTo(User, { foreignKey: 'userId', as: 'user', ...OWNED });
-  User.hasMany(ProductReview, { foreignKey: 'userId', as: 'productReviews', ...PROTECTED });
-  ProductReview.belongsTo(User, { foreignKey: 'userId', as: 'user', ...PROTECTED });
-  User.hasMany(NewsletterSubscription, { foreignKey: 'userId', as: 'newsletterSubscriptions', ...CONTEXT });
-  NewsletterSubscription.belongsTo(User, { foreignKey: 'userId', as: 'user', ...CONTEXT });
+  User.hasMany(ProductFavorite, { foreignKey: 'userId', as: 'productFavorites', constraints: false });
+  ProductFavorite.belongsTo(User, { foreignKey: 'userId', as: 'user', constraints: false });
+  User.hasMany(ProductReview, { foreignKey: 'userId', as: 'productReviews', constraints: false });
+  ProductReview.belongsTo(User, { foreignKey: 'userId', as: 'user', constraints: false });
+  User.hasMany(NewsletterSubscription, { foreignKey: 'userId', as: 'newsletterSubscriptions', constraints: false });
+  NewsletterSubscription.belongsTo(User, { foreignKey: 'userId', as: 'user', constraints: false });
   Role.belongsToMany(User, {
     through: UserRole,
     foreignKey: 'roleId',
@@ -355,10 +365,10 @@ export const registerModels = (): Models => {
   // La asignacion directa permite mostrar y auditar el alcance por cocina.
   UserRole.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', ...CONTEXT });
   Branch.hasMany(UserRole, { foreignKey: 'branchId', as: 'staffAssignments', ...CONTEXT });
-  Team.hasMany(TeamAssignment, { foreignKey: 'teamId', as: 'assignments', ...OWNED });
-  TeamAssignment.belongsTo(Team, { foreignKey: 'teamId', as: 'team', ...OWNED });
-  TeamAssignment.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', ...CONTEXT });
-  Branch.hasMany(TeamAssignment, { foreignKey: 'branchId', as: 'teamAssignments', ...CONTEXT });
+  Team.hasMany(TeamAssignment, { foreignKey: 'teamId', as: 'assignments', constraints: false });
+  TeamAssignment.belongsTo(Team, { foreignKey: 'teamId', as: 'team', constraints: false });
+  TeamAssignment.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', constraints: false });
+  Branch.hasMany(TeamAssignment, { foreignKey: 'branchId', as: 'teamAssignments', constraints: false });
 
   Role.belongsToMany(Permission, {
     through: RolePermission,
@@ -437,16 +447,16 @@ export const registerModels = (): Models => {
 
   Category.hasMany(Product, { foreignKey: 'categoryId', as: 'products', ...PROTECTED });
   Product.belongsTo(Category, { foreignKey: 'categoryId', as: 'category', ...PROTECTED });
-  Product.hasOne(CakeProductProfile, { foreignKey: 'productId', as: 'cakeProfile', ...PROTECTED });
-  CakeProductProfile.belongsTo(Product, { foreignKey: 'productId', as: 'product', ...PROTECTED });
-  Branch.hasMany(CakeStationCapacity, { foreignKey: 'branchId', as: 'cakeCapacities', ...PROTECTED });
-  CakeStationCapacity.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', ...PROTECTED });
-  CakeStationCapacity.hasMany(CakeCapacityReservation, { foreignKey: 'capacityId', as: 'reservations', ...PROTECTED });
-  CakeCapacityReservation.belongsTo(CakeStationCapacity, { foreignKey: 'capacityId', as: 'capacity', ...PROTECTED });
-  Product.hasMany(ProductFavorite, { foreignKey: 'productId', as: 'favorites', ...OWNED });
-  ProductFavorite.belongsTo(Product, { foreignKey: 'productId', as: 'product', ...OWNED });
-  Product.hasMany(ProductReview, { foreignKey: 'productId', as: 'reviews', ...PROTECTED });
-  ProductReview.belongsTo(Product, { foreignKey: 'productId', as: 'product', ...PROTECTED });
+  Product.hasOne(CakeProductProfile, { foreignKey: 'productId', as: 'cakeProfile', constraints: false });
+  CakeProductProfile.belongsTo(Product, { foreignKey: 'productId', as: 'product', constraints: false });
+  Branch.hasMany(CakeStationCapacity, { foreignKey: 'branchId', as: 'cakeCapacities', constraints: false });
+  CakeStationCapacity.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', constraints: false });
+  CakeStationCapacity.hasMany(CakeCapacityReservation, { foreignKey: 'capacityId', as: 'reservations', constraints: false });
+  CakeCapacityReservation.belongsTo(CakeStationCapacity, { foreignKey: 'capacityId', as: 'capacity', constraints: false });
+  Product.hasMany(ProductFavorite, { foreignKey: 'productId', as: 'favorites', constraints: false });
+  ProductFavorite.belongsTo(Product, { foreignKey: 'productId', as: 'product', constraints: false });
+  Product.hasMany(ProductReview, { foreignKey: 'productId', as: 'reviews', constraints: false });
+  ProductReview.belongsTo(Product, { foreignKey: 'productId', as: 'product', constraints: false });
 
   Product.hasMany(ProductVariant, { foreignKey: 'productId', as: 'variants', ...OWNED });
   ProductVariant.belongsTo(Product, { foreignKey: 'productId', as: 'product', ...OWNED });
@@ -501,16 +511,16 @@ export const registerModels = (): Models => {
   CustomizationGroup.hasMany(CustomizationOption, { foreignKey: 'groupId', as: 'options', ...OWNED });
   CustomizationOption.belongsTo(CustomizationGroup, { foreignKey: 'groupId', as: 'group', ...OWNED });
 
-  // Un grupo se reutiliza en varios productos, con reglas ajustables por producto.
+  // La tabla intermedia distingue las reglas por presentación.
   Product.belongsToMany(CustomizationGroup, {
-    through: ProductCustomizationGroup,
+    through: { model: ProductCustomizationGroup, unique: false },
     foreignKey: 'productId',
     otherKey: 'groupId',
     as: 'customizationGroups',
     ...OWNED,
   });
   CustomizationGroup.belongsToMany(Product, {
-    through: ProductCustomizationGroup,
+    through: { model: ProductCustomizationGroup, unique: false },
     foreignKey: 'groupId',
     otherKey: 'productId',
     as: 'products',
@@ -556,9 +566,10 @@ export const registerModels = (): Models => {
     as: 'presetItems',
     ...OWNED,
   });
-  Product.hasMany(BuilderRelease, { foreignKey: 'productId', as: 'builderReleases', ...CONTEXT });
-  BuilderRelease.belongsTo(Product, { foreignKey: 'productId', as: 'product', ...CONTEXT });
-  BuilderRelease.belongsTo(User, { foreignKey: 'publishedBy', as: 'publisher', ...CONTEXT });
+  // Las publicaciones conservan los identificadores históricos que guarda la migración 0079.
+  Product.hasMany(BuilderRelease, { foreignKey: 'productId', as: 'builderReleases', constraints: false });
+  BuilderRelease.belongsTo(Product, { foreignKey: 'productId', as: 'product', constraints: false });
+  BuilderRelease.belongsTo(User, { foreignKey: 'publishedBy', as: 'publisher', constraints: false });
 
   // Bowls guardados: contenido del cliente, se va con el cliente.
   User.hasMany(SavedBowl, { foreignKey: 'userId', as: 'savedBowls', ...OWNED });
@@ -585,49 +596,49 @@ export const registerModels = (): Models => {
    * que es exactamente lo que exige el derecho de supresion. */
   User.hasMany(Order, { foreignKey: 'userId', as: 'orders', ...CONTEXT });
   Order.belongsTo(User, { foreignKey: 'userId', as: 'user', ...CONTEXT });
-  Order.hasMany(CakeCapacityReservation, { foreignKey: 'orderId', as: 'cakeReservations', ...PROTECTED });
-  CakeCapacityReservation.belongsTo(Order, { foreignKey: 'orderId', as: 'order', ...PROTECTED });
-  Order.hasMany(CakeProductionTask, { foreignKey: 'orderId', as: 'cakeTasks', ...PROTECTED });
-  CakeProductionTask.belongsTo(Order, { foreignKey: 'orderId', as: 'order', ...PROTECTED });
-  Order.hasOne(CakeCommission, { foreignKey: 'orderId', as: 'cakeCommission', ...PROTECTED });
-  CakeCommission.belongsTo(Order, { foreignKey: 'orderId', as: 'order', ...PROTECTED });
-  CakeCommission.hasMany(CakeCommissionSettlement, { foreignKey: 'commissionId', as: 'settlements', ...PROTECTED });
-  CakeCommissionSettlement.belongsTo(CakeCommission, { foreignKey: 'commissionId', as: 'commission', ...PROTECTED });
-  CakeProductionTask.belongsTo(User, { foreignKey: 'assignedTo', as: 'assignee', ...CONTEXT });
-  CakeDesignRequest.belongsTo(User, { foreignKey: 'userId', as: 'customer', ...PROTECTED });
-  CakeDesignRequest.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', ...PROTECTED });
-  CakeDesignRequest.belongsTo(Product, { foreignKey: 'productId', as: 'product', ...PROTECTED });
-  CakeDesignRequest.belongsTo(ProductVariant, { foreignKey: 'variantId', as: 'variant', ...PROTECTED });
-  CakeDesignRequest.hasMany(CakeDesignQuote, { foreignKey: 'requestId', as: 'quotes', ...PROTECTED });
-  CakeDesignQuote.belongsTo(CakeDesignRequest, { foreignKey: 'requestId', as: 'request', ...PROTECTED });
-  CakeDesignRequest.hasMany(CakeDesignReference, { foreignKey: 'requestId', as: 'references', ...PROTECTED });
-  CakeDesignReference.belongsTo(CakeDesignRequest, { foreignKey: 'requestId', as: 'request', ...PROTECTED });
-  CakeDesignQuote.belongsTo(User, { foreignKey: 'createdBy', as: 'designer', ...PROTECTED });
-  CakeDesignQuote.belongsTo(Order, { foreignKey: 'orderId', as: 'order', ...CONTEXT });
+  Order.hasMany(CakeCapacityReservation, { foreignKey: 'orderId', as: 'cakeReservations', constraints: false });
+  CakeCapacityReservation.belongsTo(Order, { foreignKey: 'orderId', as: 'order', constraints: false });
+  Order.hasMany(CakeProductionTask, { foreignKey: 'orderId', as: 'cakeTasks', constraints: false });
+  CakeProductionTask.belongsTo(Order, { foreignKey: 'orderId', as: 'order', constraints: false });
+  Order.hasOne(CakeCommission, { foreignKey: 'orderId', as: 'cakeCommission', constraints: false });
+  CakeCommission.belongsTo(Order, { foreignKey: 'orderId', as: 'order', constraints: false });
+  CakeCommission.hasMany(CakeCommissionSettlement, { foreignKey: 'commissionId', as: 'settlements', constraints: false });
+  CakeCommissionSettlement.belongsTo(CakeCommission, { foreignKey: 'commissionId', as: 'commission', constraints: false });
+  CakeProductionTask.belongsTo(User, { foreignKey: 'assignedTo', as: 'assignee', constraints: false });
+  CakeDesignRequest.belongsTo(User, { foreignKey: 'userId', as: 'customer', constraints: false });
+  CakeDesignRequest.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', constraints: false });
+  CakeDesignRequest.belongsTo(Product, { foreignKey: 'productId', as: 'product', constraints: false });
+  CakeDesignRequest.belongsTo(ProductVariant, { foreignKey: 'variantId', as: 'variant', constraints: false });
+  CakeDesignRequest.hasMany(CakeDesignQuote, { foreignKey: 'requestId', as: 'quotes', constraints: false });
+  CakeDesignQuote.belongsTo(CakeDesignRequest, { foreignKey: 'requestId', as: 'request', constraints: false });
+  CakeDesignRequest.hasMany(CakeDesignReference, { foreignKey: 'requestId', as: 'references', constraints: false });
+  CakeDesignReference.belongsTo(CakeDesignRequest, { foreignKey: 'requestId', as: 'request', constraints: false });
+  CakeDesignQuote.belongsTo(User, { foreignKey: 'createdBy', as: 'designer', constraints: false });
+  CakeDesignQuote.belongsTo(Order, { foreignKey: 'orderId', as: 'order', constraints: false });
   // Sin esto, borrar una sucursal borraba TODOS sus pedidos: branch_id es NOT NULL.
   Order.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', ...PROTECTED });
   Order.belongsTo(CoverageZone, { foreignKey: 'coverageZoneId', as: 'zone', ...CONTEXT });
   Order.belongsTo(DeliverySlot, { foreignKey: 'deliverySlotId', as: 'slot', ...CONTEXT });
-  Branch.hasMany(DiningTable, { foreignKey: 'branchId', as: 'diningTables', ...OWNED });
-  DiningTable.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', ...OWNED });
-  Branch.hasMany(DiningOffering, { foreignKey: 'branchId', as: 'diningOfferings', ...OWNED });
-  DiningOffering.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', ...OWNED });
-  Product.hasMany(DiningOffering, { foreignKey: 'productId', as: 'diningOfferings', ...OWNED });
-  DiningOffering.belongsTo(Product, { foreignKey: 'productId', as: 'product', ...OWNED });
-  ProductVariant.hasMany(DiningOffering, { foreignKey: 'variantId', as: 'diningOfferings', ...OWNED });
-  DiningOffering.belongsTo(ProductVariant, { foreignKey: 'variantId', as: 'variant', ...OWNED });
-  DiningTable.hasMany(Order, { foreignKey: 'diningTableId', as: 'orders', ...PROTECTED });
-  Order.belongsTo(DiningTable, { foreignKey: 'diningTableId', as: 'diningTable', ...CONTEXT });
-  User.hasMany(Order, { foreignKey: 'waiterId', as: 'servedOrders', ...CONTEXT });
-  Order.belongsTo(User, { foreignKey: 'waiterId', as: 'waiter', ...CONTEXT });
+  Branch.hasMany(DiningTable, { foreignKey: 'branchId', as: 'diningTables', constraints: false });
+  DiningTable.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', constraints: false });
+  Branch.hasMany(DiningOffering, { foreignKey: 'branchId', as: 'diningOfferings', constraints: false });
+  DiningOffering.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', constraints: false });
+  Product.hasMany(DiningOffering, { foreignKey: 'productId', as: 'diningOfferings', constraints: false });
+  DiningOffering.belongsTo(Product, { foreignKey: 'productId', as: 'product', constraints: false });
+  ProductVariant.hasMany(DiningOffering, { foreignKey: 'variantId', as: 'diningOfferings', constraints: false });
+  DiningOffering.belongsTo(ProductVariant, { foreignKey: 'variantId', as: 'variant', constraints: false });
+  DiningTable.hasMany(Order, { foreignKey: 'diningTableId', as: 'orders', constraints: false });
+  Order.belongsTo(DiningTable, { foreignKey: 'diningTableId', as: 'diningTable', constraints: false });
+  User.hasMany(Order, { foreignKey: 'waiterId', as: 'servedOrders', constraints: false });
+  Order.belongsTo(User, { foreignKey: 'waiterId', as: 'waiter', constraints: false });
 
   Order.hasMany(OrderItem, { foreignKey: 'orderId', as: 'items', ...PROTECTED });
   OrderItem.belongsTo(Order, { foreignKey: 'orderId', as: 'order', ...PROTECTED });
-  OrderItem.hasOne(OrderItemReference, { foreignKey: 'orderItemId', as: 'reference', scope: { kind: 'CUSTOMER_REFERENCE', position: 0 }, ...PROTECTED });
-  OrderItem.hasMany(OrderItemReference, { foreignKey: 'orderItemId', as: 'designImages', ...PROTECTED });
-  OrderItemReference.belongsTo(OrderItem, { foreignKey: 'orderItemId', as: 'item', ...PROTECTED });
-  OrderItem.hasOne(ProductReview, { foreignKey: 'orderItemId', as: 'review', ...PROTECTED });
-  ProductReview.belongsTo(OrderItem, { foreignKey: 'orderItemId', as: 'orderItem', ...PROTECTED });
+  OrderItem.hasOne(OrderItemReference, { foreignKey: 'orderItemId', as: 'reference', scope: { kind: 'CUSTOMER_REFERENCE', position: 0 }, constraints: false });
+  OrderItem.hasMany(OrderItemReference, { foreignKey: 'orderItemId', as: 'designImages', constraints: false });
+  OrderItemReference.belongsTo(OrderItem, { foreignKey: 'orderItemId', as: 'item', constraints: false });
+  OrderItem.hasOne(ProductReview, { foreignKey: 'orderItemId', as: 'review', constraints: false });
+  ProductReview.belongsTo(OrderItem, { foreignKey: 'orderItemId', as: 'orderItem', constraints: false });
 
   OrderItem.hasMany(OrderItemCustomization, {
     foreignKey: 'orderItemId',
@@ -659,9 +670,9 @@ export const registerModels = (): Models => {
   Payment.hasMany(PaymentAttempt, { foreignKey: 'paymentId', as: 'attempts', ...PROTECTED });
   PaymentAttempt.belongsTo(Payment, { foreignKey: 'paymentId', as: 'payment', ...PROTECTED });
 
-  Payment.hasOne(MobilePaymentClaim, { foreignKey: 'paymentId', as: 'mobileClaim', ...PROTECTED });
-  MobilePaymentClaim.belongsTo(Payment, { foreignKey: 'paymentId', as: 'payment', ...PROTECTED });
-  MobilePaymentClaim.belongsTo(User, { foreignKey: 'reviewedBy', as: 'reviewer', ...CONTEXT });
+  Payment.hasOne(MobilePaymentClaim, { foreignKey: 'paymentId', as: 'mobileClaim', constraints: false });
+  MobilePaymentClaim.belongsTo(Payment, { foreignKey: 'paymentId', as: 'payment', constraints: false });
+  MobilePaymentClaim.belongsTo(User, { foreignKey: 'reviewedBy', as: 'reviewer', constraints: false });
   Payment.hasMany(MobilePaymentEvent, { foreignKey: 'paymentId', as: 'mobileEvents', ...PROTECTED });
   MobilePaymentEvent.belongsTo(Payment, { foreignKey: 'paymentId', as: 'payment', ...PROTECTED });
   MobilePaymentEvent.belongsTo(User, { foreignKey: 'actorId', as: 'actor', ...CONTEXT });
@@ -675,12 +686,12 @@ export const registerModels = (): Models => {
   Order.hasOne(KitchenTicket, { foreignKey: 'orderId', as: 'kitchenTicket', ...PROTECTED });
   KitchenTicket.belongsTo(Order, { foreignKey: 'orderId', as: 'order', ...PROTECTED });
   KitchenTicket.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', ...PROTECTED });
-  KitchenTicket.belongsTo(User, { foreignKey: 'assignedTo', as: 'assignee', ...CONTEXT });
-  KitchenTicket.belongsTo(User, { foreignKey: 'incidentBy', as: 'incidentActor', ...CONTEXT });
+  KitchenTicket.belongsTo(User, { foreignKey: 'assignedTo', as: 'assignee', constraints: false });
+  KitchenTicket.belongsTo(User, { foreignKey: 'incidentBy', as: 'incidentActor', constraints: false });
 
   KitchenTicket.hasMany(KitchenTicketEvent, { foreignKey: 'ticketId', as: 'events', ...PROTECTED });
   KitchenTicketEvent.belongsTo(KitchenTicket, { foreignKey: 'ticketId', as: 'ticket', ...PROTECTED });
-  KitchenTicketEvent.belongsTo(User, { foreignKey: 'actorId', as: 'actor', ...CONTEXT });
+  KitchenTicketEvent.belongsTo(User, { foreignKey: 'actorId', as: 'actor', constraints: false });
 
   // --- Inventario (M10) ---
   InventoryItem.hasMany(BranchInventory, { foreignKey: 'inventoryItemId', as: 'stocks', ...OWNED });
@@ -700,43 +711,43 @@ export const registerModels = (): Models => {
   });
   InventoryMovement.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', ...PROTECTED });
   InventoryMovement.belongsTo(Order, { foreignKey: 'orderId', as: 'order', ...CONTEXT });
-  InventoryMovement.belongsTo(InventoryLot, { foreignKey: 'lotId', as: 'lot', ...CONTEXT });
-  InventoryMovement.belongsTo(PurchaseOrder, { foreignKey: 'purchaseOrderId', as: 'purchaseOrder', ...CONTEXT });
+  InventoryMovement.belongsTo(InventoryLot, { foreignKey: 'lotId', as: 'lot', constraints: false });
+  InventoryMovement.belongsTo(PurchaseOrder, { foreignKey: 'purchaseOrderId', as: 'purchaseOrder', constraints: false });
 
-  InventoryTransfer.belongsTo(Branch, { foreignKey: 'sourceBranchId', as: 'sourceBranch', ...PROTECTED });
-  InventoryTransfer.belongsTo(Branch, { foreignKey: 'destinationBranchId', as: 'destinationBranch', ...PROTECTED });
-  InventoryTransfer.belongsTo(User, { foreignKey: 'requestedBy', as: 'requester', ...CONTEXT });
-  InventoryTransfer.belongsTo(User, { foreignKey: 'approvedBy', as: 'approver', ...CONTEXT });
-  InventoryTransfer.belongsTo(User, { foreignKey: 'shippedBy', as: 'shipper', ...CONTEXT });
-  InventoryTransfer.belongsTo(User, { foreignKey: 'receivedBy', as: 'receiver', ...CONTEXT });
-  InventoryTransfer.hasMany(InventoryTransferItem, { foreignKey: 'transferId', as: 'items', ...PROTECTED });
-  InventoryTransferItem.belongsTo(InventoryTransfer, { foreignKey: 'transferId', as: 'transfer', ...PROTECTED });
-  InventoryTransferItem.belongsTo(InventoryItem, { foreignKey: 'inventoryItemId', as: 'item', ...PROTECTED });
+  InventoryTransfer.belongsTo(Branch, { foreignKey: 'sourceBranchId', as: 'sourceBranch', constraints: false });
+  InventoryTransfer.belongsTo(Branch, { foreignKey: 'destinationBranchId', as: 'destinationBranch', constraints: false });
+  InventoryTransfer.belongsTo(User, { foreignKey: 'requestedBy', as: 'requester', constraints: false });
+  InventoryTransfer.belongsTo(User, { foreignKey: 'approvedBy', as: 'approver', constraints: false });
+  InventoryTransfer.belongsTo(User, { foreignKey: 'shippedBy', as: 'shipper', constraints: false });
+  InventoryTransfer.belongsTo(User, { foreignKey: 'receivedBy', as: 'receiver', constraints: false });
+  InventoryTransfer.hasMany(InventoryTransferItem, { foreignKey: 'transferId', as: 'items', constraints: false });
+  InventoryTransferItem.belongsTo(InventoryTransfer, { foreignKey: 'transferId', as: 'transfer', constraints: false });
+  InventoryTransferItem.belongsTo(InventoryItem, { foreignKey: 'inventoryItemId', as: 'item', constraints: false });
 
-  InventoryCountSession.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', ...PROTECTED });
-  InventoryCountSession.belongsTo(User, { foreignKey: 'startedBy', as: 'starter', ...CONTEXT });
-  InventoryCountSession.belongsTo(User, { foreignKey: 'submittedBy', as: 'submitter', ...CONTEXT });
-  InventoryCountSession.belongsTo(User, { foreignKey: 'approvedBy', as: 'approver', ...CONTEXT });
-  InventoryCountSession.hasMany(InventoryCountItem, { foreignKey: 'sessionId', as: 'items', ...PROTECTED });
-  InventoryCountItem.belongsTo(InventoryCountSession, { foreignKey: 'sessionId', as: 'session', ...PROTECTED });
-  InventoryCountItem.belongsTo(InventoryItem, { foreignKey: 'inventoryItemId', as: 'item', ...PROTECTED });
+  InventoryCountSession.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', constraints: false });
+  InventoryCountSession.belongsTo(User, { foreignKey: 'startedBy', as: 'starter', constraints: false });
+  InventoryCountSession.belongsTo(User, { foreignKey: 'submittedBy', as: 'submitter', constraints: false });
+  InventoryCountSession.belongsTo(User, { foreignKey: 'approvedBy', as: 'approver', constraints: false });
+  InventoryCountSession.hasMany(InventoryCountItem, { foreignKey: 'sessionId', as: 'items', constraints: false });
+  InventoryCountItem.belongsTo(InventoryCountSession, { foreignKey: 'sessionId', as: 'session', constraints: false });
+  InventoryCountItem.belongsTo(InventoryItem, { foreignKey: 'inventoryItemId', as: 'item', constraints: false });
 
-  Supplier.hasMany(PurchaseOrder, { foreignKey: 'supplierId', as: 'purchaseOrders', ...PROTECTED });
-  PurchaseOrder.belongsTo(Supplier, { foreignKey: 'supplierId', as: 'supplier', ...PROTECTED });
-  PurchaseOrder.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', ...PROTECTED });
-  PurchaseOrder.belongsTo(User, { foreignKey: 'createdBy', as: 'creator', ...CONTEXT });
-  PurchaseOrder.belongsTo(User, { foreignKey: 'approvedBy', as: 'approver', ...CONTEXT });
-  PurchaseOrder.belongsTo(User, { foreignKey: 'receivedBy', as: 'receiver', ...CONTEXT });
-  PurchaseOrder.hasMany(PurchaseOrderItem, { foreignKey: 'purchaseOrderId', as: 'items', ...PROTECTED });
-  PurchaseOrderItem.belongsTo(PurchaseOrder, { foreignKey: 'purchaseOrderId', as: 'purchaseOrder', ...PROTECTED });
-  PurchaseOrderItem.belongsTo(InventoryItem, { foreignKey: 'inventoryItemId', as: 'item', ...PROTECTED });
-  PurchaseOrderItem.hasMany(InventoryLot, { foreignKey: 'purchaseOrderItemId', as: 'lots', ...PROTECTED });
-  InventoryLot.belongsTo(PurchaseOrderItem, { foreignKey: 'purchaseOrderItemId', as: 'purchaseOrderItem', ...CONTEXT });
-  InventoryLot.belongsTo(PurchaseOrder, { foreignKey: 'purchaseOrderId', as: 'purchaseOrder', ...CONTEXT });
-  InventoryLot.belongsTo(Supplier, { foreignKey: 'supplierId', as: 'supplier', ...CONTEXT });
-  InventoryLot.belongsTo(InventoryItem, { foreignKey: 'inventoryItemId', as: 'item', ...PROTECTED });
-  InventoryLot.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', ...PROTECTED });
-  InventoryItem.hasMany(InventoryLot, { foreignKey: 'inventoryItemId', as: 'lots', ...PROTECTED });
+  Supplier.hasMany(PurchaseOrder, { foreignKey: 'supplierId', as: 'purchaseOrders', constraints: false });
+  PurchaseOrder.belongsTo(Supplier, { foreignKey: 'supplierId', as: 'supplier', constraints: false });
+  PurchaseOrder.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', constraints: false });
+  PurchaseOrder.belongsTo(User, { foreignKey: 'createdBy', as: 'creator', constraints: false });
+  PurchaseOrder.belongsTo(User, { foreignKey: 'approvedBy', as: 'approver', constraints: false });
+  PurchaseOrder.belongsTo(User, { foreignKey: 'receivedBy', as: 'receiver', constraints: false });
+  PurchaseOrder.hasMany(PurchaseOrderItem, { foreignKey: 'purchaseOrderId', as: 'items', constraints: false });
+  PurchaseOrderItem.belongsTo(PurchaseOrder, { foreignKey: 'purchaseOrderId', as: 'purchaseOrder', constraints: false });
+  PurchaseOrderItem.belongsTo(InventoryItem, { foreignKey: 'inventoryItemId', as: 'item', constraints: false });
+  PurchaseOrderItem.hasMany(InventoryLot, { foreignKey: 'purchaseOrderItemId', as: 'lots', constraints: false });
+  InventoryLot.belongsTo(PurchaseOrderItem, { foreignKey: 'purchaseOrderItemId', as: 'purchaseOrderItem', constraints: false });
+  InventoryLot.belongsTo(PurchaseOrder, { foreignKey: 'purchaseOrderId', as: 'purchaseOrder', constraints: false });
+  InventoryLot.belongsTo(Supplier, { foreignKey: 'supplierId', as: 'supplier', constraints: false });
+  InventoryLot.belongsTo(InventoryItem, { foreignKey: 'inventoryItemId', as: 'item', constraints: false });
+  InventoryLot.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', constraints: false });
+  InventoryItem.hasMany(InventoryLot, { foreignKey: 'inventoryItemId', as: 'lots', constraints: false });
 
   // Receta de una variante fija -> insumos
   ProductVariant.hasOne(Recipe, { foreignKey: 'variantId', as: 'recipe', ...OWNED });
@@ -763,8 +774,8 @@ export const registerModels = (): Models => {
 
   Delivery.hasMany(DeliveryEvent, { foreignKey: 'deliveryId', as: 'events', ...PROTECTED });
   DeliveryEvent.belongsTo(Delivery, { foreignKey: 'deliveryId', as: 'delivery', ...PROTECTED });
-  Delivery.hasMany(DeliveryEvidence, { foreignKey: 'deliveryId', as: 'evidence', onDelete: 'CASCADE' });
-  DeliveryEvidence.belongsTo(Delivery, { foreignKey: 'deliveryId', as: 'delivery', onDelete: 'CASCADE' });
+  Delivery.hasMany(DeliveryEvidence, { foreignKey: 'deliveryId', as: 'evidence', constraints: false });
+  DeliveryEvidence.belongsTo(Delivery, { foreignKey: 'deliveryId', as: 'delivery', constraints: false });
 
   Driver.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', ...PROTECTED });
   Driver.belongsTo(User, { foreignKey: 'userId', as: 'user', ...CONTEXT });
@@ -780,7 +791,7 @@ export const registerModels = (): Models => {
   // vinculo. Un reclamo puede llegar de un invitado, asi que ambas FK son opcionales.
   Complaint.belongsTo(User, { foreignKey: 'userId', as: 'user', ...CONTEXT });
   Complaint.belongsTo(Order, { foreignKey: 'orderId', as: 'order', ...CONTEXT });
-  Complaint.belongsTo(User, { foreignKey: 'assignedTo', as: 'assignedUser', ...CONTEXT });
+  Complaint.belongsTo(User, { foreignKey: 'assignedTo', as: 'assignedUser', constraints: false });
   Complaint.hasMany(ComplaintResponse, { foreignKey: 'complaintId', as: 'responses', ...PROTECTED });
   ComplaintResponse.belongsTo(Complaint, { foreignKey: 'complaintId', as: 'complaint', ...PROTECTED });
   ComplaintResponse.belongsTo(User, { foreignKey: 'actorId', as: 'actor', ...CONTEXT });
@@ -803,12 +814,12 @@ export const registerModels = (): Models => {
   ProductAvailabilitySubscription.belongsTo(User, { foreignKey: 'userId', as: 'user', ...OWNED });
   ProductAvailabilitySubscription.belongsTo(Product, { foreignKey: 'productId', as: 'product', ...OWNED });
   ProductAvailabilitySubscription.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', ...OWNED });
-  User.hasMany(KitchenPushSubscription, { foreignKey: 'userId', as: 'kitchenPushSubscriptions', ...OWNED });
-  KitchenPushSubscription.belongsTo(User, { foreignKey: 'userId', as: 'user', ...OWNED });
-  Branch.hasMany(KitchenPushSubscription, { foreignKey: 'branchId', as: 'kitchenPushSubscriptions', ...OWNED });
-  KitchenPushSubscription.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', ...OWNED });
-  User.hasMany(MobileDevice, { foreignKey: 'userId', as: 'mobileDevices', ...OWNED });
-  MobileDevice.belongsTo(User, { foreignKey: 'userId', as: 'user', ...OWNED });
+  User.hasMany(KitchenPushSubscription, { foreignKey: 'userId', as: 'kitchenPushSubscriptions', constraints: false });
+  KitchenPushSubscription.belongsTo(User, { foreignKey: 'userId', as: 'user', constraints: false });
+  Branch.hasMany(KitchenPushSubscription, { foreignKey: 'branchId', as: 'kitchenPushSubscriptions', constraints: false });
+  KitchenPushSubscription.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', constraints: false });
+  User.hasMany(MobileDevice, { foreignKey: 'userId', as: 'mobileDevices', constraints: false });
+  MobileDevice.belongsTo(User, { foreignKey: 'userId', as: 'user', constraints: false });
 
   // --- Planes y billetera (M06) ---
   Plan.hasMany(PlanBenefit, { foreignKey: 'planId', as: 'benefits', ...OWNED });
@@ -820,15 +831,15 @@ export const registerModels = (): Models => {
   UserPlan.belongsTo(User, { foreignKey: 'userId', as: 'user', ...PROTECTED });
   UserPlan.belongsTo(Plan, { foreignKey: 'planId', as: 'plan', ...PROTECTED });
 
-  SubscriptionPlan.hasMany(Subscription, { foreignKey: 'planId', as: 'subscriptions', ...PROTECTED });
-  Subscription.belongsTo(SubscriptionPlan, { foreignKey: 'planId', as: 'plan', ...PROTECTED });
-  User.hasMany(Subscription, { foreignKey: 'userId', as: 'boxSubscriptions', ...PROTECTED });
-  Subscription.belongsTo(User, { foreignKey: 'userId', as: 'user', ...PROTECTED });
-  Branch.hasMany(Subscription, { foreignKey: 'branchId', as: 'boxSubscriptions', ...PROTECTED });
-  Subscription.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', ...PROTECTED });
-  Subscription.hasMany(SubscriptionCycle, { foreignKey: 'subscriptionId', as: 'cycles', ...PROTECTED });
-  SubscriptionCycle.belongsTo(Subscription, { foreignKey: 'subscriptionId', as: 'subscription', ...PROTECTED });
-  SubscriptionCycle.belongsTo(Order, { foreignKey: 'orderId', as: 'order', ...PROTECTED });
+  SubscriptionPlan.hasMany(Subscription, { foreignKey: 'planId', as: 'subscriptions', constraints: false });
+  Subscription.belongsTo(SubscriptionPlan, { foreignKey: 'planId', as: 'plan', constraints: false });
+  User.hasMany(Subscription, { foreignKey: 'userId', as: 'boxSubscriptions', constraints: false });
+  Subscription.belongsTo(User, { foreignKey: 'userId', as: 'user', constraints: false });
+  Branch.hasMany(Subscription, { foreignKey: 'branchId', as: 'boxSubscriptions', constraints: false });
+  Subscription.belongsTo(Branch, { foreignKey: 'branchId', as: 'branch', constraints: false });
+  Subscription.hasMany(SubscriptionCycle, { foreignKey: 'subscriptionId', as: 'cycles', constraints: false });
+  SubscriptionCycle.belongsTo(Subscription, { foreignKey: 'subscriptionId', as: 'subscription', constraints: false });
+  SubscriptionCycle.belongsTo(Order, { foreignKey: 'orderId', as: 'order', constraints: false });
 
   User.hasOne(Wallet, { foreignKey: 'userId', as: 'wallet', ...PROTECTED });
   Wallet.belongsTo(User, { foreignKey: 'userId', as: 'user', ...PROTECTED });
@@ -873,7 +884,7 @@ export const registerModels = (): Models => {
 
   // Configuración singleton. Conserva quién realizó la última modificación.
   BusinessSetting.belongsTo(User, { foreignKey: 'updatedBy', as: 'updater', ...CONTEXT });
-  StorefrontSetting.belongsTo(User, { foreignKey: 'updatedBy', as: 'updater', ...CONTEXT });
+  StorefrontSetting.belongsTo(User, { foreignKey: 'updatedBy', as: 'updater', constraints: false });
   CommunicationSetting.belongsTo(User, { foreignKey: 'updatedBy', as: 'updater', ...CONTEXT });
   ReceiptSetting.belongsTo(User, { foreignKey: 'updatedBy', as: 'updater', ...CONTEXT });
 
@@ -899,6 +910,7 @@ export {
   CakeTheme,
   ExperienceTemplate, ExperiencePackage, ExperienceProject, ExperienceAsset, ExperienceEvent,
   CakePreviewShare,
+  CakeVisualPreviewUsage,
   sequelize,
   User,
   Role,

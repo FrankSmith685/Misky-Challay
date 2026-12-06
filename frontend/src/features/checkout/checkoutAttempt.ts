@@ -4,12 +4,12 @@ import type { CheckoutInput } from './types';
 const KEY = 'dulceflow:checkout-attempt:v1';
 export interface CheckoutAttempt {
   key: string;
-  userId: number;
+  userId: number | null;
   input: CheckoutInput;
   items: CartItem[];
 }
 let memory: CheckoutAttempt | null = null;
-export function readCheckoutAttempt(userId?: number): CheckoutAttempt | null {
+export function readCheckoutAttempt(userId?: number | null): CheckoutAttempt | null {
   try {
     memory = JSON.parse(sessionStorage.getItem(KEY) ?? 'null');
   } catch {
@@ -18,7 +18,7 @@ export function readCheckoutAttempt(userId?: number): CheckoutAttempt | null {
   return memory?.userId === userId ? memory : null;
 }
 export function beginCheckoutAttempt(
-  userId: number,
+  userId: number | null,
   input: CheckoutInput,
   items: CartItem[],
 ): CheckoutAttempt {

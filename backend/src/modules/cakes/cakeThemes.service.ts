@@ -1,5 +1,5 @@
 import { Op } from 'sequelize';
-import { Allergen, CakeTheme, Product, ProductVariant, CakeProductProfile, MediaAsset, BranchInventory, Branch, CakeDesignRequest, sequelize } from '@database/models';
+import {  CakeTheme, Product, ProductVariant, CakeProductProfile, MediaAsset, BranchInventory, Branch, CakeDesignRequest, sequelize } from '@database/models';
 import type { CakeThemeRule } from '@database/models/cakeTheme.model';
 import { ApiError } from '@shared/errors/ApiError';
 import { catalogService } from '@modules/catalog/catalog.service';
@@ -35,7 +35,7 @@ export const cakeThemesService = {
         const missing = materialIds.filter((inventoryItemId) => Number(stock.find((row) => row.branchId === branch.id && row.inventoryItemId === inventoryItemId)?.available ?? 0) <= 0);
         return { id: branch.id, name: branch.name, available: missing.length === 0, missingMaterialCount: missing.length };
       });
-      output.push({ themeId: theme.id, productId: theme.productId, productName: product?.name ?? 'Base no encontrada', published: theme.isActive, ready: Boolean(product?.status === 'ACTIVE' && product.allergensReviewedAt && profile?.isActive && theme.imageUrlsJson.length && (theme.saleMode === 'QUOTE' || (rules.length && variants.length))), baseReady: Boolean(product?.status === 'ACTIVE' && product.allergensReviewedAt && profile?.isActive), imageCount: theme.imageUrlsJson.length, activeVariantCount: variants.length, materialCount: materialIds.length, branchHealth });
+      output.push({ themeId: theme.id, productId: theme.productId, productName: product?.name ?? 'Base no encontrada', published: theme.isActive, ready: Boolean(product?.status === 'ACTIVE' &&  profile?.isActive && theme.imageUrlsJson.length && (theme.saleMode === 'QUOTE' || (rules.length && variants.length))), baseReady: Boolean(product?.status === 'ACTIVE' &&  profile?.isActive), imageCount: theme.imageUrlsJson.length, activeVariantCount: variants.length, materialCount: materialIds.length, branchHealth });
     }
     return { themes: output, quoteRequests: Object.fromEntries(requestCounts) };
   },
@@ -52,7 +52,7 @@ export const cakeThemesService = {
       if (!url.startsWith('/api/v1/media/files/') || !await MediaAsset.findOne({ where: { url } })) throw ApiError.badRequest('Selecciona las imágenes desde la biblioteca de medios');
     }
     if (input.isActive) {
-      if (product.status !== 'ACTIVE' || !product.allergensReviewedAt || !profile.isActive) throw ApiError.unprocessable('Publica y completa los alérgenos de la torta base antes de publicar el diseño');
+      if (product.status !== 'ACTIVE' || !profile.isActive) throw ApiError.unprocessable('Publica y completa la torta base antes de publicar el diseño');
       if (!input.imageUrlsJson.length) throw ApiError.unprocessable('Agrega al menos una imagen de referencia');
       if (input.saleMode === 'CONFIGURED' && !input.variantRulesJson.length) throw ApiError.unprocessable('Configura al menos una presentación para la venta directa');
       const config = input.saleMode === 'CONFIGURED' ? await customizationService.getConfig(input.productId) : null;
@@ -120,16 +120,16 @@ export const cakeThemesService = {
     const byId = new Map(products.filter((product) => product.family === 'CAKE' && product.cakeSaleMode === 'SEMI_CUSTOM').map((product) => [product.id, product]));
     const rows = await CakeTheme.findAll({ where: { isActive: true, productId: { [Op.in]: [...byId.keys()] } }, order: [['sortOrder', 'ASC'], ['name', 'ASC']] });
     const output = [];
-    const allergenNames = new Map((await Allergen.findAll({ attributes: ['code', 'name'] })).map((item) => [item.code, item.name]));
+
     for (const row of rows) {
       const product = byId.get(row.productId)!;
       const variants = await ProductVariant.findAll({ where: { productId: row.productId, isActive: true } });
       const rules = row.variantRulesJson.filter((rule) => variants.some((variant) => variant.id === rule.variantId));
       let materialsValid = true;
       let materialsAvailable = false;
-      const allergens = new Set(product.allergens);
+
       for (const rule of rules) {
-        try { for (const code of await themeMaterials(rule)) allergens.add(code); }
+        try { await themeMaterials(rule); }
         catch { materialsValid = false; }
         const stock = branchId ? await BranchInventory.findAll({ where: { branchId, inventoryItemId: rule.materials.map((line) => line.inventoryItemId) } }) : [];
         if (!branchId || rule.materials.every((line) => Number(stock.find((entry) => entry.inventoryItemId === line.inventoryItemId)?.available ?? 0) >= line.quantity)) materialsAvailable = true;
@@ -143,7 +143,7 @@ export const cakeThemesService = {
         variantRules: rules.map((rule) => ({ variantId: rule.variantId, priceDelta: Number(rule.priceDelta), excludedOptionIds: rule.excludedOptionIds, hiddenGroupIds: rule.hiddenGroupIds ?? [] })),
         variants: variants.map((variant) => ({ id: variant.id, name: variant.name, servingSize: variant.servingSize, basePrice: Number(variant.basePrice) })),
         priceFrom: row.saleMode === 'CONFIGURED' ? Math.min(...prices) : null,
-        allergens: [...allergens], allergenNames: [...allergens].map((code) => allergenNames.get(code) ?? code), isAvailable: product.isAvailable && (row.saleMode === 'QUOTE' || materialsAvailable),
+          isAvailable: product.isAvailable && (row.saleMode === 'QUOTE' || materialsAvailable),
       });
     }
     return output;

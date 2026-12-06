@@ -33,8 +33,7 @@ export const seedMiskyCatalog = async (): Promise<void> => {
   }
 
   // Solo conservamos una ficha cuando realmente está completa. Una base puede
-  // tener un producto viejo con este slug, pero sin variantes, perfil activo o
-  // revisión de alérgenos; en ese caso el menú público continúa vacío.
+  // tener un producto viejo con este slug, pero sin variantes o perfil activo.
   const existing = await Product.findOne({ where: { slug: 'torta-a-tu-gusto' }, paranoid: false });
   const variantCount = existing
     ? await ProductVariant.count({ where: { productId: existing.id, isActive: true } })
@@ -74,7 +73,6 @@ export const seedMiskyCatalog = async (): Promise<void> => {
   const complete = Boolean(
     existing
     && existing.status === 'ACTIVE'
-    && existing.allergensReviewedAt
     && variantCount >= 3
     && profile?.isActive
     && profile.saleMode === 'SEMI_CUSTOM'

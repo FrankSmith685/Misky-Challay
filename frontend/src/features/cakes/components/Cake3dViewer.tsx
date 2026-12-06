@@ -82,7 +82,7 @@ export const Cake3dViewer = ({ config: incomingConfig, referenceDataUrl, sourceR
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.shadowMap.enabled = true;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.shadowMap.type = THREE.PCFShadowMap;
       renderer.xr.enabled = true;
       renderer.xr.setReferenceSpaceType('local');
       renderer.domElement.setAttribute('aria-label', 'Vista 3D de tu torta. Usa los botones para ampliar, girar y ver el interior.');
@@ -445,7 +445,7 @@ export const Cake3dViewer = ({ config: incomingConfig, referenceDataUrl, sourceR
     </div>
     <div className="relative overflow-hidden rounded-card">
       <div ref={hostRef} aria-hidden={comparing || undefined} className={`relative w-full overflow-hidden bg-[#f5f0e9] ${large ? 'h-[42dvh] min-h-56 md:h-[46dvh]' : compact ? 'aspect-[3/2]' : 'h-80 sm:h-96'}`} />
-      {comparing && <figure className="absolute inset-0 flex flex-col bg-surface-muted p-3"><img src={sourceReference!} alt="Foto original de la torta para comparar con el modelo 3D" className="min-h-0 flex-1 object-contain" /><figcaption className="pt-2 text-center text-[11px] font-semibold text-ink-muted">Tu referencia · vuelve a Modelo 3D para girar la torta</figcaption></figure>}
+      {comparing && <figure className="absolute inset-0 flex flex-col bg-surface-muted p-3"><img src={sourceReference!} alt="Foto original de la torta para comparar con el modelo 3D" className="min-h-0 flex-1 object-contain" /><figcaption className="pt-2 text-center text-label font-semibold text-ink-muted">Tu referencia · vuelve a Modelo 3D para girar la torta</figcaption></figure>}
     </div>
     {modelLoading && <p role="status" className="text-xs text-brand-800">Abriendo la forma y las texturas de tu torta…</p>}
     {modelToken && lowDepth && !modelLoading && !error && <p role="status" className="rounded-card border border-line bg-surface-muted p-3 text-xs leading-5 text-ink-muted">La reconstrucción no recuperó bien la profundidad de esta torta. Puedes girarla y compararla con tu foto. Una foto tomada ligeramente de lado puede ayudar a mostrar mejor el volumen.</p>}
@@ -460,12 +460,12 @@ export const Cake3dViewer = ({ config: incomingConfig, referenceDataUrl, sourceR
       <button type="button" className={button} disabled={arActive} aria-pressed={rotating} onClick={() => { viewerRef.current?.rotate(!rotating); setRotating(!rotating); }}>{rotating ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}{rotating ? 'Pausar' : 'Girar'}</button>
       <button type="button" className={button} disabled={arActive} onClick={download} aria-label="Guardar imagen"><Camera className="size-3.5" />{!compact && <span className={large ? 'hidden md:inline' : ''}>Guardar imagen</span>}</button>
     </div>
-    <div className={`${large ? 'hidden md:flex' : 'flex'} flex-wrap items-center justify-between gap-2 text-[11px] leading-4 text-ink-muted`}><span>Arrastra para girar · pellizca para ampliar</span>{!compact && <span>{modelToken ? 'Escala orientativa del modelo' : dimensions.estimated ? 'Tamaño orientativo' : `Diámetro de referencia: ${config.diameterCm} cm`}</span>}</div>
+    <div className={`${large ? 'hidden md:flex' : 'flex'} flex-wrap items-center justify-between gap-2 text-label leading-4 text-ink-muted`}><span>Arrastra para girar · pellizca para ampliar</span>{!compact && <span>{modelToken ? 'Escala orientativa del modelo' : dimensions.estimated ? 'Tamaño orientativo' : `Diámetro de referencia: ${config.diameterCm} cm`}</span>}</div>
     {arSupported && <button type="button" disabled={arBusy} onClick={() => void toggleAr()} className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-brand-700 px-3 text-xs font-semibold text-white disabled:opacity-50"><ScanLine className="size-4" />{arBusy ? 'Abriendo cámara…' : arActive ? 'Salir de la cámara' : 'Ver sobre mi mesa'}</button>}
     <div ref={overlayRef} className={arActive ? 'pointer-events-none fixed inset-0 z-[2000] flex flex-col justify-between p-5' : 'hidden'}>
       <p className="rounded-xl bg-black/70 p-4 text-center text-sm font-semibold text-white">{placed ? 'La torta está colocada. Toca otro punto para moverla.' : 'Mueve el celular para encontrar la mesa y toca el círculo para colocar la torta.'}</p>
       <button type="button" onClick={() => void toggleAr()} className="pointer-events-auto self-center rounded-full bg-white px-5 py-3 text-sm font-bold text-ink">Salir de la cámara</button>
     </div>
-    <p className={`${large ? 'hidden md:block ' : ''}text-[11px] leading-4 text-ink-muted`}>{modelToken ? compact ? `Vista aproximada${estimatedBack ? '; zonas ocultas estimadas' : ''}. Confirma el acabado con la pastelería.` : `${estimatedBack ? 'Los colores visibles provienen de tu foto; las zonas que no se ven son estimadas. ' : ''}Reconstrucción aproximada. El tamaño y los acabados se confirman con la pastelería.` : `${interior ? 'El corte muestra los sabores y el relleno elegidos. ' : ''}${compact ? 'Vista aproximada. El acabado se confirma con la pastelería.' : 'Vista ilustrativa; la pastelería confirma el acabado y las medidas finales.'}`}</p>
+    <p className={`${large ? 'hidden md:block ' : ''}text-label leading-4 text-ink-muted`}>{modelToken ? compact ? `Vista aproximada${estimatedBack ? '; zonas ocultas estimadas' : ''}. Confirma el acabado con la pastelería.` : `${estimatedBack ? 'Los colores visibles provienen de tu foto; las zonas que no se ven son estimadas. ' : ''}Reconstrucción aproximada. El tamaño y los acabados se confirman con la pastelería.` : `${interior ? 'El corte muestra los sabores y el relleno elegidos. ' : ''}${compact ? 'Vista aproximada. El acabado se confirma con la pastelería.' : 'Vista ilustrativa; la pastelería confirma el acabado y las medidas finales.'}`}</p>
   </div>;
 };

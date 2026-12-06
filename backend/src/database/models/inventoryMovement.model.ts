@@ -16,6 +16,8 @@ export const MOVEMENT_TYPE = {
   ADJUSTMENT: 'ADJUSTMENT', // ajuste de inventario
   TRANSFER_OUT: 'TRANSFER_OUT', // salida hacia otra sucursal
   TRANSFER_IN: 'TRANSFER_IN', // entrada recibida desde otra sucursal
+  PRODUCTION_IN: 'PRODUCTION_IN',
+  PRODUCTION_OUT: 'PRODUCTION_OUT',
 } as const;
 export type MovementType = (typeof MOVEMENT_TYPE)[keyof typeof MOVEMENT_TYPE];
 

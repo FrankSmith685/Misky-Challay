@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { geoApi } from '@features/geo/services/geo.service';
 import type { Branch } from '@features/geo/types';
 import { getApiErrorMessage } from '@services/api/client';
@@ -23,13 +23,15 @@ interface UseActiveBranchOptions {
  * puede pintar LoadError y ofrecer `reloadBranches`.
  */
 export const useActiveBranch = ({ allowAll = false }: UseActiveBranchOptions = {}) => {
-  const { search } = useLocation();
+  const { pathname, search, hash } = useLocation();
+  const navigate = useNavigate();
+  const requestedBranchQuery = new URLSearchParams(search).get('branchId') ?? '';
   const appliedQuery = useRef<string | null>(null);
   const { branchIds, isSuperAdmin, roles } = usePermissions();
   const requiresBranchAssignment = roles.includes('admin') && !isSuperAdmin;
   const [allBranches, setAllBranches] = useState<Branch[]>([]);
   const [branchId, setBranchIdState] = useState<number | null>(() => {
-    if (allowAll && localStorage.getItem(GLOBAL_SCOPE_KEY) !== 'BRANCH') return null;
+    if (allowAll && localStorage.getItem(GLOBAL_SCOPE_KEY) === 'ALL') return null;
     const stored = Number(localStorage.getItem(STORAGE_KEY));
     return Number.isInteger(stored) && stored > 0 ? stored : null;
   });
@@ -63,7 +65,9 @@ export const useActiveBranch = ({ allowAll = false }: UseActiveBranchOptions = {
   );
 
   useEffect(() => {
-    if (branchNotice) return;
+    // La lista inicial vacía todavía está cargando: no invalida la sede guardada.
+    // Un fallo de red tampoco cambia la elección que se recuperará al reintentar.
+    if (isLoadingBranches || branchesError || branchNotice) return;
     if (branches.length === 0) {
       setBranchIdState(null);
       if (!isLoadingBranches && requiresBranchAssignment) {
@@ -77,14 +81,25 @@ export const useActiveBranch = ({ allowAll = false }: UseActiveBranchOptions = {
       localStorage.setItem(STORAGE_KEY, String(branches[0].id));
       if (allowAll) localStorage.setItem(GLOBAL_SCOPE_KEY, 'BRANCH');
     }
-  }, [allowAll, branchId, branches, branchNotice, isLoadingBranches, requiresBranchAssignment]);
+  }, [allowAll, branchId, branches, branchesError, branchNotice, isLoadingBranches, requiresBranchAssignment]);
+
+  const updateBranchQuery = (next: number | null) => {
+    const params = new URLSearchParams(search);
+    if (!params.has('branchId')) return;
+    if (next === null) params.delete('branchId'); else params.set('branchId', String(next));
+    // Evita que una recarga restaure la sede anterior de un enlace compartido.
+    navigate({ pathname, search: params.toString(), hash }, { replace: true });
+  };
 
   const setBranchId = (next: number) => {
     if (!branches.some((branch) => branch.id === next)) return;
     setBranchNotice(null);
     setBranchIdState(next);
     localStorage.setItem(STORAGE_KEY, String(next));
-    if (allowAll) localStorage.setItem(GLOBAL_SCOPE_KEY, 'BRANCH');
+    // Una elección explícita también se conserva desde Cocina, POS u otra vista
+    // que exige sede. Elegir una sede automáticamente no reemplaza el alcance global.
+    localStorage.setItem(GLOBAL_SCOPE_KEY, 'BRANCH');
+    updateBranchQuery(next);
   };
 
   const setGlobalScope = () => {
@@ -92,22 +107,23 @@ export const useActiveBranch = ({ allowAll = false }: UseActiveBranchOptions = {
     setBranchNotice(null);
     setBranchIdState(null);
     localStorage.setItem(GLOBAL_SCOPE_KEY, 'ALL');
+    updateBranchQuery(null);
   };
 
   useEffect(() => {
-    if (isLoadingBranches || appliedQuery.current === search) return;
-    appliedQuery.current = search;
-    const requested = Number(new URLSearchParams(search).get('branchId'));
+    if (isLoadingBranches || branchesError || appliedQuery.current === requestedBranchQuery) return;
+    appliedQuery.current = requestedBranchQuery;
+    const requested = Number(requestedBranchQuery);
     setBranchNotice(null);
     if (requested > 0 && branches.some((branch) => branch.id === requested)) {
       setBranchIdState(requested);
       localStorage.setItem(STORAGE_KEY, String(requested));
-      if (allowAll) localStorage.setItem(GLOBAL_SCOPE_KEY, 'BRANCH');
+      localStorage.setItem(GLOBAL_SCOPE_KEY, 'BRANCH');
     } else if (requested > 0) {
       setBranchNotice('El aviso corresponde a una sucursal a la que no tienes acceso o que ya no está disponible. Selecciona una sucursal autorizada.');
       setBranchIdState(null);
     }
-  }, [allowAll, search, branches, isLoadingBranches]);
+  }, [branches, branchesError, isLoadingBranches, requestedBranchQuery]);
 
   return {
     branchId: branchNotice ? null : branchId,

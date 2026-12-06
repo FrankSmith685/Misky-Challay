@@ -1,13 +1,22 @@
+import type { ProductProfile } from '@features/catalog/productProfiles';
 import type { ProductFamily, PreparationMode } from '@features/catalog/pastry';
 import { api } from '@services/api/client';
 import type { ApiSuccess } from '@/types/api';
+import { guestOrderConfig } from '@features/checkout/services/checkout.service';
 import type { CakeVisualDesign } from './utils/cakeVisualDesign';
 
 export type Station = 'DESIGN' | 'BAKING' | 'COOLING' | 'FILLING' | 'DECORATING' | 'QA' | 'DISPATCH';
 export type Effort = Partial<Record<Station, number>>;
-export interface CakeSizeGuide { variantId: number; diameterCm: number; minServings: number; maxServings: number }
-export interface CakeCustomServings { enabled: boolean; baseVariantId: number | null; minServings: number; maxServings: number; pricePerExtraServing: number; sizeGuides?: CakeSizeGuide[] }
-export interface CakeProfile { productId: number; saleMode: 'STANDARD' | 'SEMI_CUSTOM' | 'ADVANCED'; minLeadHours: number; baseEffortJson: Effort; stationOffsetsJson: Partial<Record<Station, number>>; customServingsJson: CakeCustomServings }
+export interface PreparationEditorState { dirty: boolean; busy: boolean; ready: boolean }
+export interface CakeSizeGuide { variantId: number; diameterCm: number | null; minServings: number; maxServings: number }
+export interface CakeCustomServings { enabled: boolean; quoteEnabled?: boolean; baseVariantId: number | null; minServings: number; maxServings: number; pricePerExtraServing: number; sizeGuides?: CakeSizeGuide[] }
+export interface CakeProfile { productId: number; saleMode: 'STANDARD' | 'SEMI_CUSTOM' | 'ADVANCED'; minLeadHours: number; baseEffortJson: Effort; stationOffsetsJson: Partial<Record<Station, number>>; enabledStationsJson?: Station[] | null; customServingsJson: CakeCustomServings }
+export interface CakeVisualPreviewQuota {
+  dailyLimit: number;
+  remaining: number;
+  resetsAt: string;
+}
+
 export interface CakeVisualPreviewInput {
   flavor: string; filling: string; addons: string; description: string;
   sizeLabel?: string; diameterCm?: number | null; servings?: number | null;
@@ -15,13 +24,13 @@ export interface CakeVisualPreviewInput {
   referenceDataUrl?: string;
 }
 export interface CakeAvailability { available: boolean; stations: Array<{ station: Station; workDate: string; minutes: number; availableMinutes: number; configured: boolean; available: boolean }> }
-export interface DesignQuote { id: number; requestId: number; version: number; price: number; effortJson: Effort; materialExtrasJson: Array<{ inventoryItemId: number; quantity: number }>; allergenCodesJson: string[] | null; estimatedLaborCost: number; estimatedPackagingCost: number; proposedAt: string; expiresAt: string; terms: string; status: 'PROPOSED' | 'ACCEPTED' | 'SUPERSEDED' | 'EXPIRED'; orderId: number | null }
+export interface DesignQuote { id: number; requestId: number; version: number; price: number; effortJson: Effort; materialExtrasJson: Array<{ inventoryItemId: number; quantity: number }>;  estimatedLaborCost: number; estimatedPackagingCost: number; proposedAt: string; expiresAt: string; terms: string; status: 'PROPOSED' | 'ACCEPTED' | 'SUPERSEDED' | 'EXPIRED'; orderId: number | null }
 export interface DesignBrief { visualDesign?: CakeVisualDesign; occasion: string; theme: string; style: string; colors: string[]; servings: number | null; message: string; budget: string; notes: string; flavor?: string; filling?: string; selectedOptions?: Array<{ optionId?: number; group: string; option: string; quantity: number }> }
 export interface DesignRequest { id: number; productId: number; variantId: number; branchId: number; desiredAt: string; updatedAt: string; requestKind: 'ADVANCED' | 'FREEFORM'; selectionsJson: Array<{ optionId: number; quantity: number }>; description: string; brief: DesignBrief | null; status: string; hasReference: boolean; referenceCount: number; referenceIds: number[]; quotes: DesignQuote[]; whatsappOptInAt?: string | null; themeSnapshotJson?: import('./cakeThemes.service').ThemeSnapshot | null }
-export interface ProductionTask { order?: { orderNumber: string; status: string; scheduledAt: string | null; contactName: string | null; notes: string | null; deliveryType: 'DELIVERY' | 'PICKUP' | 'DINE_IN'; items: Array<{ id: number; quantity: number; productNameSnapshot: string; variantNameSnapshot: string | null; requestedServings: number | null; descriptionSnapshot: string | null; specialInstructions: string | null; allergenSnapshotJson: string[] | null; customizations: Array<{ id: number; groupNameSnapshot: string; optionNameSnapshot: string; quantity: number }>; reference?: { id: number } | null; designImages?: import('./components/OrderCakeReference').OrderDesignImage[]; themeSnapshotJson?: import('./cakeThemes.service').ThemeSnapshot | null }> }; id: number; orderId: number; branchId: number; station: Station; workDate: string; plannedMinutes: number; sequence: number; status: 'PENDING' | 'IN_PROGRESS' | 'BLOCKED' | 'DONE'; assignedTo: number | null; incidentReason: string | null; incidentAt: string | null; incidentBy: number | null; checklistJson: Record<string, boolean> | null; materialPlanJson: Record<string, number> | null; materialConsumedJson: Record<string, number> | null; materialWasteJson: Record<string, number> | null; evidenceUrl: string | null; evidenceMime: string | null }
-export interface StationCapacity { id: number; branchId: number; station: Station; workDate: string; capacityMinutes: number; reservedMinutes: number; confirmedMinutes: number }
-export interface CakeConfiguration { profile: CakeProfile & { isActive: boolean }; product: { id: number; name: string; slug: string; family: ProductFamily; preparationMode: PreparationMode; status: 'DRAFT' | 'ACTIVE' | 'INACTIVE'; allergensReviewedAt: string | null; category?: { name: string } | null }; variants: Array<{ id: number; name: string; basePrice: number; isActive: boolean; servingSize: number | null; servingUnit: string | null; productionMinutesJson: Effort }>; options: Array<{ id: number; groupId: number; name: string; productionMinutesJson: Effort; inventoryItemId: number | null; consumptionQuantity: number }> }
-export interface RecipeInventoryItem { itemType?: 'INGREDIENT' | 'FINISHED_PRODUCT'; id: number; name: string; unit: string; unitCost: number }
+export interface ProductionTask { order?: { orderNumber: string; status: string; scheduledAt: string | null; contactName: string | null; notes: string | null; deliveryType: 'DELIVERY' | 'PICKUP' | 'DINE_IN'; items: Array<{ id: number; quantity: number; productNameSnapshot: string; variantNameSnapshot: string | null; requestedServings: number | null; descriptionSnapshot: string | null; specialInstructions: string | null;  customizations: Array<{ id: number; groupNameSnapshot: string; optionNameSnapshot: string; quantity: number }>; reference?: { id: number } | null; designImages?: import('./components/OrderCakeReference').OrderDesignImage[]; themeSnapshotJson?: import('./cakeThemes.service').ThemeSnapshot | null }> }; id: number; orderId: number; branchId: number; station: Station; workDate: string; plannedMinutes: number; sequence: number; status: 'PENDING' | 'IN_PROGRESS' | 'BLOCKED' | 'DONE'; assignedTo: number | null; incidentReason: string | null; incidentAt: string | null; incidentBy: number | null; checklistJson: Record<string, boolean> | null; materialPlanJson: Record<string, number> | null; materialConsumedJson: Record<string, number> | null; materialWasteJson: Record<string, number> | null; evidenceUrl: string | null; evidenceMime: string | null }
+export interface StationCapacity { id: number; branchId: number; station: Station; workDate: string; capacityMinutes: number; reservedMinutes: number; confirmedMinutes: number; defaultCapacityMinutes?: number; configurationSource?: 'MANUAL' | 'DEFAULT' | 'BASE_VALUE' | 'UNKNOWN' }
+export interface CakeConfiguration { profile: CakeProfile & { isActive: boolean }; product: { id: number; name: string; slug: string; family: ProductFamily; productProfile?: ProductProfile | null; preparationMode: PreparationMode; status: 'DRAFT' | 'ACTIVE' | 'INACTIVE';  category?: { name: string } | null }; variants: Array<{ id: number; name: string; basePrice: number; isActive: boolean; servingSize: number | null; servingUnit: string | null; productionMinutesJson: Effort }>; options: Array<{ id: number; groupId: number; name: string; productionMinutesJson: Effort; inventoryItemId: number | null; consumptionQuantity: number }> }
+export interface RecipeInventoryItem { itemType?: 'INGREDIENT' | 'FINISHED_PRODUCT'; id: number; name: string; unit: string; unitCost: number; code?: string; imageUrl?: string | null }
 export interface NewCakeGroup {
   name: string;
   selectionType: 'SINGLE' | 'MULTIPLE';
@@ -30,7 +39,7 @@ export interface NewCakeGroup {
 }
 export interface AvailableCakeGroup { id: number; name: string; code: string; options: Array<{ id: number; name: string }> }
 export interface CakeCategory { id: number; name: string; slug: string }
-export interface RecipeVariant { preparationMode: PreparationMode; id: number; productId: number; productName: string; name: string; basePrice: number; servingSize: number | null; servingUnit: string | null; isActive: boolean; recipe: { id: number; yieldQuantity: number; items: Array<{ inventoryItemId: number; quantity: number; wastePercent: number; item: RecipeInventoryItem | null }> } | null }
+export interface RecipeVariant { version?: number; preparationMode: PreparationMode; id: number; productId: number; productName: string; name: string; basePrice: number; servingSize: number | null; servingUnit: string | null; isActive: boolean; recipe: { id: number; yieldQuantity: number; items: Array<{ inventoryItemId: number; quantity: number; wastePercent: number; item: RecipeInventoryItem | null }> } | null }
 export interface CakeCommissionRow { id: number; orderId: number; baseAmount: number; rate: number; adjustmentAmount: number; refundAmount: number; commissionAmount: number; settledAmount: number; outstandingAmount: number; overpaidAmount: number; settlements: Array<{ id: number; amount: number; reference: string; createdAt: string }>; status: 'PENDING' | 'LIQUIDATED'; liquidatedAt: string | null; order?: { orderNumber: string; placedAt: string; status: string; branchId: number; branch?: { id: number; name: string } | null } }
 export interface CakeCommissionReport { canManage: boolean; rows: CakeCommissionRow[]; summary: { baseAmount: number; adjustments: number; refunds: number; commission: number; settled: number; outstanding: number; overpaid: number }; missingCommissionOrders: Array<{ orderId: number; orderNumber: string; branchId: number; paidAmount: number }> }
 export interface CakeFinanceReport {
@@ -45,21 +54,21 @@ export interface CakeFinanceReport {
 
 const unwrap = <T>(response: { data: ApiSuccess<T> }): T => response.data.data;
 export const cakesApi = {
-  visualPreviewCapabilities: async () => unwrap(await api.get<ApiSuccess<{ enabled: boolean; maxPerHour: number }>>('/cakes/visual-preview/capabilities')),
-  visualPreview: async (input: CakeVisualPreviewInput) => unwrap(await api.post<ApiSuccess<{ dataUrl: string; mimeType: string }>>('/cakes/visual-preview', input, { timeout: 90_000 })),
-  orderReference: async (orderNumber: string, itemId: number) => (await api.get<Blob>(`/cakes/orders/${encodeURIComponent(orderNumber)}/items/${itemId}/reference`, { responseType: 'blob' })).data,
-  orderImage: async (orderNumber: string, itemId: number, imageId: number) => (await api.get<Blob>(`/cakes/orders/${encodeURIComponent(orderNumber)}/items/${itemId}/images/${imageId}`, { responseType: 'blob' })).data,
+  visualPreviewCapabilities: async () => unwrap(await api.get<ApiSuccess<{ enabled: boolean; quota: CakeVisualPreviewQuota | null }>>('/cakes/visual-preview/capabilities')),
+  visualPreview: async (input: CakeVisualPreviewInput, regenerate = false) => unwrap(await api.post<ApiSuccess<{ dataUrl: string; mimeType: string; quota: CakeVisualPreviewQuota }>>('/cakes/visual-preview', input, { timeout: 90_000, params: regenerate ? { regenerate: 1 } : undefined })),
+  orderReference: async (orderNumber: string, itemId: number) => (await api.get<Blob>(`/cakes/orders/${encodeURIComponent(orderNumber)}/items/${itemId}/reference`, { ...guestOrderConfig(orderNumber), responseType: 'blob' })).data,
+  orderImage: async (orderNumber: string, itemId: number, imageId: number) => (await api.get<Blob>(`/cakes/orders/${encodeURIComponent(orderNumber)}/items/${itemId}/images/${imageId}`, { ...guestOrderConfig(orderNumber), responseType: 'blob' })).data,
   profile: async (productId: number) => unwrap(await api.get<ApiSuccess<CakeProfile>>(`/cakes/products/${productId}/profile`)),
   updateCustomServings: async (productId: number, input: Omit<CakeCustomServings, 'baseVariantId'> & { baseVariantId: number }) => unwrap(await api.put<ApiSuccess<CakeProfile>>(`/cakes/products/${productId}/custom-servings`, input)),
   getCustomServings: async (productId: number) => unwrap(await api.get<ApiSuccess<CakeCustomServings>>(`/cakes/products/${productId}/custom-servings`)),
   configuration: async () => unwrap(await api.get<ApiSuccess<CakeConfiguration[]>>('/cakes/configuration')),
   createCake: async (input: { existingProductId?: number; name: string; categoryId: number; description: string; imageUrl?: string | null; imageAlt?: string | null; saleMode: CakeProfile['saleMode']; minLeadHours: number; variantName: string; servings: number; basePrice: number; yieldQuantity: number; groupIds: number[]; newGroups: NewCakeGroup[]; effort: Effort; items: Array<{ inventoryItemId: number; quantity: number; wastePercent: number }> }) => unwrap(await api.post<ApiSuccess<{ productId: number; variantId: number; status: string; converted: boolean }>>('/cakes/configuration', input)),
-  creationSetup: async () => unwrap(await api.get<ApiSuccess<{ categories: CakeCategory[]; allergenOptionCount: number }>>('/cakes/creation-setup')),
+  creationSetup: async () => unwrap(await api.get<ApiSuccess<{ categories: CakeCategory[] }>>('/cakes/creation-setup')),
   availableGroups: async () => unwrap(await api.get<ApiSuccess<AvailableCakeGroup[]>>('/cakes/available-groups')),
-  recipes: async () => unwrap(await api.get<ApiSuccess<{ inventoryItems: RecipeInventoryItem[]; variants: RecipeVariant[] }>>('/cakes/recipes')),
-  updateRecipe: async (variantId: number, input: { yieldQuantity: number; items: Array<{ inventoryItemId: number; quantity: number; wastePercent: number }> }) => unwrap(await api.put<ApiSuccess<unknown>>(`/cakes/recipes/${variantId}`, input)),
+  recipes: async (productId?: number) => unwrap(await api.get<ApiSuccess<{ inventoryItems: RecipeInventoryItem[]; variants: RecipeVariant[] }>>('/cakes/recipes', { params: productId ? { productId } : undefined })),
+  updateRecipe: async (variantId: number, input: { expectedVariantVersion?: number; yieldQuantity: number; items: Array<{ inventoryItemId: number; quantity: number; wastePercent: number }> }) => unwrap(await api.put<ApiSuccess<unknown>>(`/cakes/recipes/${variantId}`, input)),
   deleteRecipe: async (variantId: number) => unwrap(await api.delete<ApiSuccess<{ variantId: number }>>(`/cakes/recipes/${variantId}`)),
-  updateProfile: async (productId: number, input: { saleMode: CakeProfile['saleMode']; minLeadHours: number; baseEffortJson: Effort; stationOffsetsJson: Partial<Record<Station, number>>; isActive: boolean }) => unwrap(await api.put<ApiSuccess<CakeProfile>>(`/cakes/products/${productId}/profile`, input)),
+  updateProfile: async (productId: number, input: { saleMode: CakeProfile['saleMode']; minLeadHours: number; baseEffortJson: Effort; stationOffsetsJson: Partial<Record<Station, number>>; enabledStationsJson: Station[]; isActive: boolean }) => unwrap(await api.put<ApiSuccess<CakeProfile>>(`/cakes/products/${productId}/profile`, input)),
   updateVariantEffort: async (variantId: number, effort: Effort) => unwrap(await api.put<ApiSuccess<unknown>>(`/cakes/variants/${variantId}/effort`, { productionMinutesJson: effort })),
   updateOptionEffort: async (optionId: number, effort: Effort) => unwrap(await api.put<ApiSuccess<unknown>>(`/cakes/options/${optionId}/effort`, { productionMinutesJson: effort })),
   availability: async (input: { branchId: number; deliveryAt: string; items: Array<{ productId: number; variantId: number; quantity: number; requestedServings?: number; selections: Array<{ optionId: number; quantity: number }>; designQuoteId?: number; themeId?: number; themeVersion?: number }> }) => unwrap(await api.post<ApiSuccess<CakeAvailability>>('/cakes/availability', input)),

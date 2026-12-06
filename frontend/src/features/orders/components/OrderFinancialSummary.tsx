@@ -15,18 +15,22 @@ export interface CustomerOrderSummary {
     refunds: Array<{ id: number; amount: number | string; status: string }>;
   };
 }
-export function OrderFinancialSummary({ summary }: { summary?: CustomerOrderSummary }) {
+export function OrderFinancialSummary({ summary, embedded = false }: { summary?: CustomerOrderSummary; embedded?: boolean }) {
   if (!summary) return null;
   const { financial } = summary;
   return (
     <section
       aria-label="Pagos y devoluciones"
-      className="rounded-card border border-line bg-white p-4"
+      className={embedded ? 'border-t border-line pt-4' : 'rounded-card border border-line bg-white p-4 shadow-e1 sm:p-5'}
     >
-      <h3 className="font-bold">Pagos y devoluciones</h3>
-      <p className="mt-2 text-sm">
-        Pagado: {formatCurrency(financial.paid)} · Devuelto: {formatCurrency(financial.refunded)}
-      </p>
+      <h3 className="text-label-xs font-extrabold uppercase tracking-[.14em] text-brand-700">Pagos y devoluciones</h3>
+      {financial.paid === 0 && financial.refunded === 0 && financial.refundPending === 0 ? (
+        <p className="mt-2 text-sm text-ink-muted">No se realizó ningún cobro.</p>
+      ) : (
+        <p className="mt-2 text-sm">
+          Pagado: {formatCurrency(financial.paid)} · Devuelto: {formatCurrency(financial.refunded)}
+        </p>
+      )}
       {financial.refundPending > 0 && (
         <p role="status" className="mt-2 text-sm font-semibold text-amber-800">
           Devolución pendiente: {formatCurrency(financial.refundPending)}. El equipo coordinará

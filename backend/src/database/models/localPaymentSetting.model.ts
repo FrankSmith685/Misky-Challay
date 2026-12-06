@@ -46,10 +46,11 @@ LocalPaymentSetting.init(
     reviewAlertMinutes: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false, defaultValue: 10 },
     version: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false, defaultValue: 1 },
     updatedBy: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true },
-    createdAt: DataTypes.DATE,
-    updatedAt: DataTypes.DATE,
+    createdAt: { type: DataTypes.DATE, allowNull: false },
+    updatedAt: { type: DataTypes.DATE, allowNull: false },
   },
-  { sequelize, modelName: 'LocalPaymentSetting', tableName: 'local_payment_settings' },
+  { sequelize, modelName: 'LocalPaymentSetting', tableName: 'local_payment_settings',
+    indexes: [{ name: 'idx_local_payment_settings_version', fields: ['version'] }] },
 );
 
 export default LocalPaymentSetting;

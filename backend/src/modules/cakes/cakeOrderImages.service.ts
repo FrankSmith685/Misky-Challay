@@ -3,6 +3,7 @@ import { CakeDesignQuote, CakeDesignRequest, CakeDesignReference, Order, OrderIt
 import { PERMISSIONS } from '@config/constants';
 import { ApiError } from '@shared/errors/ApiError';
 import type { TokenPayload } from '@shared/utils/jwt';
+import { assertGuestOrderAccess } from '@modules/orders/guestAccess';
 import { decodeCakeOrderReference } from './cakeOrderReference';
 
 export const orderDesignImages = (item: Model) =>
@@ -32,13 +33,18 @@ export const cakeOrderImagesService = {
     }
   },
 
-  async read(orderNumber: string, itemId: number, actor: TokenPayload, imageId?: number) {
+  async read(orderNumber: string, itemId: number, actor?: TokenPayload, imageId?: number, guestToken?: string) {
+    if (!actor && !guestToken) throw ApiError.unauthorized();
     const order = await Order.findOne({ where: { orderNumber } });
     if (!order) throw ApiError.notFound('Pedido no encontrado');
-    const staff = actor.isSuperAdmin || actor.permissions.includes(PERMISSIONS.ORDER_READ) || actor.permissions.includes(PERMISSIONS.KITCHEN_READ);
-    const scope = actor.branchIds ?? [];
-    const branchAllowed = actor.isSuperAdmin || !scope.length || scope.includes(order.branchId);
-    if (order.userId !== actor.sub && (!staff || !branchAllowed)) throw ApiError.notFound('Pedido no encontrado');
+    const isOwner = actor && order.userId === actor.sub;
+    const staff = actor && (actor.isSuperAdmin || actor.permissions.includes(PERMISSIONS.ORDER_READ) || actor.permissions.includes(PERMISSIONS.KITCHEN_READ));
+    const scope = actor?.branchIds ?? [];
+    const branchAllowed = actor?.isSuperAdmin || !scope.length || scope.includes(order.branchId);
+    if (!isOwner && (!staff || !branchAllowed)) {
+      if (order.userId !== null) throw ApiError.notFound('Pedido no encontrado');
+      assertGuestOrderAccess(order, guestToken);
+    }
     const item = await OrderItem.findOne({ where: { id: itemId, orderId: order.id } });
     if (!item) throw ApiError.notFound('Producto no encontrado');
     const image = await OrderItemReference.findOne({ where: { orderItemId: item.id, ...(imageId ? { id: imageId } : { kind: 'CUSTOMER_REFERENCE', position: 0 }) } });

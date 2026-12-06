@@ -1,9 +1,12 @@
 import { forwardRef, type InputHTMLAttributes, type ReactNode } from 'react';
 import InputAdornment from '@mui/material/InputAdornment';
 import TextField from '@mui/material/TextField';
+import { outlinedFieldAppearance } from './fieldAppearance';
 
 interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> {
   label?: string;
+  /** Mantiene la etiqueta flotando sobre el campo incluso cuando está vacío. */
+  shrinkLabel?: boolean;
   error?: string;
   hint?: string;
   /** Conserva el alto del mensaje para evitar saltos cuando aparece una validación. */
@@ -16,6 +19,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
   (
     {
       label,
+      shrinkLabel = false,
       error,
       hint,
       reserveHelperSpace = false,
@@ -52,6 +56,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
         helperText={error ?? hint ?? (reserveHelperSpace ? ' ' : undefined)}
         fullWidth
         className={className}
+        sx={outlinedFieldAppearance}
         name={name}
         value={value}
         defaultValue={defaultValue}
@@ -65,7 +70,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
         onBlur={onBlur}
         slotProps={{
           inputLabel:
-            type === 'date' || type === 'time' || type === 'datetime-local'
+            shrinkLabel || type === 'date' || type === 'time' || type === 'datetime-local'
               ? { shrink: true }
               : undefined,
           formHelperText: reserveHelperSpace
@@ -86,7 +91,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
               <InputAdornment position="end">{endAdornment}</InputAdornment>
             ) : undefined,
           },
-          htmlInput: { ...htmlInputProps, 'aria-invalid': Boolean(error) },
+          htmlInput: { ...htmlInputProps, 'aria-invalid': error ? true : htmlInputProps['aria-invalid'] ?? false },
         }}
       />
     );

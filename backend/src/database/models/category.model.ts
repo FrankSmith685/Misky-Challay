@@ -6,6 +6,8 @@ import {
   Model,
 } from 'sequelize';
 import { sequelize } from '../connection';
+import type { ProductFamily } from './product.model';
+import type { ProductProfile } from '../../modules/catalog/productProfiles';
 
 /** Tabla `categories`: agrupa productos en el menu (jerarquia opcional con parentId). */
 export class Category extends Model<InferAttributes<Category>, InferCreationAttributes<Category>> {
@@ -13,6 +15,8 @@ export class Category extends Model<InferAttributes<Category>, InferCreationAttr
   declare parentId: CreationOptional<number | null>;
   declare name: string;
   declare slug: string;
+  declare family: CreationOptional<ProductFamily>;
+  declare productProfile: CreationOptional<ProductProfile | null>;
   declare description: CreationOptional<string | null>;
   declare imageUrl: CreationOptional<string | null>;
   declare sortOrder: CreationOptional<number>;
@@ -29,6 +33,8 @@ Category.init(
     parentId: { type: DataTypes.INTEGER.UNSIGNED, allowNull: true },
     name: { type: DataTypes.STRING(80), allowNull: false },
     slug: { type: DataTypes.STRING(80), allowNull: false },
+    family: { type: DataTypes.ENUM('CAKE', 'DESSERT', 'NOUGAT', 'BITES'), allowNull: false, defaultValue: 'CAKE' },
+    productProfile: { type: DataTypes.STRING(20), allowNull: true },
     description: { type: DataTypes.STRING(255), allowNull: true },
     imageUrl: { type: DataTypes.STRING(255), allowNull: true },
     sortOrder: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },

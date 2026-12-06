@@ -9,7 +9,7 @@ type NotificationLink = {
 const safePart = /^[A-Za-z0-9-]+$/;
 const branchQuery = (url: URL): string => {
   const result = new URLSearchParams();
-  for (const key of ['branchId', 'tarea', 'solicitud', 'reparto', 'proyecto', 'suscripcion']) {
+  for (const key of ['branchId', 'tarea', 'solicitud', 'reparto', 'proyecto', 'suscripcion', 'liquidacion']) {
     const value = url.searchParams.get(key);
     if (value && /^\d+$/.test(value)) result.set(key, value);
   }

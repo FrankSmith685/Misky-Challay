@@ -103,6 +103,8 @@ KitchenTicket.init(
     indexes: [
       { name: 'uq_kitchen_tickets_order', unique: true, fields: ['order_id'] },
       { name: 'idx_kitchen_tickets_board', fields: ['branch_id', 'status', 'target_at'] },
+      { name: 'idx_kitchen_tickets_escalation', fields: ['status', 'escalated_at', 'created_at'] },
+      { name: 'idx_kitchen_tickets_station', fields: ['branch_id', 'status', 'station', 'target_at'] },
     ],
   },
 );

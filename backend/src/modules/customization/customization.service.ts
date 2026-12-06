@@ -1,5 +1,6 @@
 ﻿import {
   BranchOptionAvailability,
+  BranchInventory,
   CakeProductProfile,
   BuilderPreset,
   BuilderPresetItem,
@@ -7,7 +8,7 @@
   CustomizationGroup,
   CustomizationOption,
   InventoryItem,
-  Allergen,
+
   OptionIncompatibility,
   Product,
   ProductCustomizationGroup,
@@ -18,7 +19,9 @@ import { OPTION_STATUS } from '@database/models/customizationOption.model';
 import { PRODUCT_TYPE } from '@config/constants';
 import { PRODUCT_STATUS } from '@database/models/product.model';
 import { ApiError } from '@shared/errors/ApiError';
+import { inventoryService } from '@modules/operations/inventory.service';
 import { resolveCakeCustomServings } from '@modules/cakes/cakeCustomServings';
+import { standardRangeForVariant } from '@modules/cakes/cakeSizeGuides';
 import { resolveCakeTheme } from '@modules/cakes/cakeThemeRules';
 import type { CakeThemeSnapshot } from '@database/models/cakeTheme.model';
 
@@ -32,7 +35,7 @@ export interface OptionDto {
   imageAlt: string | null;
   imagePosition: string;
   dietaryTags: string[];
-  allergens: string[];
+
   spiceLevel: number;
   priceDelta: number;
   /** Suplemento: se cobra siempre, aunque el grupo tenga unidades incluidas. */
@@ -124,7 +127,7 @@ export interface QuoteLine {
 }
 
 export interface QuoteResult {
-  allergenCodes?: string[];
+
   theme?: CakeThemeSnapshot | null;
   productId: number;
   variantId: number;
@@ -143,10 +146,15 @@ export interface QuoteResult {
 
 const round2 = (value: number): number => Math.round(value * 100) / 100;
 
-const variantLabel = (variant: ProductVariant): string =>
-  variant.servingSize !== null && variant.servingSize !== undefined && variant.servingUnit === 'porciones'
-    ? `${variant.name} · ${Number(variant.servingSize)} porciones`
-    : variant.name;
+const variantLabel = (variant: ProductVariant, profile: CakeProductProfile | null): string => {
+  if (variant.servingUnit !== 'porciones' || !variant.servingSize) return variant.name;
+  const { minServings, maxServings } = standardRangeForVariant(
+    profile?.customServingsJson?.sizeGuides, variant.id, Number(variant.servingSize),
+  );
+  const portions = minServings === maxServings ? String(minServings) : `${minServings}–${maxServings}`;
+  const name = variant.name.replace(/(?:^|\s*[·–-]\s*|\s+)\d+(?:\s*[–-]\s*\d+)?\s+porciones(?:\s*[·–-]\s*\d+\s+porciones)*\s*$/i, '').trim();
+  return [name, `${portions} porciones`].filter(Boolean).join(' · ');
+};
 
 /** Las reglas del producto (si existen) mandan sobre las del grupo reutilizable. */
 const effectiveRules = (group: CustomizationGroup, link?: ProductCustomizationGroup) => ({
@@ -176,7 +184,7 @@ type PublishedBuilderSnapshot = {
       imageAlt: string | null;
       imagePosition: string;
       dietaryTags: string[];
-      allergens: string[];
+
       spiceLevel: number;
       priceDelta: number;
       chargeAlways: boolean;
@@ -230,7 +238,7 @@ const snapshotGroups = async (snapshot: PublishedBuilderSnapshot, branchId?: num
             imageAlt: option.imageAlt,
             imagePosition: option.imagePosition,
             dietaryTags: option.dietaryTags ?? [],
-            allergens: option.allergens ?? [],
+
             spiceLevel: option.spiceLevel,
             priceDelta: Number(branchRow?.priceOverride ?? option.priceDelta),
             chargeAlways: option.chargeAlways,
@@ -253,15 +261,16 @@ const snapshotGroups = async (snapshot: PublishedBuilderSnapshot, branchId?: num
     .sort((a, b) => a.sortOrder - b.sortOrder);
 };
 
-const latestPublishedSnapshot = async (productId: number): Promise<PublishedBuilderSnapshot | null> => {
+const latestPublishedSnapshot = async (productId: number, catalogManaged = false): Promise<PublishedBuilderSnapshot | null> => {
+  if (catalogManaged) return null;
   const release = await BuilderRelease.findOne({ where: { productId }, order: [['version', 'DESC']] });
   return (release?.snapshotJson as PublishedBuilderSnapshot | undefined) ?? null;
 };
 
-const loadProductOrFail = async (productId: number): Promise<Product> => {
+const loadProductOrFail = async (productId: number) => {
   const product = await Product.findByPk(productId, {
     include: [
-      { model: Allergen, as: 'allergens', through: { attributes: [] } },
+
       {
         model: ProductVariant,
         as: 'variants',
@@ -273,10 +282,10 @@ const loadProductOrFail = async (productId: number): Promise<Product> => {
   });
   if (!product) throw ApiError.notFound('Producto no encontrado');
   const cakeProfile = await CakeProductProfile.findByPk(productId);
-  if (cakeProfile && (product.status !== PRODUCT_STATUS.ACTIVE || !cakeProfile.isActive || !product.allergensReviewedAt)) {
+  if (cakeProfile && (product.status !== PRODUCT_STATUS.ACTIVE || !cakeProfile.isActive)) {
     throw ApiError.notFound('Torta no disponible');
   }
-  return product;
+  return { product, cakeProfile };
 };
 
 /** Grupos configurados del producto, con opciones, precios y disponibilidad de la sucursal. */
@@ -314,16 +323,14 @@ const loadGroups = async (
     (link.get('group') as CustomizationGroup | undefined)?.options
       ?.map((option) => option.inventoryItemId).filter((id): id is number => id !== null) ?? [],
   ))];
-  const inventoryItems = inventoryItemIds.length ? await InventoryItem.findAll({
-    where: { id: inventoryItemIds }, attributes: ['id', 'allergens'],
-  }) : [];
-  const inventoryAllergens = new Map(inventoryItems.map((item) => [item.id, item.allergens]));
 
   // Disponibilidad/precio por sucursal (RN-005) en una sola consulta.
   const branchRows = branchId
     ? await BranchOptionAvailability.findAll({ where: { branchId, optionId: optionIds } })
     : [];
   const branchByOption = new Map(branchRows.map((row) => [row.optionId, row]));
+  const optionStocks = branchId && inventoryItemIds.length ? await BranchInventory.findAll({ where: { branchId, inventoryItemId: { [Op.in]: inventoryItemIds } } }) : [];
+  const availableStock = new Map(optionStocks.map(stock => [stock.inventoryItemId, stock.available]));
 
   // Incompatibilidades, tratadas como simetricas (A-B implica B-A).
   const incompatibilities = await OptionIncompatibility.findAll({ where: { optionId: optionIds } });
@@ -354,9 +361,9 @@ const loadGroups = async (
           (!branchRow?.availableUntil || branchRow.availableUntil >= now);
         const isAvailable =
           option.status === OPTION_STATUS.ACTIVE &&
-          (branchRow ? branchRow.isAvailable && withinSchedule : true);
+          (branchRow ? branchRow.isAvailable && withinSchedule : true) &&
+          (!branchId || !option.inventoryItemId || Number(option.consumptionQuantity) <= 0 || (availableStock.get(option.inventoryItemId) ?? 0) >= Number(option.consumptionQuantity));
         const incompatibilityDetails = incompatibleByOption.get(option.id) ?? [];
-        const linkedAllergens = option.inventoryItemId === null ? null : inventoryAllergens.get(option.inventoryItemId);
 
         return {
           id: option.id,
@@ -367,15 +374,12 @@ const loadGroups = async (
           imageAlt: option.imageAlt,
           imagePosition: option.imagePosition,
           dietaryTags: Array.isArray(option.dietaryTags) ? option.dietaryTags : [],
-          allergens: [...new Set([
-            ...(Array.isArray(option.allergens) ? option.allergens : []),
-            ...(Array.isArray(linkedAllergens) ? linkedAllergens : []),
-          ])],
+
           spiceLevel: option.spiceLevel,
           priceDelta: Number(branchRow?.priceOverride ?? option.priceDelta),
           chargeAlways: option.chargeAlways,
           cakeScaleWithServings: option.cakeScaleWithServings,
-          maxPerItem: option.maxPerItem,
+          maxPerItem: branchId && option.inventoryItemId && Number(option.consumptionQuantity) > 0 ? Math.min(option.maxPerItem, Math.max(0, Math.floor((availableStock.get(option.inventoryItemId) ?? 0) / Number(option.consumptionQuantity)))) : option.maxPerItem,
           isAvailable,
           incompatibleWith: incompatibilityDetails.map((entry) => entry.optionId),
           incompatibilities: incompatibilityDetails,
@@ -407,15 +411,14 @@ const loadGroups = async (
 export const customizationService = {
   /** Configuracion del constructor: pasos, opciones, limites y precios de esa sucursal. */
   async getConfig(productId: number, branchId?: number): Promise<BuilderConfig> {
-    const product = await loadProductOrFail(productId);
-
-    if (product.type !== PRODUCT_TYPE.CUSTOMIZABLE) {
+    const { product, cakeProfile: profile } = await loadProductOrFail(productId);
+    const fixed = product.type === PRODUCT_TYPE.FIXED;
+    const fixedCakeConfig = fixed && product.family === 'CAKE' && product.preparationMode === 'MADE_TO_ORDER' && profile?.isActive && (profile.customServingsJson?.enabled || profile.saleMode === 'SEMI_CUSTOM');
+    if (product.type !== PRODUCT_TYPE.CUSTOMIZABLE && !fixedCakeConfig) {
       throw ApiError.badRequest('Este producto no es personalizable');
     }
-
-    const profile = await CakeProductProfile.findByPk(product.id);
-    const publishedSnapshot = await latestPublishedSnapshot(product.id);
-    const presets = publishedSnapshot
+    const publishedSnapshot = fixed ? null : await latestPublishedSnapshot(product.id, product.catalogOptionsManaged);
+    const presets = fixed ? [] : publishedSnapshot
       ? (publishedSnapshot.presets ?? []).filter((preset) => preset.isActive !== false)
       : await BuilderPreset.findAll({
           where: { productId: product.id, isActive: true },
@@ -444,7 +447,7 @@ export const customizationService = {
         servingUnit: variant.servingUnit,
         isDefault: variant.isDefault,
       })),
-      groups: await loadGroups(product.id, branchId, undefined, publishedSnapshot),
+      groups: fixed ? [] : await loadGroups(product.id, branchId, undefined, publishedSnapshot),
       presets: presets.map((preset) => ({
         id: preset.id,
         code: preset.code,
@@ -466,17 +469,18 @@ export const customizationService = {
    * precio final. La UI puede mostrar el resultado, pero el servidor es la autoridad.
    */
   async quote(input: QuoteInput): Promise<QuoteResult> {
-    const product = await loadProductOrFail(input.productId);
-    const publishedSnapshot = await latestPublishedSnapshot(product.id);
+    if (new Set(input.selections.map(line => line.optionId)).size !== input.selections.length) throw ApiError.badRequest('No repitas una opción; indica su cantidad en una sola selección');
+    const { product, cakeProfile } = await loadProductOrFail(input.productId);
+    const publishedSnapshot = await latestPublishedSnapshot(product.id, product.catalogOptionsManaged);
     const variant = (product.variants ?? []).find((entry) => entry.id === input.variantId);
     if (!variant) throw ApiError.badRequest('La presentacion elegida no existe o no esta activa');
 
     const quantity = Math.max(1, input.quantity);
     const servingRule = await resolveCakeCustomServings(product.id, variant.id, input.requestedServings);
     const theme = await resolveCakeTheme(input);
-    const baseAllergens = (typeof product.get === 'function' ? product.get('allergens') as Allergen[] | undefined : undefined)?.map((allergen) => allergen.code) ?? [];
+
     const basePrice = round2(Number(variant.basePrice) + servingRule.extraPrice);
-    const displayVariantName = servingRule.requestedServings ? `Personalizado · ${servingRule.requestedServings} porciones` : variantLabel(variant);
+    const displayVariantName = servingRule.requestedServings ? `Personalizado · ${servingRule.requestedServings} porciones` : variantLabel(variant, cakeProfile);
 
     // Producto fijo: no admite selecciones.
     if (product.type === PRODUCT_TYPE.FIXED) {
@@ -484,17 +488,21 @@ export const customizationService = {
         throw ApiError.badRequest('Este producto no admite personalizacion');
       }
 
+      const extrasTotal = round2(theme?.snapshot.priceDelta ?? 0);
+      const unitPrice = round2(basePrice + extrasTotal);
       return {
         productId: product.id,
         variantId: variant.id,
         variantName: displayVariantName,
+        ...(servingRule.requestedServings != null ? { requestedServings: servingRule.requestedServings } : {}),
         quantity,
         basePrice,
-        extrasTotal: 0,
-        unitPrice: basePrice,
-        lineTotal: round2(basePrice * quantity),
+        extrasTotal,
+        unitPrice,
+        lineTotal: round2(unitPrice * quantity),
         selections: [],
-        allergenCodes: baseAllergens,
+        theme: theme?.snapshot ?? null,
+
         description: displayVariantName,
       };
     }
@@ -601,6 +609,7 @@ export const customizationService = {
       }
     }
 
+    if (input.branchId && groups.some(group => group.code.startsWith('CAT-'))) await inventoryService.assertCartAvailability(input.branchId, [{ productId: product.id, variantId: variant.id, quantity, requestedServings: input.requestedServings, selections: input.selections }]);
     const unitPrice = round2(basePrice + extrasTotal);
     const byGroup = new Map<string, string[]>();
     lines.forEach((line) => {
@@ -626,7 +635,7 @@ export const customizationService = {
       unitPrice,
       lineTotal: round2(unitPrice * quantity),
       selections: lines,
-      allergenCodes: [...new Set([...baseAllergens, ...(theme?.snapshot.allergens ?? []), ...input.selections.flatMap((selection) => optionIndex.get(selection.optionId)?.option.allergens ?? [])])],
+
       description,
     };
   },

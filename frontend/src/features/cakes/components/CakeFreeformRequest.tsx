@@ -16,6 +16,7 @@ import { getApiErrorMessage } from '@services/api/client';
 import { cakesApi } from '../cakes.service';
 import { CakeDeliveryFields } from './CakeDeliveryFields';
 import { CakeReferenceUpload } from './CakeReferenceUpload';
+import { CakeReferenceViewer } from './CakeReferenceViewer';
 import type { CakeTheme } from '../cakeThemes.service';
 import type { CakePreviewShareInput, CakePreviewSnapshot } from '../cakePreview.service';
 import { cakeDesignForNewReference, defaultCakeVisualDesign } from '../utils/cakeVisualDesign';
@@ -33,6 +34,11 @@ const imageDataUrl = (file: File): Promise<string> =>
     reader.readAsDataURL(file);
   });
 
+// Margen para la fecha provisional de una cotización móvil. La fecha real se
+// coordina después; este valor solo permite guardar la solicitud sin chocar con
+// la comparación estricta del backend contra Date.now().
+const PROVISIONAL_QUOTE_BUFFER_HOURS = 1;
+
 export const CakeFreeformRequest = ({
   prefill,
   product,
@@ -42,6 +48,7 @@ export const CakeFreeformRequest = ({
   deliveryLabel,
   slotsLoading,
   slotsError,
+  slotsReason,
   minLeadHours,
   onChooseBranch,
   authenticated,
@@ -52,11 +59,15 @@ export const CakeFreeformRequest = ({
   theme,
   alwaysOpen = false,
   dedicated = false,
+  mobileEmbedded = false,
+  mobileCompactQuote = false,
 }: {
   prefill?: DesignRepeat;
   theme?: CakeTheme | null;
   alwaysOpen?: boolean;
   dedicated?: boolean;
+  mobileEmbedded?: boolean;
+  mobileCompactQuote?: boolean;
   product: ProductDetail;
   slots: DeliverySlot[];
   branchId: number | null;
@@ -64,6 +75,7 @@ export const CakeFreeformRequest = ({
   deliveryLabel?: string;
   slotsLoading: boolean;
   slotsError?: string;
+  slotsReason?: string;
   minLeadHours: number;
   onChooseBranch: () => void;
   authenticated: boolean;
@@ -76,8 +88,9 @@ export const CakeFreeformRequest = ({
   const profilePhone = useAppSelector((state) => state.auth.user?.phone);
   const whatsappAvailable = Boolean(whatsappNumber(profilePhone));
   const [servings, setServings] = useState(
-    prefill?.request.brief?.servings ? String(prefill.request.brief.servings) : '',
+    prefill?.request.brief?.servings ? String(prefill.request.brief.servings) : initialServings ? String(initialServings) : '',
   );
+  const openingServings = useRef({ isOpen, initialServings });
   const [occasion, setOccasion] = useState('Celebración');
   const [description, setDescription] = useState(prefill?.request.description ?? '');
   const [whatsappOptIn, setWhatsappOptIn] = useState(false);
@@ -100,7 +113,46 @@ export const CakeFreeformRequest = ({
   const [error, setError] = useState('');
   const [dateError, setDateError] = useState('');
   const [show3d, setShow3d] = useState(false);
+  const [quoteStep, setQuoteStep] = useState<1 | 2 | 3>(1);
   const selectedSlot = slots.find((slot) => slot.id === slotId) ?? null;
+  const quoteStepLabels = ['Porciones', 'Detalles', 'Revisar y enviar'];
+  const validateQuoteServings = () => {
+    const count = Number(servings);
+    if (
+      !Number.isSafeInteger(count) ||
+      count < (theme?.minServings ?? 1) ||
+      count > (theme?.maxServings ?? 500)
+    ) {
+      setError(`Indica entre ${theme?.minServings ?? 1} y ${theme?.maxServings ?? 500} porciones.`);
+      return false;
+    }
+    return true;
+  };
+  const continueQuoteDetails = () => {
+    setError('');
+    if (!branchId) {
+      onChooseBranch();
+      return;
+    }
+    if (!authenticated) {
+      onLogin();
+      return;
+    }
+    if (!validateQuoteServings()) return;
+    setQuoteStep(2);
+  };
+  const continueQuoteReview = () => {
+    setError('');
+    if (flavor.trim().length < 2 || filling.trim().length < 2) {
+      setError('Indica el sabor del bizcocho y el relleno que deseas.');
+      return;
+    }
+    if (description.trim().length < 10) {
+      setError('Describe tu idea con al menos 10 caracteres.');
+      return;
+    }
+    setQuoteStep(3);
+  };
   const jumpTo = (id: string) => {
     document.getElementById(id)?.scrollIntoView({
       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
@@ -132,7 +184,7 @@ export const CakeFreeformRequest = ({
         themeSlug: theme?.slug ?? null,
         options: [
           ...(flavor.trim()
-            ? [{ groupName: 'Sabor del bizcocho', optionName: flavor.trim(), quantity: 1 }]
+            ? [{ groupName: 'Sabor', optionName: flavor.trim(), quantity: 1 }]
             : []),
           ...(filling.trim()
             ? [{ groupName: 'Relleno', optionName: filling.trim(), quantity: 1 }]
@@ -163,12 +215,20 @@ export const CakeFreeformRequest = ({
   }, [branchId]);
 
   useEffect(() => {
-    if (!prefill && isOpen && initialServings && Number.isSafeInteger(initialServings))
+    const previous = openingServings.current;
+    if (!prefill && isOpen && (!previous.isOpen || previous.initialServings !== initialServings) && initialServings && Number.isSafeInteger(initialServings))
       setServings(String(initialServings));
+    openingServings.current = { isOpen, initialServings };
   }, [initialServings, isOpen, prefill]);
   useEffect(() => {
     setDescription(prefill?.request.description ?? '');
   }, [theme?.id, prefill]);
+  useEffect(() => {
+    if (mobileCompactQuote) {
+      setQuoteStep(1);
+      setError('');
+    }
+  }, [mobileCompactQuote, product.id]);
   useEffect(
     () => () => {
       referenceRequest.current += 1;
@@ -209,6 +269,7 @@ export const CakeFreeformRequest = ({
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (referenceBusy) return;
+    if (mobileCompactQuote && quoteStep !== 3) return;
     setError('');
     if (!branchId) {
       onChooseBranch();
@@ -227,15 +288,21 @@ export const CakeFreeformRequest = ({
       setError(`Indica entre ${theme?.minServings ?? 1} y ${theme?.maxServings ?? 500} porciones.`);
       return;
     }
-    if (occasion.trim().length < 2 || description.trim().length < 10) {
+    if (!mobileCompactQuote && (occasion.trim().length < 2 || description.trim().length < 10)) {
       setError('Completa la ocasión y describe tu idea con al menos 10 caracteres.');
+      return;
+    }
+    if (mobileCompactQuote && description.trim().length < 10) {
+      setError('Describe tu idea con al menos 10 caracteres.');
+      setQuoteStep(2);
       return;
     }
     if (flavor.trim().length < 2 || filling.trim().length < 2) {
       setError('Indica el sabor del bizcocho y el relleno que deseas.');
+      if (mobileCompactQuote) setQuoteStep(2);
       return;
     }
-    if (!selectedSlot) {
+    if (!mobileCompactQuote && !selectedSlot) {
       setDateError('Selecciona la fecha y hora que deseas solicitar.');
       document.getElementById('freeform-delivery-slot')?.focus();
       return;
@@ -258,20 +325,30 @@ export const CakeFreeformRequest = ({
     }
     setBusy(true);
     try {
+      // En la cotización compacta todavía no se elige una fecha: el backend
+      // necesita una fecha provisional para guardar la solicitud. Añadimos una
+      // hora de margen porque la validación compara contra `Date.now()` al
+      // recibir la petición y la fecha exacta de `ahora + plazo` puede quedar
+      // por debajo del límite durante el viaje de red.
+      const provisionalDesiredAt = new Date(
+        Date.now() + (Math.max(0, minLeadHours, theme?.minLeadHours ?? 0) + PROVISIONAL_QUOTE_BUFFER_HOURS) * 60 * 60_000,
+      ).toISOString();
       await cakesApi.submitDesign({
         branchId,
         productId: product.id,
         variantId: referenceVariant.id,
-        desiredAt: selectedSlot.startsAt,
+        desiredAt: selectedSlot?.startsAt ?? provisionalDesiredAt,
         referenceDataUrls: prefill?.references.slice(1).map((entry) => entry.dataUrl),
         requestKind: 'FREEFORM',
         selections: [],
-        description: description.trim(),
+        description: mobileCompactQuote
+          ? description.trim() || `Solicitud de tamaño personalizado de ${count} porciones.`
+          : description.trim(),
         whatsappOptIn: whatsappOptIn && whatsappAvailable,
         themeId: theme?.id,
         themeVersion: theme?.version,
         brief: {
-          occasion: occasion.trim(),
+          occasion: mobileCompactQuote ? 'Tamaño personalizado' : occasion.trim(),
           theme: theme?.name ?? '',
           style: '',
           colors: [],
@@ -314,11 +391,11 @@ export const CakeFreeformRequest = ({
   return (
     <details
       id="cake-freeform"
-      open={alwaysOpen || isOpen}
+      open={mobileEmbedded || alwaysOpen || isOpen}
       onToggle={(event) => {
-        if (!alwaysOpen) onOpenChange(event.currentTarget.open);
+        if (!alwaysOpen && !mobileEmbedded) onOpenChange(event.currentTarget.open);
       }}
-      className={`cake-surface group scroll-mt-28 ${dedicated ? 'border-brand-200 shadow-e2' : ''}`}
+      className={`cake-surface group scroll-mt-28 ${dedicated ? 'border-brand-200 shadow-e2' : ''} ${mobileEmbedded ? 'cake-freeform--mobile-embedded border-0 bg-transparent shadow-none' : ''}`}
     >
       <summary
         onClick={alwaysOpen ? (event) => event.preventDefault() : undefined}
@@ -340,7 +417,7 @@ export const CakeFreeformRequest = ({
                 : 'Otros tamaños, formas o acabados. Cuéntanos tu idea y recibe una cotización personalizada.'}
           </span>
         </span>
-        <span className="hidden shrink-0 rounded-full border border-line bg-surface-muted px-3 py-1.5 text-[11px] font-medium text-ink-muted xl:block">
+        <span className="hidden shrink-0 rounded-full border border-line bg-surface-muted px-3 py-1.5 text-label font-medium text-ink-muted xl:block">
           {dedicated ? 'Solicitud sin compromiso' : 'Por cotización'}
         </span>
         {!alwaysOpen && (
@@ -359,7 +436,7 @@ export const CakeFreeformRequest = ({
           ].map(([label, target], index) => (
             <li key={label}>
               <button type="button" onClick={() => jumpTo(target)} className="flex min-h-11 w-full items-center gap-2 rounded-xl border border-line bg-white/80 px-3 py-2.5 text-left text-xs font-semibold text-ink transition hover:border-brand-300 hover:bg-white">
-              <span className="grid size-6 shrink-0 place-items-center rounded-full bg-brand-50 text-[10px] font-bold text-brand-700">{index + 1}</span>
+              <span className="grid size-6 shrink-0 place-items-center rounded-full bg-brand-50 text-label-xs font-bold text-brand-700">{index + 1}</span>
               {label}
               </button>
             </li>
@@ -369,23 +446,27 @@ export const CakeFreeformRequest = ({
       <form
         aria-label="Solicitud de torta a medida"
         onSubmit={(event) => void submit(event)}
-        className={`min-w-0 border-t border-line p-5 sm:p-7 ${dedicated ? 'bg-surface-muted/15' : ''}`}
+        className={`min-w-0 ${mobileCompactQuote ? 'cake-compact-quote p-2 sm:p-4' : 'border-t border-line p-5 sm:p-7'} ${dedicated ? 'bg-surface-muted/15' : ''}`}
       >
         <section aria-labelledby="freeform-idea-title">
           <div className="mb-5 flex items-start gap-3">
-            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand-50 text-brand-700">
+            {!mobileCompactQuote && <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand-50 text-brand-700">
               <MessageSquareText className="size-4" aria-hidden="true" />
-            </span>
+            </span>}
             <div>
-              <h3 id="freeform-idea-title" className="text-sm font-semibold text-ink">
-                Tu idea
+              <h3 id="freeform-idea-title" className={`text-sm font-semibold text-ink ${mobileCompactQuote ? 'md:text-base' : ''}`}>
+                {mobileCompactQuote ? 'Cotización personalizada' : 'Tu idea'}
               </h3>
               <p className="mt-1 text-xs leading-5 text-ink-muted">
-                {dedicated ? 'Cuéntanos lo esencial; podrás adjuntar una imagen si quieres.' : 'Define las porciones y los detalles que te gustaría incluir.'}
+                {mobileCompactQuote
+                  ? 'Indica el tamaño que necesitas. La fecha y la entrega se coordinan después de la cotización.'
+                  : dedicated
+                    ? 'Cuéntanos lo esencial; podrás adjuntar una imagen si quieres.'
+                    : 'Define las porciones y los detalles que te gustaría incluir.'}
               </p>
             </div>
           </div>
-          {theme && (
+          {theme && !mobileCompactQuote && (
             <div className="mb-5 flex items-center gap-4 rounded-xl border border-brand-100 bg-brand-50/60 p-3">
               {theme.imageUrls[0] && (
                 <img
@@ -403,6 +484,168 @@ export const CakeFreeformRequest = ({
               </div>
             </div>
           )}
+          {mobileCompactQuote ? (
+            <div className="space-y-5 xl:space-y-6">
+              <ol className="grid grid-cols-3 gap-2 border-b border-line pb-3 md:gap-3 md:pb-5" aria-label="Pasos de la cotización">
+                {quoteStepLabels.map((label, index) => {
+                  const step = (index + 1) as 1 | 2 | 3;
+                  const active = quoteStep === step;
+                  const complete = quoteStep > step;
+                  return (
+                    <li key={label} aria-current={active ? 'step' : undefined} className={`px-1 py-1 text-center text-label-xs font-semibold md:flex md:min-w-0 md:items-center md:gap-2 md:rounded-card md:border md:px-3 md:py-2.5 md:text-left md:text-label ${active ? 'text-brand-800 md:border-brand-200 md:bg-brand-50' : complete ? 'text-brand-700 md:border-line' : 'text-ink-muted md:border-line'}`}>
+                      <span className={`mx-auto mb-1 grid size-5 shrink-0 place-items-center rounded-full text-[10px] font-bold md:m-0 ${active ? 'bg-brand-600 text-white' : complete ? 'bg-brand-100 text-brand-700' : 'bg-surface-muted text-ink-muted'}`}>{complete ? '✓' : step}</span>
+                      {label}
+                    </li>
+                  );
+                })}
+              </ol>
+
+              {quoteStep === 1 && (
+                <div className="space-y-4 md:space-y-5">
+                  <div className="cake-compact-quote__servings-fields grid gap-4 md:rounded-card md:bg-surface-muted/60 md:p-5">
+                    <div className="min-w-0">
+                      <h4 className="text-sm font-bold text-ink">¿Para cuántas personas?</h4>
+                      <p className="mt-1 text-xs leading-5 text-ink-muted">Primero calcularemos una referencia para el tamaño que necesitas.</p>
+                    </div>
+                    <Input
+                      id="freeform-servings"
+                      label="Número de porciones"
+                      type="number"
+                      min={theme?.minServings ?? 1}
+                      max={theme?.maxServings ?? 500}
+                      step="1"
+                      required
+                      value={servings}
+                      onChange={(event) => { setServings(event.target.value); setError(''); }}
+                      placeholder="Ej. 40"
+                      disabled={busy}
+                      hint={`Indica entre ${theme?.minServings ?? 1} y ${theme?.maxServings ?? 500} porciones.`}
+                    />
+                  </div>
+                  {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm leading-5 text-red-800">{error}</p>}
+                  <div className="md:flex md:justify-end md:border-t md:border-line md:pt-4">
+                    <Button type="button" onClick={continueQuoteDetails} disabled={busy} className="w-full md:w-auto">
+                      Continuar con los detalles
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {quoteStep === 2 && (
+                <div className="space-y-4">
+                  <div>
+                    <h4 className="text-sm font-bold text-ink">Cuéntanos cómo la imaginas</h4>
+                    <p className="mt-1 text-xs leading-5 text-ink-muted">Estos datos ayudan al equipo a preparar una propuesta más precisa.</p>
+                  </div>
+                  <FormGrid minColumnWidth={220}>
+                    <Input
+                      id="freeform-flavor"
+                      label="Sabores"
+                      required
+                      minLength={2}
+                      maxLength={80}
+                      value={flavor}
+                      onChange={(event) => { setFlavor(event.target.value); setError(''); }}
+                      disabled={busy}
+                      placeholder="Ej. vainilla"
+                    />
+                    <Input
+                      id="freeform-filling"
+                      label="Relleno"
+                      required
+                      minLength={2}
+                      maxLength={80}
+                      value={filling}
+                      onChange={(event) => { setFilling(event.target.value); setError(''); }}
+                      disabled={busy}
+                      placeholder="Ej. fudge casero"
+                    />
+                  </FormGrid>
+                  <Textarea
+                    id="freeform-description"
+                    label="Descripción del diseño"
+                    required
+                    minLength={10}
+                    maxLength={4000}
+                    rows={4}
+                    value={description}
+                    onChange={(event) => { setDescription(event.target.value); setError(''); }}
+                    placeholder="Describe la forma, los colores, la decoración y los acabados…"
+                    disabled={busy}
+                    hint="Describe el resultado esperado con al menos 10 caracteres."
+                  />
+                  <Input
+                    id="freeform-message"
+                    label="Texto en la torta (opcional)"
+                    maxLength={160}
+                    value={message}
+                    onChange={(event) => setMessage(event.target.value)}
+                    disabled={busy}
+                    placeholder="Ej. Feliz cumpleaños, Ana"
+                  />
+                  <Textarea
+                    id="freeform-notes"
+                    label="Otras indicaciones (opcional)"
+                    maxLength={1200}
+                    rows={3}
+                    value={notes}
+                    onChange={(event) => setNotes(event.target.value)}
+                    disabled={busy}
+                    placeholder="Restricciones, colores o detalles importantes"
+                  />
+                  <div className="space-y-3">
+                    <div className="mb-3 flex items-start gap-3">
+                      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand-50 text-brand-700"><ImagePlus className="size-4" aria-hidden="true" /></span>
+                      <div>
+                        <h4 className="text-sm font-semibold text-ink">Imagen de referencia <span className="font-normal text-ink-muted">(opcional)</span></h4>
+                        <p className="mt-1 text-xs leading-5 text-ink-muted">Una foto ayuda a entender el estilo que buscas.</p>
+                      </div>
+                    </div>
+                    <CakeReferenceUpload
+                      file={image}
+                      existingDataUrl={referenceDataUrl}
+                      onChange={(file) => void selectImage(file)}
+                      disabled={busy || referenceBusy}
+                    />
+                    {referenceBusy && <p role="status" className="mt-2 text-xs text-ink-muted">Preparando imagen…</p>}
+                    {referenceError && <p role="alert" className="mt-2 text-xs text-red-700">{referenceError}</p>}
+                  </div>
+                  {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm leading-5 text-red-800">{error}</p>}
+                  <div className="flex gap-2 md:justify-end">
+                    <Button type="button" variant="outline" onClick={() => { setError(''); setQuoteStep(1); }} disabled={busy} className="flex-1 md:flex-none">Atrás</Button>
+                    <Button type="button" onClick={continueQuoteReview} disabled={busy || referenceBusy} className="flex-[1.5] md:flex-none">Revisar solicitud</Button>
+                  </div>
+                </div>
+              )}
+
+              {quoteStep === 3 && (
+                <div className="space-y-4">
+                  <div>
+                    <h4 className="text-sm font-bold text-ink">Revisa tu solicitud</h4>
+                    <p className="mt-1 text-xs leading-5 text-ink-muted">Aún no se realizará ningún pago. Primero recibirás una propuesta con precio y fecha.</p>
+                  </div>
+                  <dl className="divide-y divide-line rounded-xl border border-line bg-surface-muted/30 text-sm">
+                    <div className="flex items-start justify-between gap-4 p-3"><dt className="text-ink-muted">Porciones</dt><dd className="font-semibold text-ink">{servings}</dd></div>
+                    <div className="flex items-start justify-between gap-4 p-3"><dt className="text-ink-muted">Sabores</dt><dd className="text-right font-semibold text-ink">{flavor}</dd></div>
+                    <div className="flex items-start justify-between gap-4 p-3"><dt className="text-ink-muted">Relleno</dt><dd className="text-right font-semibold text-ink">{filling}</dd></div>
+                    <div className="p-3"><dt className="text-ink-muted">Diseño</dt><dd className="mt-1 whitespace-pre-wrap break-words font-medium text-ink">{description}</dd></div>
+                    {message.trim() && <div className="flex items-start justify-between gap-4 p-3"><dt className="text-ink-muted">Texto</dt><dd className="text-right font-semibold text-ink">{message}</dd></div>}
+                    {notes.trim() && <div className="p-3"><dt className="text-ink-muted">Indicaciones</dt><dd className="mt-1 whitespace-pre-wrap break-words font-medium text-ink">{notes}</dd></div>}
+                    <div className="p-3">
+                      <dt className="text-ink-muted">Referencia</dt>
+                      <dd className="mt-2 flex items-center gap-3">
+                        {referenceDataUrl ? <CakeReferenceViewer title="Imagen de referencia" alt="Vista previa de la imagen de referencia" src={referenceDataUrl} showLabel label="Ampliar" triggerClassName="group block w-16 shrink-0 text-center">
+                          <img src={referenceDataUrl} alt="" className="size-16 rounded-lg border border-line bg-white object-contain" />
+                        </CakeReferenceViewer> : null}
+                        <span className="font-semibold text-ink">{image || referenceDataUrl ? 'Imagen adjunta' : 'Sin imagen'}</span>
+                      </dd>
+                    </div>
+                  </dl>
+                  <Button type="button" variant="outline" onClick={() => { setError(''); setQuoteStep(2); }} disabled={busy} className="w-full md:w-auto">Editar detalles</Button>
+                </div>
+              )}
+            </div>
+          ) : (
           <FormStack>
             <FormGrid minColumnWidth={220}>
               <Input
@@ -434,7 +677,7 @@ export const CakeFreeformRequest = ({
             <FormGrid minColumnWidth={220}>
               <Input
                 id="freeform-flavor"
-                label="Sabor del bizcocho"
+                      label="Sabores"
                 required
                 minLength={2}
                 maxLength={80}
@@ -496,7 +739,8 @@ export const CakeFreeformRequest = ({
               />
             </FormGrid>
           </FormStack>
-          {!dedicated && previewConfig && (
+          )}
+          {!mobileCompactQuote && !dedicated && previewConfig && (
             <div className="mt-5 rounded-xl border border-brand-200 bg-white p-3">
               <button
                 type="button"
@@ -527,7 +771,7 @@ export const CakeFreeformRequest = ({
                   </Suspense>
                 </div>
               )}
-              <p className="mt-2 text-[11px] leading-4 text-ink-muted">
+              <p className="mt-2 text-label leading-4 text-ink-muted">
                 La vista 3D es una referencia visual opcional. El diseño final, el precio y la fecha
                 se confirman después de revisar tu solicitud.
               </p>
@@ -535,8 +779,9 @@ export const CakeFreeformRequest = ({
           )}
         </section>
 
-        <div className="mt-7 border-t border-line pt-7">
+        {!mobileCompactQuote && <div className="mt-7 border-t border-line pt-7">
           <FormGrid minColumnWidth={300}>
+            {!mobileCompactQuote && (
             <section aria-labelledby="freeform-delivery-title" className="min-w-0">
               <div className="mb-5 flex items-start gap-3">
                 <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand-50 text-brand-700">
@@ -565,13 +810,15 @@ export const CakeFreeformRequest = ({
                 }}
                 slotsLoading={slotsLoading}
                 slotsError={slotsError}
+                slotsReason={slotsReason}
                 minLeadHours={minLeadHours}
                 dateLabel="Fecha y hora solicitadas"
                 dateError={dateError}
                 disabled={busy}
               />
             </section>
-            <section aria-labelledby="freeform-reference-title" className="min-w-0">
+            )}
+            {!mobileCompactQuote && <section aria-labelledby="freeform-reference-title" className="min-w-0">
               <div className="mb-5 flex items-start gap-3">
                 <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand-50 text-brand-700">
                   <ImagePlus className="size-4" aria-hidden="true" />
@@ -602,12 +849,12 @@ export const CakeFreeformRequest = ({
                   {referenceError}
                 </p>
               )}
-            </section>
+            </section>}
           </FormGrid>
-        </div>
+        </div>}
 
-        <div id="freeform-submit" className="mt-7 border-t border-line pt-5 scroll-mt-28">
-          <label className="mb-4 flex cursor-pointer items-start gap-3 rounded-xl border border-brand-100 bg-brand-50/40 p-3 text-sm text-ink">
+        {(!mobileCompactQuote || quoteStep === 3) && <div id="freeform-submit" className={`${mobileCompactQuote ? 'mt-4' : 'mt-7 border-t border-line pt-5'} scroll-mt-28`}>
+          {!mobileCompactQuote && <label className="mb-4 flex cursor-pointer items-start gap-3 rounded-xl border border-brand-100 bg-brand-50/40 p-3 text-sm text-ink">
             <input
               type="checkbox"
               checked={whatsappOptIn && whatsappAvailable}
@@ -619,8 +866,8 @@ export const CakeFreeformRequest = ({
               Acepto recibir por WhatsApp de Misky Challay la {dedicated ? 'propuesta' : 'cotización'} de esta solicitud. Es
               opcional y se enviará al celular de mi cuenta.
             </span>
-          </label>
-          {authenticated && !whatsappAvailable && (
+          </label>}
+          {!mobileCompactQuote && authenticated && !whatsappAvailable && (
             <p className="mb-4 text-xs text-ink-muted">
               Para activar estos avisos,{' '}
               <Link to={ROUTES.accountProfile} className="font-semibold text-brand-700 underline">
@@ -637,21 +884,25 @@ export const CakeFreeformRequest = ({
               {error}
             </p>
           )}
-          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+          <div className={`flex flex-col gap-4 ${mobileCompactQuote ? 'md:flex-row md:items-center md:justify-between' : 'xl:flex-row xl:items-center xl:justify-between'}`}>
             <div className="min-w-0 max-w-md">
-              <p className="text-sm font-semibold text-ink">{dedicated ? 'Solicitud sin compromiso' : 'Cotización sin costo'}</p>
+              <p className="text-sm font-semibold text-ink">{mobileCompactQuote ? 'Cotización sin costo' : dedicated ? 'Solicitud sin compromiso' : 'Cotización sin costo'}</p>
               <p className="mt-1 text-xs leading-5 text-ink-muted">
-                {dedicated ? 'Revisaremos tu idea y te enviaremos precio, fecha y condiciones antes de cualquier pago.' : 'Recibirás una propuesta con precio y fecha. Tú decides si la aceptas.'}
+                {mobileCompactQuote
+                  ? 'Recibirás una propuesta con precio. La fecha y la entrega se coordinan después.'
+                  : dedicated
+                    ? 'Revisaremos tu idea y te enviaremos precio, fecha y condiciones antes de cualquier pago.'
+                    : 'Recibirás una propuesta con precio y fecha. Tú decides si la aceptas.'}
               </p>
             </div>
             {authenticated ? (
               <Button
                 type="submit"
                 isLoading={busy}
-                disabled={busy || slotsLoading}
+                disabled={busy || (!mobileCompactQuote && slotsLoading)}
                 className="w-full shrink-0 sm:w-auto"
               >
-                {dedicated ? 'Enviar solicitud' : 'Solicitar cotización'}
+                {mobileCompactQuote || dedicated ? 'Enviar solicitud' : 'Solicitar cotización'}
               </Button>
             ) : (
               <Button type="button" onClick={onLogin} className="w-full shrink-0 sm:w-auto">
@@ -659,7 +910,7 @@ export const CakeFreeformRequest = ({
               </Button>
             )}
           </div>
-        </div>
+        </div>}
       </form>
     </details>
   );

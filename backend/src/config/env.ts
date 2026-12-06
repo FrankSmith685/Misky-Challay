@@ -33,14 +33,20 @@ const booleanFromString = (defaultValue: boolean) =>
 
 /** Las URLs públicas son orígenes; una barra final no debe duplicar las rutas. */
 const publicOrigin = z.string().url().transform((value) => new URL(value).origin);
+const isEmptyEnvValue = (value: unknown): boolean =>
+  value === '' || value === '...' || /^(?:pk|sk)_(?:test|live)_\.\.\.$/.test(String(value));
+const optionalEnvString = z.preprocess((value) => isEmptyEnvValue(value) ? undefined : value, z.string().optional());
+const optionalSecret = (min: number) => z.preprocess((value) => isEmptyEnvValue(value) ? undefined : value, z.string().min(min).optional());
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   /** Vista previa privada: solo lectura, sin pedidos ni cobros. */
   PREVIEW_MODE: booleanFromString(false),
+  /** Permite usar la API local sin procesar trabajos automaticos de la base copiada. */
+  JOBS_ENABLED: booleanFromString(true),
   PORT: z.coerce.number().int().positive().default(4000),
   API_PREFIX: z.string().default('/api/v1'),
-  CORS_ORIGIN: z.string().default('http://localhost:5173'),
+  CORS_ORIGIN: z.string().default('http://localhost:5174'),
 
   /**
    * Saltos de proxy de confianza para leer X-Forwarded-For (nginx, Cloud Run, Railway...).
@@ -92,7 +98,7 @@ const envSchema = z.object({
   ADMIN_PASSWORD_RESET: booleanFromString(false),
 
   // URL publica del frontend: se usa en los enlaces de retorno del pago.
-  FRONTEND_URL: publicOrigin.default('http://localhost:5173'),
+  FRONTEND_URL: publicOrigin.default('http://localhost:5174'),
   // WhatsApp Business Platform. Los avisos permanecen apagados hasta configurar
   // credenciales y plantillas aprobadas en Meta.
   WHATSAPP_ACCESS_TOKEN: z.string().optional(),
@@ -144,7 +150,6 @@ const envSchema = z.object({
   // Generacion de imagenes en la biblioteca. Nunca se envian al navegador.
   CLOUDFLARE_ACCOUNT_ID: z.string().trim().optional(),
   CLOUDFLARE_API_TOKEN: z.string().trim().optional(),
-  CAKE_PREVIEW_MAX_PER_HOUR: z.coerce.number().int().min(1).max(120).default(12),
 
   // Reconstrucción foto -> GLB. Separada del generador de imágenes 2D.
   CAKE_3D_PROVIDER: z.enum(['disabled', 'meshy', 'hunyuan', 'triposr', 'sf3d', 'hunyuanmini']).default('disabled'),
@@ -157,9 +162,23 @@ const envSchema = z.object({
   CAKE_3D_MAX_ACTIVE: z.coerce.number().int().min(1).max(10).default(2),
   CAKE_3D_HOURLY_LIMIT: z.coerce.number().int().min(0).max(1000).default(6),
 
-  // Pagos. Sin pasarela configurada se usa el simulador local (nunca en produccion).
+  // Stripe solo se usa para conciliar y devolver cobros históricos.
   STRIPE_SECRET_KEY: z.string().optional(),
   STRIPE_WEBHOOK_SECRET: z.string().optional(),
+  // Culqi Checkout: la publica solo llega al navegador; la privada nunca sale del API.
+  CULQI_PUBLIC_KEY: optionalEnvString,
+  CULQI_SECRET_KEY: optionalEnvString,
+  // Culqi no firma los webhooks con HMAC: el panel puede enviarlos con Basic Auth.
+  CULQI_WEBHOOK_USERNAME: z.preprocess((value) => isEmptyEnvValue(value) ? undefined : value, z.string().trim().max(20).optional()),
+  CULQI_WEBHOOK_PASSWORD: optionalSecret(12),
+  CULQI_CHECKOUT_TTL_MINUTES: z.coerce.number().int().min(5).max(120).default(30),
+  /** Alias aceptado para instalaciones que ya usaban el nombre de ordenes. */
+  CULQI_ORDER_EXPIRATION_MINUTES: z.coerce.number().int().min(5).max(120).default(30),
+  // Cuenta receptora de la plataforma. Independiente de la pasarela de la tienda.
+  PLATFORM_BILLING_PROVIDER: z.enum(['disabled', 'stripe']).default('disabled'),
+  PLATFORM_BILLING_STRIPE_SECRET_KEY: z.string().optional(),
+  PLATFORM_BILLING_STRIPE_WEBHOOK_SECRET: z.string().optional(),
+  PLATFORM_BILLING_LIVE_ENABLED: booleanFromString(false),
   MERCADOPAGO_ACCESS_TOKEN: z.string().optional(),
   MERCADOPAGO_WEBHOOK_SECRET: z.string().optional(),
   // Ambos Access Token de Checkout Pro Orders (prueba y produccion) usan APP_USR-.
@@ -193,7 +212,7 @@ const envSchema = z.object({
   // empresa antes de vender. No hacen falta para desarrollar.
   BUSINESS_LEGAL_NAME: z.string().default('Misky Challay (datos legales pendientes)'),
   BUSINESS_COMMERCIAL_NAME: z.string().default('Misky Challay'),
-  BUSINESS_RUC: z.string().default('20600000000'),
+  BUSINESS_RUC: z.string().default(''),
   BUSINESS_ADDRESS: z.string().default('Av. Ejemplo 123, Miraflores, Lima'),
   BUSINESS_PHONE: z.string().default('+51 999 999 999'),
   BUSINESS_EMAIL: z.string().default('contacto@ejemplo.com'),
@@ -240,7 +259,7 @@ const productionGuard = (value: z.infer<typeof envSchema>, ctx: z.RefinementCtx)
     if (!value.STRIPE_WEBHOOK_SECRET) {
       fail(
         'STRIPE_WEBHOOK_SECRET',
-        'es obligatoria cuando Stripe está activo; sin webhook el pago no acreditará saldo',
+        'es obligatoria para verificar eventos de cobros históricos de Stripe',
       );
     }
   }
@@ -253,8 +272,32 @@ const productionGuard = (value: z.infer<typeof envSchema>, ctx: z.RefinementCtx)
       'no uses una clave live fuera de producción: podría realizar cobros reales durante pruebas',
     );
   }
-  if (value.STRIPE_SECRET_KEY && value.MERCADOPAGO_ACCESS_TOKEN) {
-    fail('MERCADOPAGO_ACCESS_TOKEN', 'configura una sola pasarela online activa');
+  if (value.MERCADOPAGO_ACCESS_TOKEN && value.CULQI_SECRET_KEY) {
+    fail('CULQI_SECRET_KEY', 'configura una sola pasarela online activa');
+  }
+  if (value.CULQI_SECRET_KEY && !value.CULQI_PUBLIC_KEY) {
+    fail('CULQI_PUBLIC_KEY', 'es obligatoria cuando Culqi esta activo');
+  }
+  if (value.CULQI_PUBLIC_KEY && !value.CULQI_SECRET_KEY) {
+    fail('CULQI_SECRET_KEY', 'es obligatoria cuando Culqi esta activo');
+  }
+  if (value.CULQI_PUBLIC_KEY && !/^pk_(test|live)_/.test(value.CULQI_PUBLIC_KEY)) {
+    fail('CULQI_PUBLIC_KEY', 'debe comenzar con pk_test_ o pk_live_');
+  }
+  if (value.CULQI_SECRET_KEY && !/^sk_(test|live)_/.test(value.CULQI_SECRET_KEY)) {
+    fail('CULQI_SECRET_KEY', 'debe comenzar con sk_test_ o sk_live_');
+  }
+  if (Boolean(value.CULQI_WEBHOOK_USERNAME) !== Boolean(value.CULQI_WEBHOOK_PASSWORD)) {
+    fail('CULQI_WEBHOOK_PASSWORD', 'configura usuario y contrasena del webhook juntos');
+  }
+  if (value.CULQI_SECRET_KEY && (!value.CULQI_WEBHOOK_USERNAME || !value.CULQI_WEBHOOK_PASSWORD)) {
+    fail('CULQI_WEBHOOK_PASSWORD', 'es obligatoria cuando Culqi esta activo');
+  }
+  if (value.NODE_ENV !== 'production' && value.CULQI_SECRET_KEY?.startsWith('sk_live_')) {
+    fail('CULQI_SECRET_KEY', 'usa una clave de prueba fuera de produccion');
+  }
+  if (value.NODE_ENV !== 'production' && value.CULQI_PUBLIC_KEY?.startsWith('pk_live_')) {
+    fail('CULQI_PUBLIC_KEY', 'usa una clave de prueba fuera de produccion');
   }
   if (value.MERCADOPAGO_ACCESS_TOKEN && !value.MERCADOPAGO_WEBHOOK_SECRET) {
     fail('MERCADOPAGO_WEBHOOK_SECRET', 'es obligatorio cuando Mercado Pago esta activo');
@@ -312,14 +355,18 @@ const productionGuard = (value: z.infer<typeof envSchema>, ctx: z.RefinementCtx)
   if (!value.VAPID_PUBLIC_KEY) fail('VAPID_PUBLIC_KEY', 'es obligatoria para alertas push del KDS');
   if (!value.VAPID_PRIVATE_KEY) fail('VAPID_PRIVATE_KEY', 'es obligatoria para alertas push del KDS');
 
-  if (!value.PREVIEW_MODE && !value.COD_ENABLED && !value.STRIPE_SECRET_KEY && !value.MERCADOPAGO_ACCESS_TOKEN)
-    fail('COD_ENABLED', 'habilita pago contra entrega o configura Mercado Pago o Stripe');
+  if (!value.PREVIEW_MODE && !value.COD_ENABLED && !value.MERCADOPAGO_ACCESS_TOKEN && !value.CULQI_SECRET_KEY)
+    fail('COD_ENABLED', 'habilita pago contra entrega o configura Culqi o Mercado Pago');
   if (value.STRIPE_SECRET_KEY && !value.STRIPE_SECRET_KEY.startsWith('sk_live_'))
     fail('STRIPE_SECRET_KEY', 'producción requiere una clave sk_live_, no una clave de prueba');
   if (value.STRIPE_SECRET_KEY && !value.STRIPE_WEBHOOK_SECRET)
     fail('STRIPE_WEBHOOK_SECRET', 'es obligatoria: sin firma no se puede confirmar un pago');
   if (value.MERCADOPAGO_ACCESS_TOKEN && value.MERCADOPAGO_MODE !== 'live')
     fail('MERCADOPAGO_MODE', 'produccion requiere credenciales productivas');
+  if (value.CULQI_SECRET_KEY && !value.CULQI_SECRET_KEY.startsWith('sk_live_'))
+    fail('CULQI_SECRET_KEY', 'produccion requiere una clave sk_live_');
+  if (value.CULQI_PUBLIC_KEY && !value.CULQI_PUBLIC_KEY.startsWith('pk_live_'))
+    fail('CULQI_PUBLIC_KEY', 'produccion requiere una clave pk_live_');
   if (!value.MAIL_HOST)
     fail('MAIL_HOST', 'es obligatoria en produccion: los correos se perderian en la consola');
   if (!value.SETTINGS_ENCRYPTION_KEY)
@@ -329,8 +376,6 @@ const productionGuard = (value: z.infer<typeof envSchema>, ctx: z.RefinementCtx)
     fail('CORS_ORIGIN', 'reemplaza el dominio de ejemplo por el dominio real');
   if (!value.PREVIEW_MODE && !value.ALLOW_PENDING_BUSINESS_INFO && /pendientes|ejemplo/i.test(value.BUSINESS_LEGAL_NAME))
     fail('BUSINESS_LEGAL_NAME', 'completa la razon social real antes de vender');
-  if (!value.PREVIEW_MODE && !value.ALLOW_PENDING_BUSINESS_INFO && (!value.BUSINESS_RUC || value.BUSINESS_RUC === '20600000000'))
-    fail('BUSINESS_RUC', 'reemplaza el RUC de ejemplo por el RUC real');
   if (!value.PREVIEW_MODE && !value.ALLOW_PENDING_BUSINESS_INFO && /example\.com|ejemplo\.com/i.test(value.BUSINESS_EMAIL))
     fail('BUSINESS_EMAIL', 'reemplaza el correo comercial de ejemplo');
   if (value.STRIPE_SECRET_KEY === 'sk_live_')

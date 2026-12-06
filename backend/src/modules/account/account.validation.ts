@@ -94,7 +94,7 @@ export const updatePurchaseContextSchema = z.object({
 
 export const updateFoodPreferencesSchema = z.object({
   body: z.object({
-    allergens: z.array(z.string().trim().min(1).max(80)).max(30).default([]),
+
     dietaryTags: z.array(z.string().trim().min(1).max(80)).max(30).default([]),
     dislikedOptionIds: z.array(z.coerce.number().int().positive()).max(100).default([]),
   }),

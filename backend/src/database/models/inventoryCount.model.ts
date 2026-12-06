@@ -39,11 +39,11 @@ InventoryCountSession.init({
   submittedAt: { type: DataTypes.DATE, allowNull: true },
   approvedAt: { type: DataTypes.DATE, allowNull: true },
   notes: { type: DataTypes.STRING(500), allowNull: true },
-  createdAt: DataTypes.DATE,
-  updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false },
+  updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'InventoryCountSession', tableName: 'inventory_count_sessions', indexes: [
-  { name: 'idx_inventory_count_sessions_branch_status', fields: ['branch_id', 'status', 'created_at'] },
-] });
+      { name: 'idx_inventory_count_sessions_branch_status', fields: ['branch_id', 'status', 'created_at'] },
+    ] });
 
 export class InventoryCountItem extends Model<InferAttributes<InventoryCountItem>, InferCreationAttributes<InventoryCountItem>> {
   declare id: CreationOptional<number>;
@@ -64,8 +64,8 @@ InventoryCountItem.init({
   expectedOnHand: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
   countedOnHand: { type: DataTypes.DECIMAL(12, 2), allowNull: true },
   variance: { type: DataTypes.DECIMAL(12, 2), allowNull: true },
-  createdAt: DataTypes.DATE,
-  updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false },
+  updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'InventoryCountItem', tableName: 'inventory_count_items', indexes: [
   { name: 'uq_inventory_count_items', unique: true, fields: ['session_id', 'inventory_item_id'] },
   { name: 'idx_inventory_count_items_item', fields: ['inventory_item_id'] },

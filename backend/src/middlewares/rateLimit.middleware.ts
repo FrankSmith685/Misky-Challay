@@ -1,9 +1,15 @@
 import rateLimit from 'express-rate-limit';
+import { isDevelopment } from '@config/env';
 
-/** Limite general del API. */
+/**
+ * Límite general del API. En desarrollo se omite porque React StrictMode y las
+ * recargas del navegador duplican las lecturas iniciales; el límite real sigue
+ * activo en staging y producción, donde sí protege la API pública.
+ */
 export const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 500,
+  skip: () => isDevelopment,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: { success: false, message: 'Demasiadas solicitudes', code: 'TOO_MANY_REQUESTS' },

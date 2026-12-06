@@ -51,6 +51,7 @@ export const slotsSchema = z.object({
     branchId: z.coerce.number().int().positive(),
     vehicleType: z.literal('CAR').optional(),
     days: z.coerce.number().int().min(1).max(60).optional(),
+    includeMeta: z.coerce.boolean().optional(),
   }),
 });
 

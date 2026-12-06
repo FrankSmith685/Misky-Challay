@@ -100,10 +100,17 @@ const ruleFor = (
   )
   ?? null;
 
+const isAllDaySchedule = (schedule: Pick<BranchSchedule, 'opensAt' | 'closesAt' | 'isClosed'> | null | undefined) =>
+  Boolean(schedule && !schedule.isClosed && schedule.opensAt === '00:00' && schedule.closesAt === '23:59');
+
 /** Evalua el tramo del mismo dia; los horarios nocturnos terminan al dia siguiente. */
 const coversMinute = (rule: BranchSchedule, minutes: number): boolean => {
   const opens = toMinutes(rule.opensAt);
   const closes = toMinutes(rule.closesAt);
+
+  // El panel representa "Todo el día" como 00:00–23:59. Incluimos también
+  // el último minuto para que la sucursal no aparezca cerrada a las 23:59.
+  if (opens === 0 && closes === 23 * 60 + 59) return minutes >= 0 && minutes <= closes;
 
   if (closes > opens) return minutes >= opens && minutes < closes;
   if (closes < opens) return minutes >= opens;
@@ -365,14 +372,48 @@ export const geoService = {
     });
 
     const branch = await geoService.getBranchOrFail(branchId);
+    const timeZone = branch.city?.timezone ?? defaultTimeZone();
+    const schedules = (branch.get('schedules') as BranchSchedule[] | undefined) ?? [];
     if (vehicleType === 'CAR' && !await carTransport.hasFleet(branchId)) return [];
-    const availableSlots = await Promise.all(slots.filter((slot) => geoService.slotWithinSchedule(branch, slot)).map(async (slot) => ({ slot, available: vehicleType === 'CAR'
+    const availableSlots = await Promise.all(slots.filter((slot) => {
+      if (!geoService.slotWithinSchedule(branch, slot)) return false;
+      const { isoDate, weekday } = zonedParts(slot.startsAt, timeZone);
+      const schedule = ruleFor(schedules, isoDate, weekday);
+      // Cuando el administrador marca un día como 24/7, no mostramos las
+      // ventanas antiguas (12–14, 19–21). La única franja válida es la del
+      // día completo, creada por generateSlots.
+      if (isAllDaySchedule(schedule)) {
+        return slot.endsAt.getTime() - slot.startsAt.getTime() >= 23 * 60 * 60 * 1000;
+      }
+      return true;
+    }).map(async (slot) => ({ slot, available: vehicleType === 'CAR'
       ? Math.min(slot.availableCount, Math.max(0, Number(slot.carCapacity) - await carTransport.booked(slot.id))) : slot.availableCount })));
     return availableSlots
       .filter((entry) => entry.available > 0)
       .map(({ slot, available }) => ({
         id: slot.id, startsAt: slot.startsAt, endsAt: slot.endsAt, available, orderCutoffAt: slot.orderCutoffAt,
       }));
+  },
+
+  /** Consulta de franjas para formularios que deben explicar por qué están vacías. */
+  async listSlotsWithMeta(branchId: number, from = new Date(), days = 7, vehicleType?: 'CAR') {
+    if (vehicleType === 'CAR' && !await carTransport.hasFleet(branchId)) {
+      return {
+        slots: [],
+        reason: {
+          code: 'NO_CAR_FLEET' as const,
+          message: 'Este taller todavía no tiene transporte en auto configurado. Puedes elegir recojo en taller.',
+        },
+      };
+    }
+    const slots = await geoService.listSlots(branchId, from, days, vehicleType);
+    return {
+      slots,
+      reason: slots.length ? undefined : {
+        code: 'NO_SLOTS' as const,
+        message: 'No encontramos horarios con cupo para estas fechas. Prueba otra fecha o ubicación.',
+      },
+    };
   },
 
   slotWithinSchedule(branch: Branch, slot: Pick<DeliverySlot, 'startsAt' | 'endsAt'>) {
@@ -386,7 +427,10 @@ export const geoService = {
   async getBranchOrFail(branchId: number) {
     const branch = await Branch.findOne({
       where: { id: branchId, isActive: true },
-      include: [{ model: BranchSchedule, as: 'schedules' }],
+      include: [
+        { model: BranchSchedule, as: 'schedules' },
+        { model: City, as: 'city', attributes: ['timezone'] },
+      ],
     });
     if (!branch) throw ApiError.notFound('Sucursal no encontrada');
     return branch;

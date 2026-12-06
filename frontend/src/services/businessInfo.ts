@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { whatsappLink, whatsappNumber } from '@lib/whatsapp';
 import api from '@services/api/client';
 import { DATA_CHANGED } from '@services/realtime';
 import { ENDPOINTS } from '@services/api/endpoints';
@@ -22,6 +23,7 @@ export interface BusinessInfo {
   address: string;
   phone: string;
   whatsappPhone?: string;
+  socialLinks: BusinessSocialLink[];
   email: string;
   supportEmail: string;
   complaintResponseDays: number;
@@ -29,6 +31,33 @@ export interface BusinessInfo {
   currency: string;
   taxRate: number;
   platformCommissionRate: number;
+}
+
+export const getBusinessContact = ({ phone, whatsappPhone }: Pick<BusinessInfo, 'phone' | 'whatsappPhone'>) => {
+  const configuredWhatsApp = whatsappPhone?.trim() ?? '';
+  const whatsAppNumber = whatsappNumber(configuredWhatsApp);
+  const label = whatsAppNumber ? configuredWhatsApp : phone.trim();
+  const digits = label.replace(/\D/g, '');
+  if (!/^\+?[\d().\s-]+$/.test(label) || !/^\d{6,15}$/.test(digits) || /^(?:51)?999999999$/.test(digits)) return null;
+
+  const dialNumber = whatsappNumber(label);
+  const prefix = dialNumber || label.startsWith('+') ? '+' : '';
+  const peruvianMobile = dialNumber?.match(/^51(9\d{2})(\d{3})(\d{3})$/);
+  const canUseWhatsApp = whatsAppNumber || peruvianMobile;
+
+  return {
+    label: peruvianMobile ? `+51 ${peruvianMobile.slice(1).join(' ')}` : label,
+    callHref: `tel:${prefix}${dialNumber ?? digits}`,
+    whatsappHref: canUseWhatsApp ? whatsappLink(label, 'Hola, quisiera hacer una consulta a Misky Challay.') : null,
+  };
+};
+
+export type SocialPlatform = 'instagram' | 'facebook' | 'tiktok' | 'youtube';
+
+export interface BusinessSocialLink {
+  platform: SocialPlatform;
+  url: string;
+  enabled: boolean;
 }
 
 /** Configuracion publica del pago contra entrega. */
@@ -59,6 +88,8 @@ export interface LocalPaymentSettings {
 export interface OnlinePaymentSettings {
   onlineEnabled: boolean;
   onlineProvider?: string;
+  /** Llave publica de Culqi; solo se expone cuando la pasarela esta configurada. */
+  culqiPublicKey?: string;
 }
 
 export interface ReceiptSettings {
@@ -84,6 +115,12 @@ const FALLBACK: PublicSettings = {
     ruc: '',
     address: 'Miraflores, Lima',
     phone: '+51 999 999 999',
+    socialLinks: [
+      { platform: 'instagram', url: '', enabled: false },
+      { platform: 'facebook', url: '', enabled: false },
+      { platform: 'tiktok', url: '', enabled: false },
+      { platform: 'youtube', url: '', enabled: false },
+    ],
     email: 'contacto@ejemplo.com',
     supportEmail: 'reclamos@ejemplo.com',
     complaintResponseDays: 15,
@@ -117,7 +154,11 @@ const loadSettings = async (): Promise<PublicSettings> => {
     .get<ApiSuccess<PublicSettings>>(ENDPOINTS.settings.public)
     .then((response) => {
       cache = {
-        business: response.data.data.business,
+        business: {
+          ...FALLBACK.business,
+          ...response.data.data.business,
+          socialLinks: response.data.data.business.socialLinks ?? FALLBACK.business.socialLinks,
+        },
         cod: response.data.data.cod ?? FALLBACK.cod,
         invoicing: response.data.data.invoicing ?? FALLBACK.invoicing,
         localPayments: response.data.data.localPayments ?? FALLBACK.localPayments,

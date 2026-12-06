@@ -2,15 +2,13 @@ import { createAsyncThunk, createSlice, type PayloadAction } from '@reduxjs/tool
 import { getApiErrorMessage } from '@services/api/client';
 import { catalogApi } from './services/catalog.service';
 import type { RequestStatus } from '@/types/api';
-import type { Allergen, Category, DietaryTag, Product } from './types';
+import type { Category, Product } from './types';
 
 export interface CatalogFilters {
   search: string;
   categoryId: number | null;
   /** El constructor es una opción del menú, no una experiencia aislada. */
   productMode: 'ALL' | 'CUSTOM' | 'READY';
-  dietaryTags: string[];
-  excludeAllergens: string[];
   /** Se resuelve en el navegador: los favoritos aun no viven en el backend (M12). */
   onlyFavorites: boolean;
 }
@@ -18,8 +16,6 @@ export interface CatalogFilters {
 interface CatalogState {
   products: Product[];
   categories: Category[];
-  tags: DietaryTag[];
-  allergens: Allergen[];
   filters: CatalogFilters;
   status: RequestStatus;
   error: string | null;
@@ -29,16 +25,12 @@ const initialFilters: CatalogFilters = {
   search: '',
   categoryId: null,
   productMode: 'ALL',
-  dietaryTags: [],
-  excludeAllergens: [],
   onlyFavorites: false,
 };
 
 const initialState: CatalogState = {
   products: [],
   categories: [],
-  tags: [],
-  allergens: [],
   filters: initialFilters,
   status: 'idle',
   error: null,
@@ -52,12 +44,10 @@ export const fetchProducts = createAsyncThunk<
 >('catalog/fetchProducts', async ({ branchId, filters }, { rejectWithValue }) => {
   try {
     // Se enumeran los campos porque `onlyFavorites` no viaja al API: se aplica en el cliente.
-    const { search, categoryId, dietaryTags, excludeAllergens } = filters;
+    const { search, categoryId } = filters;
     return await catalogApi.getProducts({
       search,
       categoryId,
-      dietaryTags,
-      excludeAllergens,
       branchId,
     });
   } catch (error) {
@@ -66,17 +56,13 @@ export const fetchProducts = createAsyncThunk<
 });
 
 export const fetchCatalogMeta = createAsyncThunk<
-  { categories: Category[]; tags: DietaryTag[]; allergens: Allergen[] },
+  { categories: Category[] },
   void,
   { rejectValue: string }
 >('catalog/fetchMeta', async (_, { rejectWithValue }) => {
   try {
-    const [categories, tags, allergens] = await Promise.all([
-      catalogApi.getCategories(),
-      catalogApi.getDietaryTags(),
-      catalogApi.getAllergens(),
-    ]);
-    return { categories, tags, allergens };
+    const categories = await catalogApi.getCategories();
+    return { categories };
   } catch (error) {
     return rejectWithValue(getApiErrorMessage(error));
   }
@@ -88,18 +74,6 @@ const catalogSlice = createSlice({
   reducers: {
     setFilters: (state, action: PayloadAction<Partial<CatalogFilters>>) => {
       state.filters = { ...state.filters, ...action.payload };
-    },
-    toggleDietaryTag: (state, action: PayloadAction<string>) => {
-      const code = action.payload;
-      state.filters.dietaryTags = state.filters.dietaryTags.includes(code)
-        ? state.filters.dietaryTags.filter((tag) => tag !== code)
-        : [...state.filters.dietaryTags, code];
-    },
-    toggleExcludedAllergen: (state, action: PayloadAction<string>) => {
-      const code = action.payload;
-      state.filters.excludeAllergens = state.filters.excludeAllergens.includes(code)
-        ? state.filters.excludeAllergens.filter((item) => item !== code)
-        : [...state.filters.excludeAllergens, code];
     },
     toggleOnlyFavorites: (state) => {
       state.filters.onlyFavorites = !state.filters.onlyFavorites;
@@ -124,16 +98,12 @@ const catalogSlice = createSlice({
       })
       .addCase(fetchCatalogMeta.fulfilled, (state, action) => {
         state.categories = action.payload.categories;
-        state.tags = action.payload.tags;
-        state.allergens = action.payload.allergens;
       });
   },
 });
 
 export const {
   setFilters,
-  toggleDietaryTag,
-  toggleExcludedAllergen,
   toggleOnlyFavorites,
   resetFilters,
 } = catalogSlice.actions;

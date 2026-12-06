@@ -11,7 +11,7 @@ const itemSchema = z.object({
     .array(
       z.object({
         optionId: z.coerce.number().int().positive(),
-        quantity: z.coerce.number().int().min(1).max(10).default(1),
+        quantity: z.coerce.number().int().min(1).max(1000).default(1),
       }),
     )
     .max(30)
@@ -90,6 +90,7 @@ const checkoutBody = z
     gift: z.object({ recipientName: z.string().trim().min(2).max(120), recipientPhone: z.string().trim().max(30).optional(), hidePrices: z.boolean().default(true), message: z.string().trim().max(500).optional() }).optional(),
     contactName: z.string().max(120).optional(),
     contactPhone: z.string().max(30).optional(),
+    contactEmail: z.string().trim().email('Ingresa un correo electrónico válido').max(255).optional(),
     whatsappOptIn: z.boolean().optional(),
     // Cocina y reparto se guardan juntos con etiquetas; admite ambos campos de 250 caracteres.
     notes: z.string().max(600).optional(),
@@ -113,6 +114,17 @@ export const placeSchema = z.object({
   body: z.intersection(
     checkoutBody,
     z.object({
+      priceConfirmation: z.object({
+        items: z.array(z.object({
+          productId: z.number().int().positive(), variantId: z.number().int().positive(),
+          quantity: z.number().int().min(1).max(20),
+          unitPrice: z.number().finite().nonnegative(), lineTotal: z.number().finite().nonnegative(),
+        })).min(1).max(30),
+        subtotal: z.number().finite().nonnegative(), deliveryFee: z.number().finite().nonnegative(),
+        discountTotal: z.number().finite().nonnegative(), walletAmount: z.number().finite().nonnegative(),
+        grandTotal: z.number().finite().nonnegative(), amountDueNow: z.number().finite().nonnegative(),
+        paymentPlan: z.enum(['FULL', 'DEPOSIT_BALANCE']),
+      }).optional(),
       /** RN-015: el frontend genera esta clave UNA vez por intento de compra. */
       idempotencyKey: z.string().min(8).max(80),
       termsAccepted: z.literal(true, { errorMap: () => ({ message: 'Acepta los términos y condiciones antes de confirmar el pedido.' }) }),

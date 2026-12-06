@@ -48,6 +48,8 @@ import { cakeCommissionService } from '@modules/cakes/cakeCommission.service';
 import { cancelTicketForOrder } from '@modules/operations/operations.service';
 import { abortForOrder } from '@modules/delivery/delivery.service';
 import {
+  assertStripePaymentResolved,
+  checkoutUrlWithGuestAccess,
   openOrderCheckoutSession,
   paymentsService,
   usableCheckoutUrl,
@@ -56,6 +58,8 @@ import {
 import { directPaymentsService } from '@modules/payments/directPayments.service';
 import { holdsDirectReview, isDirectProvider } from '@modules/payments/directPayments.logic';
 import { customerOrderSummary } from './customerOrderSummary';
+import { loadKitchenProductionFlow } from '@modules/operations/kitchenProductionFlow';
+import { assertOrderAccess, type GuestOrderAccess } from './guestAccess';
 
 /**
  * Estados en los que el pedido ya murio y sus reservas ya se devolvieron.
@@ -117,6 +121,7 @@ export interface RetryPaymentOptions {
   client?: PaymentClient;
   /** Correo del titular de la sesion, para prellenar el checkout alojado. */
   customerEmail?: string | null;
+  guestToken?: string;
 }
 
 export interface RetryPaymentResult {
@@ -252,9 +257,10 @@ const persistDeliveryEta = async (order: Order, transaction: Transaction): Promi
 };
 
 export const ordersService = {
-  async stopWhatsapp(orderNumber: string, userId: number) {
-    const order = await Order.findOne({ where: { orderNumber, userId } });
+  async stopWhatsapp(orderNumber: string, userId: number | null, guestToken?: string) {
+    const order = await Order.findOne({ where: { orderNumber } });
     if (!order) throw ApiError.notFound('Pedido no encontrado');
+    assertOrderAccess(order, { userId, guestToken });
     order.whatsappOptInAt = null;
     await order.save();
   },
@@ -268,12 +274,19 @@ export const ordersService = {
     if (current === next) return order;
 
     const allowed = ORDER_STATUS_FLOW[current] ?? [];
-    if (!allowed.includes(next)) {
+    const productionHandoff = current === ORDER_STATUS.CONFIRMED && next === ORDER_STATUS.READY && context.source === 'KITCHEN';
+    const automaticReadyHandoff = current === ORDER_STATUS.CONFIRMED && next === ORDER_STATUS.READY && context.source === 'KITCHEN_AUTO';
+    if (!allowed.includes(next) && !productionHandoff && !automaticReadyHandoff) {
       throw ApiError.unprocessable(`No se puede pasar de ${current} a ${next}`);
     }
 
     const apply = async (transaction: Transaction) => {
-      if (next === ORDER_STATUS.PREPARING && await CustomerOrderCase.count({ where: { orderId: order.id, kind: ['DESIGN', 'CHANGE'], status: 'AWAITING_CUSTOMER' }, transaction })) throw ApiError.conflict('El diseño final espera la aprobación del cliente.');
+      if (productionHandoff) {
+        const production = await loadKitchenProductionFlow(order.id, transaction);
+        if (!production.productionOnly || !production.productionReady) throw ApiError.conflict('Completa Producción y Calidad antes de marcar el pedido como listo');
+        await cakeProductionService.assertQualityComplete(order.id, transaction);
+      }
+      if ((next === ORDER_STATUS.PREPARING || productionHandoff || automaticReadyHandoff) && await CustomerOrderCase.count({ where: { orderId: order.id, kind: ['DESIGN', 'CHANGE'], status: 'AWAITING_CUSTOMER' }, transaction })) throw ApiError.conflict('El diseño final espera la aprobación del cliente.');
       if (
         (next === ORDER_STATUS.OUT_FOR_DELIVERY || next === ORDER_STATUS.DELIVERED)
         && order.paymentPlan === 'DEPOSIT_BALANCE'
@@ -287,7 +300,7 @@ export const ordersService = {
       order.status = next;
       if (next === ORDER_STATUS.CONFIRMED) order.confirmedAt = new Date();
       // Entra a preparacion: es cuando el ETA del reparto pasa a ser un dato real.
-      if (next === ORDER_STATUS.PREPARING) await persistDeliveryEta(order, transaction);
+      if (next === ORDER_STATUS.PREPARING || productionHandoff || automaticReadyHandoff) await persistDeliveryEta(order, transaction);
       if (next === ORDER_STATUS.DELIVERED) {
         order.deliveredAt = new Date();
         // Pago contra entrega: el efectivo se cobra al entregar.
@@ -301,6 +314,20 @@ export const ordersService = {
         // Un pedido en efectivo que se cancela nunca se cobra: el pago pendiente se anula.
         await settleCashPayment(order.id, PAYMENT_STATUS.FAILED, transaction);
         await rejectPendingMobilePayment(order.id, context.comment ?? 'Pedido cancelado', transaction);
+        await Payment.update({
+          status: PAYMENT_STATUS.FAILED,
+          failedAt: new Date(),
+          failureReason: 'Pedido cancelado',
+          checkoutUrl: null,
+        }, {
+          where: {
+            payableType: PAYABLE_TYPE.ORDER,
+            payableId: order.id,
+            provider: [PAYMENT_PROVIDER.CULQI, PAYMENT_PROVIDER.STRIPE, PAYMENT_PROVIDER.MERCADOPAGO, 'mock'],
+            status: [PAYMENT_STATUS.CREATED, PAYMENT_STATUS.PENDING],
+          },
+          transaction,
+        });
       }
 
       const saveOptions = { transaction, activityCustomerNotification: context.notifyCustomer !== false };
@@ -477,19 +504,24 @@ export const ordersService = {
   },
 
   /** Un cliente solo puede ver SUS pedidos (seccion 7.1). */
-  async getForUser(orderNumber: string, userId: number | null) {
+  async getForUser(orderNumber: string, userId: number | null, guestToken?: string) {
     const order = await Order.findOne({
       where: { orderNumber },
       attributes: { exclude: ['customerContactJson'] },
       include: [
         ...ORDER_INCLUDE,
         DELIVERY_INCLUDE,
+        { model: DeliverySlot, as: 'slot', attributes: ['startsAt', 'endsAt'] },
         { model: OrderStatusHistory, as: 'statusHistory', separate: true, order: [['id', 'ASC']] },
       ],
     });
 
     if (!order) throw ApiError.notFound('Pedido no encontrado');
-    if (order.userId && order.userId !== userId) throw ApiError.forbidden('Este pedido no es tuyo');
+    assertOrderAccess(order, { userId, guestToken });
+    // Se usa el hash solo para la comprobación anterior; nunca sale en la
+    // representación que recibe el navegador.
+    order.setDataValue('guestAccessTokenHash', null);
+    order.setDataValue('guestAccessTokenExpiresAt', null);
 
     const payment = await Payment.findOne({
       where: { payableType: PAYABLE_TYPE.ORDER, payableId: order.id },
@@ -534,14 +566,16 @@ export const ordersService = {
         status: payment.status,
         provider: payment.provider,
         providerReference: payment.providerReference,
-        checkoutUrl: payment.checkoutUrl,
+        checkoutUrl: order.status === ORDER_STATUS.CANCELLED || payment.provider === PAYMENT_PROVIDER.STRIPE
+          ? null
+          : checkoutUrlWithGuestAccess(payment.checkoutUrl, payment.provider, guestToken),
         /**
          * Si el enlace de pago guardado todavia sirve para cobrar. Sin esto la app
          * reabria a ciegas una sesion ya caducada y el cliente se quedaba sin forma
          * de pagar. En false y con el pedido en PENDING_PAYMENT, hay que pedir uno
          * nuevo en POST /orders/:orderNumber/payment/retry.
          */
-        checkoutUrlIsLive: usableCheckoutUrl(payment) !== null,
+        checkoutUrlIsLive: order.status !== ORDER_STATUS.CANCELLED && usableCheckoutUrl(payment) !== null,
         amount: payment.amount,
         currency: payment.currency,
         failureReason: payment.failureReason,
@@ -566,22 +600,30 @@ export const ordersService = {
    */
   async retryPayment(
     orderNumber: string,
-    userId: number,
+    userId: number | null,
     options: RetryPaymentOptions = {},
   ): Promise<RetryPaymentResult> {
     const order = await Order.findOne({ where: { orderNumber } });
     if (!order) throw ApiError.notFound('Pedido no encontrado');
     // Los pedidos de invitado tienen `userId` nulo: tampoco son de nadie que pueda
     // reintentar el cobro desde su cuenta.
-    if (order.userId !== userId) throw ApiError.forbidden('Este pedido no es tuyo');
+    assertOrderAccess(order, { userId, guestToken: options.guestToken });
 
     const currentPayment = await Payment.findOne({
       where: { payableType: PAYABLE_TYPE.ORDER, payableId: order.id }, order: [['id', 'DESC']],
     });
-    if (currentPayment?.provider === PAYMENT_PROVIDER.MERCADOPAGO
+    if ((currentPayment?.provider === PAYMENT_PROVIDER.MERCADOPAGO
+      || currentPayment?.provider === PAYMENT_PROVIDER.STRIPE
+      || currentPayment?.provider === PAYMENT_PROVIDER.CULQI)
       && currentPayment.status === PAYMENT_STATUS.PENDING) {
       const outcome = await paymentsService.reconcilePayment(currentPayment);
-      if (outcome?.eventType === 'order.processing' || outcome?.eventType === 'order.action_required') {
+      if (outcome?.kind === 'PAID') {
+        // La pasarela ya confirmo el cobro aunque el webhook llegara tarde.
+        // No abras otra Checkout Session: eso podria cobrar dos veces.
+        throw ApiError.conflict('Este pedido ya fue pagado. Actualiza la pagina para ver la confirmacion.');
+      }
+      if (currentPayment.provider === PAYMENT_PROVIDER.MERCADOPAGO
+        && (outcome?.eventType === 'order.processing' || outcome?.eventType === 'order.action_required')) {
         throw ApiError.conflict('Mercado Pago sigue procesando tu pago. Espera la confirmacion antes de reintentar.');
       }
     }
@@ -613,6 +655,7 @@ export const ordersService = {
       });
 
       if (latest) {
+        assertStripePaymentResolved(latest);
         // Yape y Plin no tienen pasarela que reabrir: el pedido espera a que Caja
         // contraste el codigo de operacion contra el movimiento real. Abrir aqui un
         // cobro con tarjeta cobraria dos veces el mismo pedido.
@@ -628,7 +671,7 @@ export const ordersService = {
         // boton no pueden dejar dos cobros vivos del mismo pedido.
         const liveUrl = usableCheckoutUrl(latest);
         if (liveUrl) {
-          return { payment: latest, checkoutUrl: liveUrl, opened: false as const };
+          return { payment: latest, checkoutUrl: checkoutUrlWithGuestAccess(liveUrl, latest.provider, options.guestToken), opened: false as const };
         }
 
         // Otra peticion esta abriendo la sesion en este momento (cobro creado, aun
@@ -694,6 +737,7 @@ export const ordersService = {
     const checkoutUrl = await openOrderCheckoutSession(order, reserved.payment, {
       client: options.client,
       customerEmail: options.customerEmail,
+      guestAccessToken: options.guestToken,
     });
 
     return { order, payment: reserved.payment, checkoutUrl, reused: false };
@@ -708,10 +752,10 @@ export const ordersService = {
    * veces. Y se cierran ticket y reparto, que quedaban vivos: la cocina seguia
    * cocinando un pedido muerto y al avanzarlo reventaba con 422.
    */
-  async cancelByCustomer(orderNumber: string, userId: number, reason: string) {
+  async cancelByCustomer(orderNumber: string, userId: number | null, reason: string, guestToken?: string) {
     const order = await Order.findOne({ where: { orderNumber } });
     if (!order) throw ApiError.notFound('Pedido no encontrado');
-    if (order.userId !== userId) throw ApiError.forbidden('Este pedido no es tuyo');
+    assertOrderAccess(order, { userId, guestToken });
 
     const cancellable: OrderStatus[] = [ORDER_STATUS.PENDING_PAYMENT, ORDER_STATUS.CONFIRMED];
     const notCancellable = ApiError.unprocessable(
@@ -757,6 +801,40 @@ export const ordersService = {
     });
 
     return cancelled;
+  },
+
+  /**
+   * Oculta del historial del cliente un pedido ya cancelado.
+   * Es un borrado lógico: pagos, devoluciones y trazabilidad permanecen para
+   * que el negocio conserve su auditoría.
+   */
+  async removeCancelledByCustomer(orderNumber: string, userId: number) {
+    const order = await Order.findOne({ where: { orderNumber } });
+    if (!order) throw ApiError.notFound('Pedido no encontrado');
+    if (order.userId !== userId) throw ApiError.forbidden('Este pedido no es tuyo');
+    if (order.status !== ORDER_STATUS.CANCELLED && order.status !== ORDER_STATUS.REFUNDED) {
+      throw ApiError.conflict('Solo puedes eliminar pedidos cancelados del historial');
+    }
+
+    await order.destroy();
+    return order;
+  },
+
+  /**
+   * Oculta de una vez todos los pedidos cancelados o reembolsados del cliente.
+   * El borrado solo afecta la vista del cliente; la base conserva pagos,
+   * devoluciones y trazabilidad mediante las relaciones de auditoría.
+   */
+  async removeCancelledHistoryByCustomer(userId: number): Promise<number> {
+    return sequelize.transaction(async (transaction) => {
+      const orders = await Order.findAll({
+        where: { userId, status: RELEASED_STATUSES },
+        attributes: ['id'],
+        transaction,
+      });
+      for (const order of orders) await order.destroy({ transaction });
+      return orders.length;
+    });
   },
 };
 

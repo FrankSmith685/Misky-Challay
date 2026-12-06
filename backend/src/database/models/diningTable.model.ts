@@ -37,12 +37,12 @@ DiningTable.init(
     // una columna UUID NOT NULL agregada a mesas antiguas y el índice UNIQUE
     // falla antes de que podamos asignar tokens. El bootstrap completa los
     // valores antes y después del sync; la migración 0018 lo deja NOT NULL.
-    qrToken: { type: DataTypes.UUID, allowNull: true, defaultValue: DataTypes.UUIDV4 },
+    qrToken: { type: DataTypes.UUID, allowNull: false, defaultValue: DataTypes.UUIDV4 },
     qrEnabled: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
     sortOrder: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     isActive: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
-    createdAt: DataTypes.DATE,
-    updatedAt: DataTypes.DATE,
+    createdAt: { type: DataTypes.DATE, allowNull: false },
+    updatedAt: { type: DataTypes.DATE, allowNull: false },
   },
   {
     sequelize,

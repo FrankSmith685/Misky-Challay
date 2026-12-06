@@ -84,6 +84,8 @@ export const PAYMENT_PROVIDER = {
   STRIPE: 'stripe',
   MERCADOPAGO: 'mercadopago',
   MERCADOPAGO_SUBSCRIPTION: 'mercadopago_subscription',
+  CULQI_SUBSCRIPTION: 'culqi_subscription',
+  CULQI: 'culqi',
   WALLET: 'wallet',
   CASH: 'cash',
   POS: 'pos',
@@ -180,7 +182,6 @@ export const PERMISSIONS = {
   CATALOG_AVAILABILITY_WRITE: 'catalog.availability.write',
   CATALOG_CUSTOMIZATION_WRITE: 'catalog.customization.write',
 
-  ALLERGEN_WRITE: 'allergen.write',
   DIETARY_TAG_WRITE: 'dietary_tag.write',
 
   // --- Cobertura y sucursales ---
@@ -276,7 +277,7 @@ export const PERMISSION_CATALOG: Array<{
       { code: PERMISSIONS.CATALOG_CATEGORY_WRITE, label: 'Gestionar categorias' },
       { code: PERMISSIONS.CATALOG_AVAILABILITY_WRITE, label: 'Marcar disponibilidad por sucursal' },
       { code: PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE, label: 'Editar el constructor de tortas' },
-      { code: PERMISSIONS.ALLERGEN_WRITE, label: 'Gestionar alérgenos' },
+
       { code: PERMISSIONS.DIETARY_TAG_WRITE, label: 'Gestionar etiquetas dietarias' },
     ],
   },

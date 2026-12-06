@@ -64,7 +64,10 @@ Branch.init(
     modelName: 'Branch',
     tableName: 'branches',
     paranoid: true,
-    indexes: [{ name: 'uq_branches_slug', unique: true, fields: ['slug'] }],
+    indexes: [
+      { name: 'uq_branches_slug', unique: true, fields: ['slug'] },
+      { name: 'idx_branches_governance', fields: ['is_active', 'version'] },
+    ],
   },
 );
 

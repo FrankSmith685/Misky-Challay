@@ -1,3 +1,6 @@
+import type { ProductProfile, Presentation } from './productProfiles';
+import type { CustomerDetails } from './customerDetails';
+import type { SaleFormat } from './salePresentation';
 import type { PreparationMode, ProductFamily } from './pastry';
 
 export interface Category {
@@ -10,20 +13,6 @@ export interface Category {
   imageUrl: string | null;
 }
 
-export interface DietaryTag {
-  id: number;
-  code: string;
-  name: string;
-  color: string | null;
-}
-
-export interface Allergen {
-  id: number;
-  code: string;
-  name: string;
-  warning: string | null;
-}
-
 /** Item del listado del menu. */
 export interface Product {
   id: number;
@@ -31,7 +20,11 @@ export interface Product {
   slug: string;
   description: string | null;
   type: 'FIXED' | 'CUSTOMIZABLE';
+  catalogOptionsManaged?: boolean;
   family?: ProductFamily;
+  productProfile?: ProductProfile | null;
+  linkedProductId?: number | null;
+  categorySlug?: string | null;
   preparationMode?: PreparationMode;
   minLeadHours?: number;
   categoryId: number;
@@ -43,8 +36,6 @@ export interface Product {
   defaultVariantId: number | null;
   defaultVariantName: string | null;
   defaultVariantPrice: number;
-  dietaryTags: string[];
-  allergens: string[];
   isAvailable: boolean;
   cakeSaleMode: 'STANDARD' | 'SEMI_CUSTOM' | 'ADVANCED';
   salesCount?: number;
@@ -57,17 +48,25 @@ export interface ProductVariant {
   basePrice: number;
   servingSize: number | null;
   servingUnit: string | null;
+  saleFormat?: SaleFormat | null;
+  presentationJson?: Presentation | null;
   isDefault: boolean;
 }
 
 /** Ficha completa del producto. */
 export interface ProductDetail {
+  customerDetailsJson?: CustomerDetails | null;
+  relatedProduct?: { id: number; name: string; slug: string; family: ProductFamily } | null;
   id: number;
   name: string;
   slug: string;
   description: string | null;
   type: 'FIXED' | 'CUSTOMIZABLE';
+  catalogOptionsManaged?: boolean;
   family?: ProductFamily;
+  productProfile?: ProductProfile | null;
+  linkedProductId?: number | null;
+  categorySlug?: string | null;
   preparationMode?: PreparationMode;
   minLeadHours?: number;
   categoryId: number;
@@ -77,6 +76,4 @@ export interface ProductDetail {
   isAvailable: boolean;
   cakeSaleMode: 'STANDARD' | 'SEMI_CUSTOM' | 'ADVANCED';
   variants: ProductVariant[];
-  dietaryTags: Array<{ code: string; name: string }>;
-  allergens: Array<{ code: string; name: string; warning: string | null }>;
 }

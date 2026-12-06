@@ -10,7 +10,7 @@ import { listProductsSchema, productSlugSchema } from './catalog.validation';
 const router = Router();
 
 router.get('/categories', catalogController.categories);
-router.get('/allergens', catalogController.allergens);
+
 router.get('/dietary-tags', catalogController.dietaryTags);
 router.get('/products', validate(listProductsSchema), catalogController.products);
 router.get('/products/:slug', validate(productSlugSchema), catalogController.product);

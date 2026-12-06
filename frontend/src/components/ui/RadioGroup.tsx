@@ -37,6 +37,7 @@ export const RadioGroup = ({
     {label && <FormLabel component="legend">{label}</FormLabel>}
     <MuiRadioGroup
       name={name}
+      aria-label={label ?? name}
       value={value}
       row={row}
       onChange={(_, nextValue) => onChange(nextValue)}

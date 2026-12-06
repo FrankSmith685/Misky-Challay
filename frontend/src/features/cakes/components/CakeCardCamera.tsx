@@ -56,10 +56,10 @@ export const CakeCardCamera = ({ input, onClose }: { input: CakeArInput; onClose
     </div>
     {found && <div className="absolute inset-x-4 top-24 mx-auto flex max-w-lg items-center justify-center gap-2 rounded-2xl border border-white/15 bg-ink/85 p-2 shadow-xl backdrop-blur">
       <button type="button" onClick={() => send('scale', -0.1)} className="grid size-11 place-items-center rounded-xl bg-white/10" aria-label="Alejar torta"><ChevronDown className="size-5" /></button>
-      <span className="min-w-24 text-center text-[11px] font-semibold">Ajusta tu torta</span>
+      <span className="min-w-24 text-center text-label font-semibold">Ajusta tu torta</span>
       <button type="button" onClick={() => send('scale', 0.1)} className="grid size-11 place-items-center rounded-xl bg-white/10" aria-label="Acercar torta"><ChevronUp className="size-5" /></button>
       <button type="button" onClick={() => send('rotate', -15)} className="grid size-11 place-items-center rounded-xl bg-white/10" aria-label="Girar torta"><RotateCcw className="size-4" /></button>
-      <button type="button" onClick={() => send('reset')} className="rounded-xl bg-white px-3 py-2.5 text-[11px] font-bold text-ink">Restablecer</button>
+      <button type="button" onClick={() => send('reset')} className="rounded-xl bg-white px-3 py-2.5 text-label font-bold text-ink">Restablecer</button>
     </div>}
     <div role={status === 'error' ? 'alert' : 'status'} aria-live="polite" className="absolute inset-x-4 bottom-6 mx-auto max-w-lg rounded-card bg-ink/90 p-4 text-center text-sm">
       {status === 'error' ? <><p>{error}</p><button type="button" onClick={retry} className="mt-3 min-h-10 rounded-field bg-white px-4 font-semibold text-ink">Reintentar cámara</button><button type="button" onClick={onClose} className="mt-3 min-h-10 rounded-field border border-white/25 px-4 font-semibold text-white">Volver a la experiencia</button></> : <><ScanLine className="mx-auto mb-2 size-5" /><p>{status === 'loading' ? 'Preparando la cámara y el modelo…' : status === 'found' ? 'Tarjeta reconocida. Muévete suavemente para ver los lados.' : status === 'lost' ? 'Vuelve a enfocar toda la fotografía de la tarjeta.' : 'Buscando la fotografía. Acércate y evita los reflejos.'}</p></>}

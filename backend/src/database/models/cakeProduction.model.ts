@@ -23,17 +23,19 @@ export interface CakeDesignBrief {
 export type CakeOffsets = Partial<Record<CakeStation, number>>;
 export interface CakeSizeGuide {
   variantId: number;
-  diameterCm: number;
+  diameterCm: number | null;
   minServings: number;
   maxServings: number;
 }
 export interface CakeCustomServings {
   enabled: boolean;
+  /** Ofrece una solicitud a medida sin asignar un precio automático. */
+  quoteEnabled?: boolean;
   baseVariantId: number | null;
   minServings: number;
   maxServings: number;
   pricePerExtraServing: number;
-  /** Public size labels. maxServings matches the recipe's servingSize. */
+  /** Public size ranges. servingSize remains the recipe and price reference. */
   sizeGuides?: CakeSizeGuide[];
 }
 
@@ -44,6 +46,7 @@ export class CakeProductProfile extends Model<InferAttributes<CakeProductProfile
   declare baseEffortJson: CakeEffort;
   declare stationOffsetsJson: CakeOffsets;
   declare customServingsJson: CreationOptional<CakeCustomServings>;
+  declare enabledStationsJson: CreationOptional<CakeStation[] | null>;
   declare isActive: CreationOptional<boolean>;
   declare createdAt: CreationOptional<Date>;
   declare updatedAt: CreationOptional<Date>;
@@ -54,9 +57,10 @@ CakeProductProfile.init({
   minLeadHours: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false },
   baseEffortJson: { type: DataTypes.JSON, allowNull: false },
   stationOffsetsJson: { type: DataTypes.JSON, allowNull: false },
+  enabledStationsJson: { type: DataTypes.JSON, allowNull: true },
   customServingsJson: { type: DataTypes.JSON, allowNull: false, defaultValue: { enabled: false, baseVariantId: null, minServings: 21, maxServings: 60, pricePerExtraServing: 0 } },
   isActive: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
-  createdAt: DataTypes.DATE, updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false }, updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'CakeProductProfile', tableName: 'cake_product_profiles' });
 
 export class CakeStationCapacity extends Model<InferAttributes<CakeStationCapacity>, InferCreationAttributes<CakeStationCapacity>> {
@@ -78,7 +82,7 @@ CakeStationCapacity.init({
   capacityMinutes: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false },
   reservedMinutes: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false, defaultValue: 0 },
   confirmedMinutes: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false, defaultValue: 0 },
-  createdAt: DataTypes.DATE, updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false }, updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'CakeStationCapacity', tableName: 'cake_station_capacities', indexes: [
   { name: 'uq_cake_capacity', unique: true, fields: ['branch_id', 'work_date', 'station'] },
 ] });
@@ -98,10 +102,10 @@ CakeCapacityReservation.init({
   capacityId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false },
   minutes: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false },
   status: { type: DataTypes.ENUM('HELD', 'CONFIRMED', 'RELEASED'), allowNull: false },
-  createdAt: DataTypes.DATE, updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false }, updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'CakeCapacityReservation', tableName: 'cake_capacity_reservations', indexes: [
-  { name: 'uq_cake_reservation', unique: true, fields: ['order_id', 'capacity_id'] },
-] });
+      { name: 'uq_cake_reservation', unique: true, fields: ['order_id', 'capacity_id'] },
+    ] });
 
 export class CakeProductionTask extends Model<InferAttributes<CakeProductionTask>, InferCreationAttributes<CakeProductionTask>> {
   declare id: CreationOptional<number>;
@@ -150,11 +154,11 @@ CakeProductionTask.init({
   evidenceBytes: { type: DataTypes.BLOB('long'), allowNull: true },
   startedAt: { type: DataTypes.DATE, allowNull: true },
   completedAt: { type: DataTypes.DATE, allowNull: true },
-  createdAt: DataTypes.DATE, updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false }, updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'CakeProductionTask', tableName: 'cake_production_tasks', indexes: [
-  { name: 'uq_cake_task_order_station_date', unique: true, fields: ['order_id', 'station', 'work_date'] },
-  { name: 'idx_cake_tasks_board', fields: ['branch_id', 'work_date', 'status'] },
-] });
+      { name: 'uq_cake_task_order_station_date', unique: true, fields: ['order_id', 'station', 'work_date'] },
+      { name: 'idx_cake_tasks_board', fields: ['branch_id', 'work_date', 'status'] },
+    ] });
 
 export class CakeDesignRequest extends Model<InferAttributes<CakeDesignRequest>, InferCreationAttributes<CakeDesignRequest>> {
   declare id: CreationOptional<number>;
@@ -191,10 +195,10 @@ CakeDesignRequest.init({
   referenceBytes: { type: DataTypes.BLOB('long'), allowNull: true },
   whatsappOptInAt: { type: DataTypes.DATE, allowNull: true },
   status: { type: DataTypes.ENUM('SUBMITTED', 'QUOTED', 'ACCEPTED', 'REJECTED'), allowNull: false, defaultValue: 'SUBMITTED' },
-  createdAt: DataTypes.DATE, updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false }, updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'CakeDesignRequest', tableName: 'cake_design_requests', indexes: [
-  { name: 'idx_cake_design_user', fields: ['user_id', 'created_at'] },
-] });
+      { name: 'idx_cake_design_user', fields: ['user_id', 'created_at'] },
+    ] });
 
 export class CakeDesignReference extends Model<InferAttributes<CakeDesignReference>, InferCreationAttributes<CakeDesignReference>> {
   declare id: CreationOptional<number>;
@@ -212,7 +216,7 @@ CakeDesignReference.init({
   sortOrder: { type: DataTypes.TINYINT.UNSIGNED, allowNull: false },
   mime: { type: DataTypes.STRING(30), allowNull: false },
   bytes: { type: DataTypes.BLOB('long'), allowNull: false },
-  createdAt: DataTypes.DATE, updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false }, updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'CakeDesignReference', tableName: 'cake_design_references', indexes: [
   { name: 'idx_cake_design_reference_request', fields: ['request_id', 'sort_order'] },
 ] });
@@ -254,7 +258,7 @@ CakeDesignQuote.init({
   createdBy: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false },
   acceptedAt: { type: DataTypes.DATE, allowNull: true },
   orderId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true },
-  createdAt: DataTypes.DATE, updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false }, updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'CakeDesignQuote', tableName: 'cake_design_quotes', indexes: [
-  { name: 'uq_cake_quote_version', unique: true, fields: ['request_id', 'version'] },
-] });
+      { name: 'uq_cake_quote_version', unique: true, fields: ['request_id', 'version'] },
+    ] });

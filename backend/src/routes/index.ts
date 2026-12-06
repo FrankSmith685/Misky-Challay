@@ -27,6 +27,7 @@ import mediaRoutes from '@modules/media/media.routes';
 import complaintsRoutes from '@modules/complaints/complaints.routes';
 import settingsRoutes from '@modules/settings/settings.routes';
 import cakesRoutes from '@modules/cakes/cakes.routes';
+import platformBillingRoutes from '@modules/cakes/platformBilling.routes';
 import cakeThemesRoutes from '@modules/cakes/cakeThemes.routes';
 import cakePreviewShareRoutes from '@modules/cakes/cakePreviewShare.routes';
 
@@ -90,6 +91,7 @@ router.use('/checkout', checkoutRoutes);
 router.use('/orders', ordersRoutes);
 router.use('/customer', customerJourneyRoutes);
 router.use('/payments', paymentsRoutes);
+router.use('/platform-billing', platformBillingRoutes);
 router.use('/operations', operationsRoutes);
 router.use('/delivery', deliveryRoutes);
 router.use('/engagement', engagementRoutes);

@@ -1,16 +1,17 @@
 import { Router, type Request, type Response } from 'express';
-import { User } from '@database/models';
+import { AuditLog, User } from '@database/models';
 import { staffAudienceService } from '@modules/notifications/staffAudience.service';
-import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { cakeVisualDesignSchema } from './cakeVisualDesign';
 import { cakeOrderImagesService } from './cakeOrderImages.service';
+import { readyStockConnectionService } from '@modules/admin/readyStockConnection.service';
 import { Op } from 'sequelize';
-import { Allergen, CakeProductProfile, CakeStationCapacity, Category, CustomizationGroup, CustomizationOption, InventoryItem, Product, ProductDietaryTag, ProductCustomizationGroup, ProductVariant, Recipe, RecipeItem, Order, OrderItem, OrderItemCustomization, CakeProductionTask, sequelize } from '@database/models';
+import { CakeProductProfile, CakeStationCapacity, Category, CustomizationGroup, CustomizationOption, InventoryItem, Product, ProductDietaryTag, ProductCustomizationGroup, ProductVariant, Recipe, RecipeItem, Order, OrderItem, OrderItemCustomization, CakeProductionTask, sequelize } from '@database/models';
 import { PRODUCT_STATUS } from '@database/models/product.model';
 import { CAKE_STATIONS } from '@database/models/cakeProduction.model';
 import { PERMISSIONS } from '@config/constants';
-import { authenticate } from '@middlewares/auth.middleware';
+import { authenticate, optionalAuth } from '@middlewares/auth.middleware';
+import { guestTokenFromRequest } from '@modules/orders/guestAccess';
 import { requireAnyPermission, requirePermissions } from '@middlewares/rbac.middleware';
 import { validate } from '@middlewares/validate.middleware';
 import { ApiError } from '@shared/errors/ApiError';
@@ -18,23 +19,22 @@ import { asyncHandler } from '@shared/utils/asyncHandler';
 import { ok, created } from '@shared/http/ApiResponse';
 import { assertBranchScope, resolveBranchId } from '@shared/utils/scope';
 import { audit } from '@shared/utils/audit';
-import { cakeProductionService, dayInLima } from './cakeProduction.service';
+import { cakeLeadHoursForEffort, cakeProductionService, dayInLima, DEFAULT_CAPACITY } from './cakeProduction.service';
 import { cakeDesignService } from './cakeDesign.service';
 import { cakeCategoryService } from './cakeCategory.service';
-import { validateCakeSizeGuides } from './cakeSizeGuides';
-import { refreshCakeAllergens } from '@modules/catalog/cakeAllergens.service';
+import { standardMaxServings, validateCakeSizeGuides } from './cakeSizeGuides';
+
 import { fluxImageService } from '@modules/media/fluxImage.service';
 import cakeReconstructionRoutes from './cakeReconstruction.routes';
-import { env } from '@config/env';
 import { cakeVisualPreviewSchema, cakeVisualPreviewService } from './cakeVisualPreview';
+import { consumeCakeVisualPreviewAttempt, getCakeVisualPreviewQuota } from './cakeVisualPreviewQuota';
 
 const router = Router();
 router.use('/reconstructions', cakeReconstructionRoutes);
 const id = z.coerce.number().int().positive();
-const selection = z.object({ optionId: id, quantity: z.coerce.number().int().min(1).max(10) });
+const selection = z.object({ optionId: id, quantity: z.coerce.number().int().min(1).max(1000) });
 const effort = z.record(z.enum(CAKE_STATIONS), z.coerce.number().int().min(0).max(1440));
 const date = z.coerce.date();
-const previewLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: env.CAKE_PREVIEW_MAX_PER_HOUR, standardHeaders: 'draft-7', legacyHeaders: false, message: { success: false, message: 'Alcanzaste el límite temporal de imágenes con IA. La vista ilustrativa sigue actualizándose con tus elecciones.', code: 'TOO_MANY_REQUESTS' } });
 const newCakeGroup = z.object({
   name: z.string().trim().min(2).max(80),
   selectionType: z.enum(['SINGLE', 'MULTIPLE']),
@@ -44,9 +44,9 @@ const newCakeGroup = z.object({
     priceDelta: z.coerce.number().min(0).max(100000),
     inventoryItemId: id.nullable(),
     consumptionQuantity: z.coerce.number().min(0).max(100000),
-  }).refine((option) => option.inventoryItemId === null || option.consumptionQuantity > 0, 'Indica cuánto insumo consume la opción')).min(1).max(20),
-}).refine((group) => group.maxSelection <= group.options.length, 'El máximo no puede superar las opciones')
-  .refine((group) => group.selectionType !== 'SINGLE' || group.maxSelection === 1, 'Elige una sola opción para este grupo')
+  }).refine((option) => option.inventoryItemId === null || option.consumptionQuantity > 0, 'Indica cuÃ¡nto insumo consume la opciÃ³n')).min(1).max(20),
+}).refine((group) => group.maxSelection <= group.options.length, 'El mÃ¡ximo no puede superar las opciones')
+  .refine((group) => group.selectionType !== 'SINGLE' || group.maxSelection === 1, 'Elige una sola opciÃ³n para este grupo')
   .refine((group) => new Set(group.options.map((option) => option.name.toLocaleLowerCase('es-PE'))).size === group.options.length, 'No repitas opciones dentro del grupo');
 
 router.get('/products/:productId/profile', validate(z.object({ params: z.object({ productId: id }) })), asyncHandler(async (req: Request, res: Response) => {
@@ -62,33 +62,39 @@ router.post('/availability', validate(z.object({ body: z.object({
   return ok(res, await cakeProductionService.availability(req.body.branchId, req.body.items, new Date(req.body.deliveryAt)));
 }));
 
-router.get('/visual-preview/capabilities', asyncHandler(async (_req: Request, res: Response) => {
+router.get('/visual-preview/capabilities', authenticate, asyncHandler(async (req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'private, no-store');
-  return ok(res, { enabled: fluxImageService.isConfigured(), maxPerHour: env.CAKE_PREVIEW_MAX_PER_HOUR });
+  const enabled = fluxImageService.isConfigured();
+  return ok(res, { enabled, quota: enabled ? await getCakeVisualPreviewQuota(req.user!.sub) : null });
 }));
 
-router.post('/visual-preview', validate(z.object({ body: cakeVisualPreviewSchema })), previewLimiter, asyncHandler(async (req: Request, res: Response) => {
+router.post('/visual-preview', authenticate, validate(z.object({ body: cakeVisualPreviewSchema })), asyncHandler(async (req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'private, no-store');
-  return ok(res, await cakeVisualPreviewService.generate(req.body));
+  if (!fluxImageService.isConfigured()) {
+    throw new ApiError(503, 'La vista con IA no está configurada en este momento', 'IMAGE_GENERATION_NOT_CONFIGURED');
+  }
+  const quota = await consumeCakeVisualPreviewAttempt(req.user!.sub);
+  const image = await cakeVisualPreviewService.generate(req.body, req.query.regenerate === '1');
+  return ok(res, { ...image, quota });
 }));
 
-router.use(authenticate);
-
-router.get('/orders/:orderNumber/items/:itemId/reference', validate(z.object({ params: z.object({ orderNumber: z.string().max(40), itemId: id }) })), asyncHandler(async (req: Request, res: Response) => {
-  const reference = await cakeOrderImagesService.read(req.params.orderNumber, Number(req.params.itemId), req.user!);
+router.get('/orders/:orderNumber/items/:itemId/reference', optionalAuth, validate(z.object({ params: z.object({ orderNumber: z.string().max(40), itemId: id }) })), asyncHandler(async (req: Request, res: Response) => {
+  const reference = await cakeOrderImagesService.read(req.params.orderNumber, Number(req.params.itemId), req.user, undefined, guestTokenFromRequest(req));
   res.setHeader('Content-Type', reference.mime);
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   return res.send(reference.bytes);
 }));
 
-router.get('/orders/:orderNumber/items/:itemId/images/:imageId', validate(z.object({ params: z.object({ orderNumber: z.string().max(40), itemId: id, imageId: id }) })), asyncHandler(async (req: Request, res: Response) => {
-  const image = await cakeOrderImagesService.read(req.params.orderNumber, Number(req.params.itemId), req.user!, Number(req.params.imageId));
+router.get('/orders/:orderNumber/items/:itemId/images/:imageId', optionalAuth, validate(z.object({ params: z.object({ orderNumber: z.string().max(40), itemId: id, imageId: id }) })), asyncHandler(async (req: Request, res: Response) => {
+  const image = await cakeOrderImagesService.read(req.params.orderNumber, Number(req.params.itemId), req.user, Number(req.params.imageId), guestTokenFromRequest(req));
   res.setHeader('Content-Type', image.mime);
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   return res.send(image.bytes);
 }));
+
+router.use(authenticate);
 
 router.get('/products/:productId/custom-servings', requirePermissions(PERMISSIONS.CATALOG_PRODUCT_WRITE), validate(z.object({ params: z.object({ productId: id }) })), asyncHandler(async (req: Request, res: Response) => {
   const profile = await CakeProductProfile.findByPk(Number(req.params.productId));
@@ -109,8 +115,8 @@ router.get('/available-groups', requirePermissions(PERMISSIONS.CATALOG_CUSTOMIZA
 }));
 
 router.get('/creation-setup', requirePermissions(PERMISSIONS.CATALOG_PRODUCT_WRITE, PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE), asyncHandler(async (_req: Request, res: Response) => {
-  const [categories, allergenOptionCount] = await Promise.all([cakeCategoryService.listActive(), Allergen.count()]);
-  return ok(res, { categories, allergenOptionCount });
+  const categories = await cakeCategoryService.listActive();
+  return ok(res, { categories });
 }));
 
 /** Alta completa en borrador: producto, presentacion, perfil y receta en una transaccion. */
@@ -134,9 +140,9 @@ router.post('/configuration', requirePermissions(PERMISSIONS.CATALOG_PRODUCT_WRI
   const input = req.body;
   const category = await cakeCategoryService.requireActive(input.categoryId);
   const slug = input.name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 110);
-  // La tienda tiene un único configurador de tortas personalizables. Antes de
-  // crear otro producto, comprueba también los perfiles ya configurados: el
-  // nombre puede cambiar, por lo que la validación por slug no es suficiente.
+  // La tienda tiene un Ãºnico configurador de tortas personalizables. Antes de
+  // crear otro producto, comprueba tambiÃ©n los perfiles ya configurados: el
+  // nombre puede cambiar, por lo que la validaciÃ³n por slug no es suficiente.
   if (input.saleMode === 'SEMI_CUSTOM' || input.saleMode === 'ADVANCED') {
     const existingCustomProfile = await CakeProductProfile.findOne({
       where: { saleMode: { [Op.in]: ['SEMI_CUSTOM', 'ADVANCED'] } },
@@ -147,7 +153,7 @@ router.post('/configuration', requirePermissions(PERMISSIONS.CATALOG_PRODUCT_WRI
         attributes: ['id', 'name', 'status'],
       });
       if (existingCustomProduct) {
-        throw ApiError.conflict(`Ya existe la torta personalizable «${existingCustomProduct.name}». Edita ese producto desde Producción de tortas o Catálogo antes de crear otro.`);
+        throw ApiError.conflict(`Ya existe la torta personalizable Â«${existingCustomProduct.name}Â». Edita ese producto desde ProducciÃ³n de tortas o CatÃ¡logo antes de crear otro.`);
       }
     }
   }
@@ -160,7 +166,7 @@ router.post('/configuration', requirePermissions(PERMISSIONS.CATALOG_PRODUCT_WRI
   if (await InventoryItem.count({ where: { id: { [Op.in]: inventoryIds }, isActive: true } }) !== inventoryIds.length) throw ApiError.unprocessable('Selecciona insumos activos');
   if (input.groupIds.length && await CustomizationGroup.count({ where: { id: { [Op.in]: input.groupIds }, isActive: true } }) !== input.groupIds.length) throw ApiError.unprocessable('Selecciona grupos activos');
   for (const groupId of input.groupIds) {
-    if (!await CustomizationOption.count({ where: { groupId, status: 'ACTIVE' } })) throw ApiError.unprocessable('Cada grupo existente necesita al menos una opción activa');
+    if (!await CustomizationOption.count({ where: { groupId, status: 'ACTIVE' } })) throw ApiError.unprocessable('Cada grupo existente necesita al menos una opciÃ³n activa');
   }
   const result = await sequelize.transaction(async (transaction) => {
     let product: Product;
@@ -183,7 +189,6 @@ router.post('/configuration', requirePermissions(PERMISSIONS.CATALOG_PRODUCT_WRI
         product.imageUrl = input.imageUrl;
         product.imageAlt = input.imageUrl ? input.imageAlt ?? input.name : null;
       }
-      product.allergensReviewedAt = null;
       await product.save({ transaction });
       variant = variants[0];
       variant.name = input.variantName;
@@ -214,7 +219,7 @@ router.post('/configuration', requirePermissions(PERMISSIONS.CATALOG_PRODUCT_WRI
     }
     const recipe = await Recipe.create({ productId: product.id, variantId: variant.id, yieldQuantity: input.yieldQuantity, isActive: true }, { transaction });
     await RecipeItem.bulkCreate(input.items.map((line: { inventoryItemId: number; quantity: number; wastePercent: number }) => ({ recipeId: recipe.id, ...line })), { transaction });
-    await refreshCakeAllergens(product.id, transaction);
+
     return { productId: product.id, variantId: variant.id, status: product.status, converted: Boolean(input.existingProductId) };
   });
   return created(res, result, input.existingProductId ? 'Perfil y receta conectados; clasifica los insumos antes de publicar' : 'Torta creada como borrador; revisa opciones e insumos antes de publicar');
@@ -225,7 +230,7 @@ router.get('/configuration', requireAnyPermission(PERMISSIONS.CATALOG_CUSTOMIZAT
   const ids = profiles.map((entry) => entry.productId);
   const products = await Product.findAll({
     where: { id: { [Op.in]: ids } },
-    attributes: ['id', 'name', 'slug', 'status', 'family', 'preparationMode', 'allergensReviewedAt'],
+    attributes: ['id', 'name', 'slug', 'status', 'family', 'productProfile', 'preparationMode'],
     include: [{ model: Category, as: 'category', attributes: ['name'], required: false }],
   });
   const variants = await ProductVariant.findAll({ where: { productId: { [Op.in]: ids } }, attributes: ['id', 'productId', 'name', 'productionMinutesJson', 'basePrice', 'isActive', 'servingSize', 'servingUnit'] });
@@ -239,23 +244,25 @@ router.get('/configuration', requireAnyPermission(PERMISSIONS.CATALOG_CUSTOMIZAT
   })));
 }));
 
-router.get('/recipes', requireAnyPermission(PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE, PERMISSIONS.KITCHEN_READ), asyncHandler(async (_req: Request, res: Response) => {
-  const profiles = await CakeProductProfile.findAll({ where: { isActive: true }, attributes: ['productId'] });
+router.get('/recipes', requireAnyPermission(PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE, PERMISSIONS.KITCHEN_READ), validate(z.object({ query: z.object({ productId: id.optional() }) })), asyncHandler(async (req: Request, res: Response) => {
+  // La ficha permite completar la receta antes de habilitar la preparaciÃ³n.
+  // La consulta general conserva su selecciÃ³n de perfiles activos.
+  const profiles = await CakeProductProfile.findAll({ where: req.query.productId ? { productId: Number(req.query.productId) } : { isActive: true }, attributes: ['productId'] });
   const productIds = profiles.map((entry) => entry.productId);
   const products = await Product.findAll({ where: { id: { [Op.in]: productIds } }, attributes: ['id', 'name', 'family', 'preparationMode'] });
-  // También se editan recetas de presentaciones inactivas: una torta publicada
-  // crea las nuevas inactivas hasta que su receta esté completa.
-  const variants = await ProductVariant.findAll({ where: { productId: { [Op.in]: productIds } }, attributes: ['id', 'productId', 'name', 'basePrice', 'servingSize', 'servingUnit', 'isActive'], order: [['productId', 'ASC'], ['sortOrder', 'ASC']] });
+  // TambiÃ©n se editan recetas de presentaciones inactivas: una torta publicada
+  // crea las nuevas inactivas hasta que su receta estÃ© completa.
+  const variants = await ProductVariant.findAll({ where: { productId: { [Op.in]: productIds } }, attributes: ['id', 'productId', 'version', 'name', 'basePrice', 'servingSize', 'servingUnit', 'isActive'], order: [['productId', 'ASC'], ['sortOrder', 'ASC']] });
   const [recipes, inventoryItems] = await Promise.all([
-    Recipe.findAll({ where: { variantId: { [Op.in]: variants.map((entry) => entry.id) }, isActive: true }, include: [{ model: RecipeItem, as: 'items', include: [{ model: InventoryItem, as: 'item', attributes: ['id', 'name', 'unit'] }] }] }),
-    InventoryItem.findAll({ where: { isActive: true }, attributes: ['id', 'name', 'unit', 'unitCost', 'itemType'], order: [['name', 'ASC']] }),
+    Recipe.findAll({ where: { variantId: { [Op.in]: variants.map((entry) => entry.id) }, isActive: true }, include: [{ model: RecipeItem, as: 'items', include: [{ model: InventoryItem, as: 'item', attributes: ['id', 'name', 'unit', 'imageUrl'] }] }] }),
+    InventoryItem.findAll({ where: { isActive: true }, attributes: ['id', 'code', 'name', 'unit', 'unitCost', 'itemType', 'imageUrl'], order: [['name', 'ASC']] }),
   ]);
   const recipeByVariant = new Map(recipes.map((recipe) => [recipe.variantId, recipe]));
   return ok(res, {
     inventoryItems,
     variants: variants.map((variant) => {
       const recipe = recipeByVariant.get(variant.id);
-      return { id: variant.id, productId: variant.productId, productName: products.find((product) => product.id === variant.productId)?.name ?? 'Producto', preparationMode: products.find((product) => product.id === variant.productId)?.preparationMode ?? 'MADE_TO_ORDER', name: variant.name, basePrice: Number(variant.basePrice), servingSize: variant.servingSize === null ? null : Number(variant.servingSize), servingUnit: variant.servingUnit, isActive: variant.isActive, recipe: recipe ? { id: recipe.id, yieldQuantity: recipe.yieldQuantity, items: (recipe.items ?? []).map((line) => ({ inventoryItemId: line.inventoryItemId, quantity: Number(line.quantity), wastePercent: Number(line.wastePercent), item: line.get('item') })) } : null };
+      return { id: variant.id, version: variant.version, productId: variant.productId, productName: products.find((product) => product.id === variant.productId)?.name ?? 'Producto', preparationMode: products.find((product) => product.id === variant.productId)?.preparationMode ?? 'MADE_TO_ORDER', name: variant.name, basePrice: Number(variant.basePrice), servingSize: variant.servingSize === null ? null : Number(variant.servingSize), servingUnit: variant.servingUnit, isActive: variant.isActive, recipe: recipe ? { id: recipe.id, yieldQuantity: recipe.yieldQuantity, items: (recipe.items ?? []).map((line) => ({ inventoryItemId: line.inventoryItemId, quantity: Number(line.quantity), wastePercent: Number(line.wastePercent), item: line.get('item') })) } : null };
     }),
   });
 }));
@@ -263,27 +270,31 @@ router.get('/recipes', requireAnyPermission(PERMISSIONS.CATALOG_CUSTOMIZATION_WR
 router.put('/recipes/:variantId', requirePermissions(PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE), validate(z.object({
   params: z.object({ variantId: id }),
   body: z.object({
+    expectedVariantVersion: z.coerce.number().int().positive().optional(),
     yieldQuantity: z.coerce.number().int().positive().max(1000).default(1),
     items: z.array(z.object({ inventoryItemId: id, quantity: z.coerce.number().positive().max(100000), wastePercent: z.coerce.number().min(0).max(100).default(0) })).max(100),
   }).refine((body) => new Set(body.items.map((item) => item.inventoryItemId)).size === body.items.length, { message: 'No repitas el mismo insumo en la receta' }),
 })), asyncHandler(async (req: Request, res: Response) => {
   const variant = await ProductVariant.findByPk(Number(req.params.variantId));
-  if (!variant || !await CakeProductProfile.findByPk(variant.productId)) throw ApiError.notFound('Presentación de producto no encontrada');
+  if (!variant || !await CakeProductProfile.findByPk(variant.productId)) throw ApiError.notFound('PresentaciÃ³n de producto no encontrada');
+  const product = await Product.findByPk(variant.productId);
+  if (product?.preparationMode === 'READY_STOCK') {
+    if (!req.body.expectedVariantVersion) throw ApiError.conflict('Actualiza esta presentaciÃ³n y revisa su equivalencia antes de guardar.');
+    const saved = await readyStockConnectionService.save(variant.id, req.body);
+    await audit(req, { action: 'cake.recipe.update', entity: 'recipes', entityId: saved.recipeId, after: { variantId: variant.id, ...req.body } });
+    return ok(res, saved, 'ConexiÃ³n con Inventario guardada');
+  }
   const inventoryIds = req.body.items.map((item: { inventoryItemId: number }) => item.inventoryItemId);
   const validItems = inventoryIds.length ? await InventoryItem.count({ where: { id: { [Op.in]: inventoryIds }, isActive: true } }) : 0;
-  if (validItems !== inventoryIds.length) throw ApiError.unprocessable('Uno de los insumos ya no está activo');
-  const product = await Product.findByPk(variant.productId);
-  if (product?.preparationMode === 'READY_STOCK' && inventoryIds.length && await InventoryItem.count({ where: { id: { [Op.in]: inventoryIds }, itemType: 'FINISHED_PRODUCT' } }) !== inventoryIds.length) {
-    throw ApiError.unprocessable('Conecta esta presentación con productos terminados de Inventario; las existencias se reservan y descuentan al vender.');
-  }
+  if (validItems !== inventoryIds.length) throw ApiError.unprocessable('Uno de los insumos ya no estÃ¡ activo');
   const saved = await sequelize.transaction(async (transaction) => {
     const [recipe] = await Recipe.findOrCreate({ where: { variantId: variant.id }, defaults: { productId: variant.productId, variantId: variant.id, yieldQuantity: req.body.yieldQuantity, isActive: true }, transaction });
     recipe.productId = variant.productId; recipe.yieldQuantity = req.body.yieldQuantity; recipe.isActive = true; await recipe.save({ transaction });
     await RecipeItem.destroy({ where: { recipeId: recipe.id }, transaction });
     if (req.body.items.length) await RecipeItem.bulkCreate(req.body.items.map((item: { inventoryItemId: number; quantity: number; wastePercent: number }) => ({ recipeId: recipe.id, inventoryItemId: item.inventoryItemId, quantity: item.quantity, wastePercent: item.wastePercent })), { transaction });
-    await Product.update({ allergensReviewedAt: null }, { where: { id: variant.productId }, transaction });
+    await Product.update({  }, { where: { id: variant.productId }, transaction });
     await ProductDietaryTag.destroy({ where: { productId: variant.productId }, transaction });
-    await refreshCakeAllergens(variant.productId, transaction);
+
     return recipe;
   });
   await audit(req, { action: 'cake.recipe.update', entity: 'recipes', entityId: saved.id, after: { variantId: variant.id, productId: variant.productId, yieldQuantity: saved.yieldQuantity, items: req.body.items } });
@@ -292,14 +303,14 @@ router.put('/recipes/:variantId', requirePermissions(PERMISSIONS.CATALOG_CUSTOMI
 
 router.delete('/recipes/:variantId', requirePermissions(PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE), validate(z.object({ params: z.object({ variantId: id }) })), asyncHandler(async (req: Request, res: Response) => {
   const variant = await ProductVariant.findByPk(Number(req.params.variantId));
-  if (!variant || !await CakeProductProfile.findByPk(variant.productId)) throw ApiError.notFound('Presentación de producto no encontrada');
+  if (!variant || !await CakeProductProfile.findByPk(variant.productId)) throw ApiError.notFound('PresentaciÃ³n de producto no encontrada');
   await sequelize.transaction(async (transaction) => {
     const recipe = await Recipe.findOne({ where: { variantId: variant.id }, transaction, lock: transaction.LOCK.UPDATE });
-    if (!recipe) throw ApiError.notFound('La presentación no tiene una receta guardada');
+    if (!recipe) throw ApiError.notFound('La presentaciÃ³n no tiene una receta guardada');
     recipe.isActive = false;
     await recipe.save({ transaction });
     await CakeProductProfile.update({ isActive: false }, { where: { productId: variant.productId }, transaction });
-    await Product.update({ allergensReviewedAt: null }, { where: { id: variant.productId }, transaction });
+    await Product.update({  }, { where: { id: variant.productId }, transaction });
     await ProductDietaryTag.destroy({ where: { productId: variant.productId }, transaction });
   });
   await audit(req, { action: 'cake.recipe.archive', entity: 'recipes', entityId: variant.id, after: { variantId: variant.id, productId: variant.productId, active: false } });
@@ -328,7 +339,7 @@ router.post('/design-requests', validate(z.object({ body: z.object({
   referenceDataUrls: z.array(z.string().min(50).max(7_500_000)).max(2).optional(),
   whatsappOptIn: z.boolean().optional(),
 }) })), asyncHandler(async (req: Request, res: Response) => {
-  return created(res, await cakeDesignService.submit({ ...req.body, userId: req.user!.sub, desiredAt: new Date(req.body.desiredAt) }), 'Solicitud enviada a diseño');
+  return created(res, await cakeDesignService.submit({ ...req.body, userId: req.user!.sub, desiredAt: new Date(req.body.desiredAt) }), 'Solicitud enviada a diseÃ±o');
 }));
 
 router.post('/orders/:orderNumber/change-request', validate(z.object({
@@ -338,20 +349,20 @@ router.post('/orders/:orderNumber/change-request', validate(z.object({
   const order = await Order.findOne({ where: { orderNumber: req.params.orderNumber, userId: req.user!.sub }, include: [{ model: OrderItem, as: 'items', include: [{ model: OrderItemCustomization, as: 'customizations' }] }] });
   if (!order) throw ApiError.notFound('Pedido no encontrado');
   if (order.status !== 'CONFIRMED' || !order.scheduledAt || order.scheduledAt.getTime() - Date.now() <= 48 * 60 * 60_000) {
-    throw ApiError.unprocessable('Los cambios de diseño se solicitan antes de las 48 horas previas a la entrega');
+    throw ApiError.unprocessable('Los cambios de diseÃ±o se solicitan antes de las 48 horas previas a la entrega');
   }
   const started = await CakeProductionTask.count({ where: { orderId: order.id, status: { [Op.ne]: 'PENDING' } } });
-  if (started) throw ApiError.conflict('La producción ya comenzó; contacta a soporte para revisar el pedido');
+  if (started) throw ApiError.conflict('La producciÃ³n ya comenzÃ³; contacta a soporte para revisar el pedido');
   const item = order.items?.[0];
   if (!item?.productId || !item.variantId) throw ApiError.unprocessable('El pedido no contiene una torta configurable');
   const selections = (item.get('customizations') as OrderItemCustomization[] | undefined)?.filter((entry) => entry.optionId).map((entry) => ({ optionId: entry.optionId!, quantity: entry.quantity })) ?? [];
-  return created(res, await cakeDesignService.submit({ userId: req.user!.sub, branchId: order.branchId, productId: item.productId, variantId: item.variantId, desiredAt: order.scheduledAt, selections, description: req.body.description, brief: { occasion: 'Cambio de diseño', theme: '', style: '', colors: [], servings: null, message: '', budget: '', notes: '' }, referenceDataUrl: req.body.referenceDataUrl }), 'Solicitud de cambio enviada para nueva cotización');
+  return created(res, await cakeDesignService.submit({ userId: req.user!.sub, branchId: order.branchId, productId: item.productId, variantId: item.variantId, desiredAt: order.scheduledAt, selections, description: req.body.description, brief: { occasion: 'Cambio de diseÃ±o', theme: '', style: '', colors: [], servings: null, message: '', budget: '', notes: '' }, referenceDataUrl: req.body.referenceDataUrl }), 'Solicitud de cambio enviada para nueva cotizaciÃ³n');
 }));
 
 router.get('/design-requests/mine', asyncHandler(async (req: Request, res: Response) => ok(res, await cakeDesignService.mine(req.user!.sub))));
 router.post('/design-requests/:requestId/whatsapp/stop', validate(z.object({ params: z.object({ requestId: id }) })), asyncHandler(async (req: Request, res: Response) => {
   await cakeDesignService.stopWhatsapp(Number(req.params.requestId), req.user!.sub);
-  return ok(res, { whatsappOptInAt: null }, 'Ya no recibirás avisos de esta solicitud por WhatsApp');
+  return ok(res, { whatsappOptInAt: null }, 'Ya no recibirÃ¡s avisos de esta solicitud por WhatsApp');
 }));
 router.patch('/design-requests/:requestId', validate(z.object({
   params: z.object({ requestId: id }),
@@ -384,7 +395,7 @@ router.get('/design-requests/:requestId/references/:referenceId', validate(z.obj
 router.post('/quotes/:quoteId/accept', validate(z.object({ params: z.object({ quoteId: id }) })), asyncHandler(async (req: Request, res: Response) => {
   const result = await cakeDesignService.accept(Number(req.params.quoteId), req.user!.sub);
   await audit(req, { action: 'cake.design.quote.accept', entity: 'cake_design_quotes', entityId: Number(req.params.quoteId), after: { requestId: result.quote.requestId, version: result.quote.version, price: result.quote.price } });
-  return ok(res, result, 'Diseño aceptado');
+  return ok(res, result, 'DiseÃ±o aceptado');
 }));
 
 router.get('/design-requests', requirePermissions(PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE), validate(z.object({ query: z.object({ branchId: id }) })), asyncHandler(async (req: Request, res: Response) => {
@@ -408,7 +419,7 @@ router.post('/design-requests/:requestId/quotes', requirePermissions(PERMISSIONS
     proposedAt: new Date(req.body.proposedAt), expiresAt: new Date(req.body.expiresAt),
   });
   await audit(req, { action: 'cake.design.quote.propose', entity: 'cake_design_quotes', entityId: quote.id, after: { requestId: quote.requestId, version: quote.version, price: quote.price, proposedAt: quote.proposedAt, expiresAt: quote.expiresAt } });
-  return created(res, quote, 'Cotización enviada');
+  return created(res, quote, 'CotizaciÃ³n enviada');
 }));
 router.post('/design-requests/:requestId/reject', requirePermissions(PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE), validate(z.object({
   params: z.object({ requestId: id }), body: z.object({ branchId: id }),
@@ -423,7 +434,19 @@ router.get('/capacity', requireAnyPermission(PERMISSIONS.KITCHEN_READ, PERMISSIO
   const from = String(req.query.from ?? dayInLima(new Date()));
   const to = req.query.to ? String(req.query.to) : undefined;
   const rows = await CakeStationCapacity.findAll({ where: { branchId, workDate: { [Op.gte]: from, ...(to ? { [Op.lte]: to } : {}) } }, order: [['workDate', 'ASC'], ['station', 'ASC']], limit: 500 });
-  return ok(res, rows);
+  // El historial ya distingue ajustes manuales y restauraciones; no inferir el
+  // origen de un valor antiguo solo porque coincide con los minutos iniciales.
+  const changes = rows.length ? await AuditLog.findAll({ where: {
+    entity: 'cake_station_capacities', entityId: rows.map(row => String(row.id)), outcome: 'SUCCESS',
+    action: ['cake.capacity.update', 'cake.capacity.restore'],
+  }, attributes: ['entityId', 'action'], order: [['id', 'DESC']], limit: 5000 }) : [];
+  const latest = new Map<string, string>();
+  for (const change of changes) if (change.entityId && !latest.has(change.entityId)) latest.set(change.entityId, change.action);
+  return ok(res, rows.map(row => ({ ...row.toJSON(), defaultCapacityMinutes: DEFAULT_CAPACITY[row.station],
+    configurationSource: latest.get(String(row.id)) === 'cake.capacity.update' ? 'MANUAL'
+      : latest.get(String(row.id)) === 'cake.capacity.restore' ? 'DEFAULT'
+        : row.capacityMinutes === DEFAULT_CAPACITY[row.station] ? 'BASE_VALUE' : 'UNKNOWN',
+  })));
 }));
 router.put('/capacity', requirePermissions(PERMISSIONS.GEO_WRITE), validate(z.object({ body: z.object({ branchId: id, workDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), station: z.enum(CAKE_STATIONS), capacityMinutes: z.coerce.number().int().min(0).max(1440) }) })), asyncHandler(async (req: Request, res: Response) => {
   const row = await cakeProductionService.setCapacity(resolveBranchId(req, req.body.branchId), req.body.workDate, req.body.station, req.body.capacityMinutes);
@@ -433,30 +456,36 @@ router.put('/capacity', requirePermissions(PERMISSIONS.GEO_WRITE), validate(z.ob
 router.delete('/capacity', requirePermissions(PERMISSIONS.GEO_WRITE), validate(z.object({ body: z.object({ branchId: id, workDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), station: z.enum(CAKE_STATIONS) }) })), asyncHandler(async (req: Request, res: Response) => {
   const row = await cakeProductionService.restoreCapacity(resolveBranchId(req, req.body.branchId), req.body.workDate, req.body.station);
   await audit(req, { action: 'cake.capacity.restore', entity: 'cake_station_capacities', entityId: row.id, after: { branchId: row.branchId, workDate: row.workDate, station: row.station, capacityMinutes: row.capacityMinutes } });
-  return ok(res, row, 'Capacidad automática restaurada');
+  return ok(res, row, 'Capacidad automÃ¡tica restaurada');
 }));
 
 router.put('/products/:productId/custom-servings', requirePermissions(PERMISSIONS.CATALOG_PRODUCT_WRITE), validate(z.object({
   params: z.object({ productId: id }),
-  body: z.object({ enabled: z.boolean(), baseVariantId: id, minServings: z.coerce.number().int().min(2).max(500), maxServings: z.coerce.number().int().min(2).max(500), pricePerExtraServing: z.coerce.number().min(0).max(10000),
-    sizeGuides: z.array(z.object({ variantId: id, diameterCm: z.coerce.number().min(8).max(80).multipleOf(.5), minServings: z.coerce.number().int().min(1).max(500), maxServings: z.coerce.number().int().min(1).max(500) })).max(30).optional(),
+  body: z.object({ enabled: z.boolean(), quoteEnabled: z.boolean().optional(), baseVariantId: id, minServings: z.coerce.number().int().min(2).max(500), maxServings: z.coerce.number().int().min(2).max(500), pricePerExtraServing: z.coerce.number().min(0).max(10000),
+    sizeGuides: z.array(z.object({ variantId: id, diameterCm: z.union([z.coerce.number().min(8).max(80).multipleOf(.5), z.null()]).optional().default(null), minServings: z.coerce.number().int().min(1).max(500), maxServings: z.coerce.number().int().min(1).max(500) })).max(30).optional(),
   }),
 })), asyncHandler(async (req: Request, res: Response) => {
   const productId = Number(req.params.productId);
   const profile = await CakeProductProfile.findByPk(productId);
-  if (!profile || profile.saleMode !== 'SEMI_CUSTOM') throw ApiError.unprocessable('Solo las tortas personalizables admiten porciones libres');
+  if (!profile || profile.saleMode === 'ADVANCED') throw ApiError.unprocessable('Configura las porciones de una torta de catÃ¡logo o del personalizador');
   const product = await Product.findByPk(productId);
   if (product?.family !== 'CAKE' || product.preparationMode !== 'MADE_TO_ORDER') throw ApiError.unprocessable('Las porciones libres corresponden a tortas por encargo');
   const variant = await ProductVariant.findByPk(req.body.baseVariantId);
   const base = Number(variant?.servingSize);
-  if (!variant || variant.productId !== productId || !variant.isActive || variant.servingUnit !== 'porciones' || !Number.isSafeInteger(base) || base < 1) throw ApiError.unprocessable('Selecciona una presentacion activa con porciones');
-  if (req.body.minServings <= base || req.body.maxServings < req.body.minServings) throw ApiError.unprocessable('El rango debe comenzar despues de la presentacion base');
+  if (!variant || variant.productId !== productId || !variant.isActive || variant.servingUnit !== 'porciones' || variant.saleFormat && variant.saleFormat !== 'UNIT' || !Number.isSafeInteger(base) || base < 1) throw ApiError.unprocessable('Selecciona una presentaciÃ³n activa de una torta por unidad con porciones');
+  if (req.body.enabled && (req.body.minServings <= base || req.body.maxServings < req.body.minServings)) throw ApiError.unprocessable('El rango debe comenzar despues de la presentacion base');
+  if (req.body.enabled && req.body.quoteEnabled) throw ApiError.unprocessable('Elige cotizaciÃ³n a medida o precio automÃ¡tico para la cuarta tarjeta.');
   if (req.body.enabled && req.body.pricePerExtraServing <= 0) throw ApiError.unprocessable('Indica un precio por porcion adicional');
   if (req.body.enabled && !await Recipe.count({ where: { variantId: variant.id, isActive: true } })) throw ApiError.unprocessable('Configura la receta de la presentacion base antes de activar porciones libres');
-  const nextRule = { ...req.body, sizeGuides: req.body.sizeGuides ?? profile.customServingsJson?.sizeGuides ?? [] };
+  const nextRule = { ...req.body, quoteEnabled: req.body.enabled ? false : (req.body.quoteEnabled ?? profile.customServingsJson?.quoteEnabled ?? true), sizeGuides: req.body.sizeGuides ?? profile.customServingsJson?.sizeGuides ?? [] };
+  const activeVariants = nextRule.enabled || nextRule.sizeGuides.length
+    ? await ProductVariant.findAll({ where: { productId, isActive: true }, attributes: ['id', 'servingSize', 'servingUnit', 'saleFormat'] }) : [];
+  const cakeVariants = activeVariants.filter(row => row.servingUnit === 'porciones' && (!row.saleFormat || row.saleFormat === 'UNIT') && Number.isSafeInteger(Number(row.servingSize)));
+  const largest = [...cakeVariants].sort((a, b) => Number(a.servingSize) - Number(b.servingSize)).at(-1);
+  const largestMax = largest ? standardMaxServings(nextRule.sizeGuides, largest.id, Number(largest.servingSize)) : base;
+  if (nextRule.enabled && (largest?.id !== nextRule.baseVariantId || nextRule.minServings !== largestMax + 1)) throw ApiError.unprocessable('Usa la presentacion mayor como base y comienza despues de su rango');
   if (nextRule.sizeGuides.length) {
-    const activeVariants = await ProductVariant.findAll({ where: { productId, isActive: true }, attributes: ['id', 'servingSize', 'servingUnit'] });
-    validateCakeSizeGuides(nextRule.sizeGuides, activeVariants.map((row) => ({ id: row.id, servingSize: row.servingSize, servingUnit: row.servingUnit })), nextRule.baseVariantId, nextRule.enabled, nextRule.minServings);
+    validateCakeSizeGuides(nextRule.sizeGuides, cakeVariants.map((row) => ({ id: row.id, servingSize: row.servingSize, servingUnit: row.servingUnit })), nextRule.baseVariantId, nextRule.enabled, nextRule.minServings);
   }
   profile.customServingsJson = nextRule;
   await profile.save();
@@ -466,27 +495,29 @@ router.put('/products/:productId/custom-servings', requirePermissions(PERMISSION
 
 router.put('/products/:productId/profile', requirePermissions(PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE), validate(z.object({ params: z.object({ productId: id }), body: z.object({
   saleMode: z.enum(['STANDARD', 'SEMI_CUSTOM', 'ADVANCED']), minLeadHours: z.coerce.number().int().min(0).max(720),
-  baseEffortJson: effort, stationOffsetsJson: z.record(z.enum(CAKE_STATIONS), z.coerce.number().int().min(0).max(30)), isActive: z.boolean().default(true),
+  baseEffortJson: effort, enabledStationsJson: z.array(z.enum(CAKE_STATIONS)).min(1).max(7).nullable().optional(), stationOffsetsJson: z.record(z.enum(CAKE_STATIONS), z.coerce.number().int().min(0).max(30)), isActive: z.boolean().default(true),
 }) })), asyncHandler(async (req: Request, res: Response) => {
   const productId = Number(req.params.productId);
   const product = await Product.findByPk(productId);
   if (!product) throw ApiError.notFound('Producto no encontrado');
-  if (product.preparationMode === 'READY_STOCK' && req.body.saleMode !== 'STANDARD') throw ApiError.unprocessable('Los productos preparados se venden sin personalización');
-  if (product.family !== 'CAKE' && req.body.saleMode === 'ADVANCED') throw ApiError.unprocessable('El diseño por cotización corresponde a las tortas');
-  const earliestStageDays = Math.max(0, ...Object.values(req.body.stationOffsetsJson as Record<string, number>));
-  if (product.preparationMode !== 'READY_STOCK' && req.body.minLeadHours < earliestStageDays * 24) {
-    throw ApiError.unprocessable(`La anticipación debe ser de al menos ${earliestStageDays * 24} horas para iniciar la primera etapa planificada`);
+  if (product.preparationMode === 'READY_STOCK' && req.body.saleMode !== 'STANDARD') throw ApiError.unprocessable('Los productos preparados se venden sin personalizaciÃ³n');
+  if (product.family !== 'CAKE' && req.body.saleMode === 'ADVANCED') throw ApiError.unprocessable('El diseÃ±o por cotizaciÃ³n corresponde a las tortas');
+  const requiredLead = cakeLeadHoursForEffort(req.body.baseEffortJson, req.body.stationOffsetsJson);
+  if (product.preparationMode !== 'READY_STOCK' && req.body.minLeadHours < requiredLead) {
+    throw ApiError.unprocessable(`La anticipación debe ser de al menos ${requiredLead} horas para iniciar la primera etapa planificada`);
   }
-  await CakeProductProfile.upsert({ productId, ...req.body });
+  if (req.body.enabledStationsJson && CAKE_STATIONS.some(stage => !req.body.enabledStationsJson.includes(stage) && (req.body.baseEffortJson[stage] > 0 || req.body.stationOffsetsJson[stage] > 0))) throw ApiError.unprocessable('Quita los minutos y dÃ­as de las etapas que no se utilizan');
+  const profileInput = { ...req.body, minLeadHours: product.preparationMode === 'READY_STOCK' ? 0 : req.body.minLeadHours };
+  await CakeProductProfile.upsert({ productId, ...profileInput });
   product.type = req.body.saleMode === 'STANDARD' ? 'FIXED' : 'CUSTOMIZABLE';
   await product.save();
-  await refreshCakeAllergens(productId);
-  await audit(req, { action: 'cake.profile.update', entity: 'cake_product_profiles', entityId: productId, after: req.body });
-  return ok(res, await CakeProductProfile.findByPk(productId), 'Perfil de torta actualizado');
+
+  await audit(req, { action: 'cake.profile.update', entity: 'cake_product_profiles', entityId: productId, after: profileInput });
+  return ok(res, await CakeProductProfile.findByPk(productId), 'PreparaciÃ³n actualizada');
 }));
 router.put('/options/:optionId/effort', requirePermissions(PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE), validate(z.object({ params: z.object({ optionId: id }), body: z.object({ productionMinutesJson: effort }) })), asyncHandler(async (req: Request, res: Response) => {
   const option = await CustomizationOption.findByPk(Number(req.params.optionId));
-  if (!option) throw ApiError.notFound('Opción no encontrada');
+  if (!option) throw ApiError.notFound('OpciÃ³n no encontrada');
   option.productionMinutesJson = req.body.productionMinutesJson;
   await option.save();
   await audit(req, { action: 'cake.option.effort.update', entity: 'customization_options', entityId: option.id, after: { productionMinutesJson: option.productionMinutesJson } });
@@ -494,7 +525,7 @@ router.put('/options/:optionId/effort', requirePermissions(PERMISSIONS.CATALOG_C
 }));
 router.put('/variants/:variantId/effort', requirePermissions(PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE), validate(z.object({ params: z.object({ variantId: id }), body: z.object({ productionMinutesJson: effort }) })), asyncHandler(async (req: Request, res: Response) => {
   const variant = await ProductVariant.findByPk(Number(req.params.variantId));
-  if (!variant) throw ApiError.notFound('Presentación no encontrada');
+  if (!variant) throw ApiError.notFound('PresentaciÃ³n no encontrada');
   variant.productionMinutesJson = req.body.productionMinutesJson;
   await variant.save();
   await audit(req, { action: 'cake.variant.effort.update', entity: 'product_variants', entityId: variant.id, after: { productionMinutesJson: variant.productionMinutesJson } });

@@ -21,5 +21,5 @@ CakeOrderCostSnapshot.init({
   estimatedPackagingCost: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
   costsComplete: { type: DataTypes.BOOLEAN, allowNull: false },
   materialsJson: { type: DataTypes.JSON, allowNull: false },
-  createdAt: DataTypes.DATE, updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false }, updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'CakeOrderCostSnapshot', tableName: 'cake_order_cost_snapshots' });

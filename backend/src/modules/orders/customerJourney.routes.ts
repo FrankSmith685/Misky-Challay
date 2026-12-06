@@ -26,6 +26,7 @@ import { ApiError } from '@shared/errors/ApiError';
 import { sequelize } from '@database/connection';
 import {
   customerJourneyService,
+  canShareGift,
   createCaseSchema,
   caseActionSchema,
   changeSchema,
@@ -40,10 +41,9 @@ router.get(
   validate(z.object({ params: z.object({ token: z.string().uuid() }) })),
   asyncHandler(async (req, res) => {
     const order = await Order.findOne({ where: { 'giftJson.token': req.params.token } });
-    if (
-      !order?.giftJson ||
-      Date.now() > new Date(order.scheduledAt ?? order.createdAt).getTime() + 90 * 86_400_000
-    )
+    if (!order?.giftJson || !canShareGift(order.status) || !order.giftJson.token)
+      throw ApiError.notFound('La ficha del regalo todavía no está disponible.');
+    if (Date.now() > new Date(order.scheduledAt ?? order.createdAt).getTime() + 90 * 86_400_000)
       throw ApiError.notFound('La ficha del regalo no está disponible.');
     const [items, branch] = await Promise.all([
       OrderItem.findAll({

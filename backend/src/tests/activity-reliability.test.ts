@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, mock, test } from 'node:test';
-import { AppEvent, Branch, BranchSchedule, CakeProductProfile, CakeProductionTask, Delivery, DeliverySlot, MobileDevice, Notification, Order, PushDelivery, sequelize } from '@database/models';
+import { AppEvent, Branch, BranchInventory, BranchSchedule, CakeProductProfile, CakeProductionTask, Delivery, DeliverySlot, MobileDevice, Notification, Order, Product, PushDelivery, Recipe, sequelize } from '@database/models';
 import { checkoutService, type CheckoutInput } from '../modules/checkout/checkout.service';
 import { geoService } from '../modules/geo/geo.service';
 import { carTransport } from '../modules/delivery/carTransport.service';
@@ -21,6 +21,7 @@ function availability() {
   const branch = { id: 1, name: 'Prueba', within: true, acceptsPickup: true, get: () => [] };
   mock.method(geoService, 'getBranchOrFail', async () => branch);
   mock.method(inventoryService, 'assertCartAvailability', async () => undefined);
+  mock.method(Product, 'findAll', async () => [{ id: 1, name: 'Torta de bautizo', preparationMode: 'MADE_TO_ORDER' }]);
   mock.method(CakeProductProfile, 'findAll', async () => [{ productId: 1, minLeadHours: 72 }]);
   mock.method(carTransport, 'requiresCar', async () => false);
   const startsAt = new Date(Date.now() + 5 * 86400000);
@@ -39,12 +40,13 @@ test('la disponibilidad explica la ausencia de flota sin ofrecer una franja inv�
   assert.equal(result.reasons[0].code, 'NO_CAR_FLEET');
 });
 
-test('la capacidad de una estación bloquea la franja antes de elegirla', async () => {
+test('la capacidad de una estación indica qué producto bloquea la franja', async () => {
   availability();
-  mock.method(cakeProductionService, 'availabilityForNeeds', async () => ({ available: false, stations: [{ configured: true, available: false }] }));
+  mock.method(cakeProductionService, 'availabilityForNeeds', async () => ({ available: false, stations: [{ configured: true, available: false, productIds: [1] }] }));
   const result = await checkoutService.availability(input);
   assert.deepEqual(result.slots, []);
   assert.equal(result.reasons[0].code, 'PRODUCTION_CAPACITY');
+  assert.match(result.reasons[0].message, /Torta de bautizo/);
   assert.ok(result.days >= 37);
 });
 
@@ -53,6 +55,17 @@ test('un cierre de atención excluye la franja aunque tenga cupos generales', as
   const result = await checkoutService.availability(input);
   assert.equal(result.reasons[0].code, 'BRANCH_HOURS');
   assert.equal(result.slots.length, 0);
+});
+
+test('el checkout identifica el producto preparado cuando la cantidad supera el stock', async () => {
+  mock.method(inventoryService, 'expireLots', async () => undefined);
+  mock.method(CakeProductProfile, 'findByPk', async () => null);
+  mock.method(Recipe, 'findOne', async () => ({ yieldQuantity: 1, get: () => [{ inventoryItemId: 10, quantity: 1, wastePercent: 0 }] }));
+  mock.method(BranchInventory, 'findOne', async () => ({ available: 20 }));
+  mock.method(Product, 'findAll', async () => [{ id: 16, name: 'Turrón tradicional' }]);
+  const item = { productId: 16, variantId: 46, quantity: 20 };
+  await inventoryService.assertCartAvailability(1, [item]);
+  await assert.rejects(inventoryService.assertCartAvailability(1, [{ ...item, quantity: 21 }]), /No hay stock suficiente para «Turrón tradicional»/);
 });
 
 test('una franja que cruza el cierre del local no puede reservarse', () => {

@@ -9,6 +9,7 @@ import { notificationsService } from './notifications.service';
 import { whatsappService } from '@integrations/whatsapp/whatsapp.service';
 import { mobilePushService } from './mobilePush.service';
 import { orderCommunicationIsRelevant } from '@modules/communications/orderCommunications.logic';
+import { isReadyStockOnlyOrder } from '@modules/orders/readyStock.logic';
 
 const topics: Record<string, string> = {
   CustomerOrderCase: 'orders', CustomerCarePolicy: 'settings', CustomerWorkspace: 'workspace',
@@ -143,10 +144,11 @@ async function deliverEvent(event: AppEvent) {
   if (event.model === 'Order') {
     const order = await Order.findByPk(event.entityId);
     if (!order) return;
+    const readyStockOnly = (order.deliveryType === 'DELIVERY' || order.deliveryType === 'PICKUP') && await isReadyStockOnlyOrder(order.id);
     const url = `/admin/pedidos?branchId=${branchId}&pedido=${encodeURIComponent(order.orderNumber)}`;
     if (payload.action === 'created') {
       if (order.source !== 'WEB' || !order.userId) return;
-      await staff(PERMISSIONS.ORDER_READ, `Nuevo pedido ${order.orderNumber}`, 'Revisa el pago y contacta al cliente para coordinar el diseño y la entrega o el recojo.', url);
+      await staff(PERMISSIONS.ORDER_READ, `Nuevo pedido ${order.orderNumber}`, readyStockOnly ? 'Revisa el pago y coordina la entrega o el recojo; este producto no requiere preparación ni diseño.' : 'Revisa el pago y contacta al cliente para coordinar el diseño y la entrega o el recojo.', url);
       if (['PENDING_PAYMENT', 'CONFIRMED'].includes(order.status) && !payload.skipCustomer) {
         await notificationsService.notifyOrderStatus(order.id, order.status, true);
         await whatsappService.notifyOrder(order.id, order.status);
@@ -161,9 +163,11 @@ async function deliverEvent(event: AppEvent) {
     }
     if (['CONFIRMED', 'READY', 'CANCELLED'].includes(notifiedStatus)) await staff(PERMISSIONS.ORDER_READ,
       notifiedStatus === 'CONFIRMED' ? `Pedido confirmado ${order.orderNumber}` : notifiedStatus === 'READY' ? `Pedido listo ${order.orderNumber}` : `Pedido cancelado ${order.orderNumber}`,
-      notifiedStatus === 'CONFIRMED' ? 'Contacta al cliente para coordinar el diseño, las referencias y la entrega o el recojo.' : 'Consulta el pedido y coordina la siguiente etapa con el equipo.', url);
-    if (notifiedStatus === 'CONFIRMED') await staff(PERMISSIONS.KITCHEN_READ, `Pedido confirmado ${order.orderNumber}`, 'Revisa su programación y preparación.', `/admin/cocina?branchId=${branchId}`);
-    if (notifiedStatus === 'READY' && order.deliveryType === 'DELIVERY') await staff(PERMISSIONS.DELIVERY_READ, `Pedido listo para reparto ${order.orderNumber}`, 'Coordina el recojo desde cocina y la entrega al cliente.', `/admin/reparto?branchId=${branchId}`);
+      notifiedStatus === 'CONFIRMED'
+        ? readyStockOnly ? 'Producto listo para venta; no requiere diseño ni preparación. Coordina la entrega o el recojo.' : 'Contacta al cliente para coordinar el diseño, las referencias y la entrega o el recojo.'
+        : readyStockOnly && notifiedStatus === 'READY' ? 'Producto preparado y validado. Coordina la siguiente etapa de entrega o recojo.' : 'Consulta el pedido y coordina la siguiente etapa con el equipo.', url);
+    if (notifiedStatus === 'CONFIRMED' && !readyStockOnly) await staff(PERMISSIONS.KITCHEN_READ, `Pedido confirmado ${order.orderNumber}`, 'Revisa su programación y preparación.', `/admin/cocina?branchId=${branchId}`);
+    if (notifiedStatus === 'READY' && order.deliveryType === 'DELIVERY') await staff(PERMISSIONS.DELIVERY_READ, `Pedido listo para reparto ${order.orderNumber}`, readyStockOnly ? 'Producto preparado y validado; coordina la entrega al cliente.' : 'Coordina el recojo desde cocina y la entrega al cliente.', `/admin/reparto?branchId=${branchId}`);
     return;
   }
   if (event.model === 'CakeDesignRequest') {

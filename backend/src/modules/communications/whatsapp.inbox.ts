@@ -10,10 +10,14 @@ import { env } from '@config/env';
 import { PERMISSIONS } from '@config/constants';
 import { ApiError } from '@shared/errors/ApiError';
 import { staffAudienceService } from '@modules/notifications/staffAudience.service';
+import { catalogService, type ProductListItem } from '@modules/catalog/catalog.service';
 import { communicationQueue } from './communications.queue';
 import { messagingConfigService } from './communications.config';
 import {
   botMenu,
+  FEATURED_PRODUCT_SLUGS,
+  featuredProductReply,
+  featuredProductsMenu,
   monotonicDeliveryState,
   withinOpeningHours,
   withinServiceWindow,
@@ -22,6 +26,20 @@ import { publishCommunicationChange } from './communications.events';
 
 const portal = (path: string) => new URL(path, env.FRONTEND_URL).toString();
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+
+const productPortalPath = (product: Pick<ProductListItem, 'family' | 'slug'>): string =>
+  product.family === 'CAKE' ? `/tortas/${product.slug}` : `/menu/${product.slug}`;
+
+const loadFeaturedProducts = async () => {
+  const products = await catalogService.listProducts({ audience: 'RETAIL' });
+  const bySlug = new Map(products.map((product) => [product.slug, product]));
+  return FEATURED_PRODUCT_SLUGS.flatMap((slug) => {
+    const product = bySlug.get(slug);
+    return product
+      ? [{ name: product.name, url: portal(productPortalPath(product)) }]
+      : [];
+  });
+};
 
 export const whatsappInbox = {
   async outbound(
@@ -101,13 +119,13 @@ export const whatsappInbox = {
       let reply: string | null = null;
       let optOutConfirmation = false;
       if (['baja', 'stop', 'salir'].includes(command)) {
-        await conversation.update({ optedOutAt: new Date() }, { transaction });
+        await conversation.update({ optedOutAt: new Date(), botState: 'MENU' }, { transaction });
         reply =
           'Desactivamos los avisos por WhatsApp. Puedes seguir tu pedido en la web. Escribe ALTA si deseas permitirlos de nuevo.';
         optOutConfirmation = true;
       } else if (['alta', 'start'].includes(command)) {
         await conversation.update(
-          { optedOutAt: null, mode: 'BOT', assignedTo: null },
+          { optedOutAt: null, mode: 'BOT', assignedTo: null, botState: 'MENU' },
           { transaction },
         );
         reply = botMenu(config.welcome);
@@ -118,7 +136,7 @@ export const whatsappInbox = {
         config.enabled
       ) {
         if (['4', 'persona', 'asesor', 'humano'].includes(command)) {
-          await conversation.update({ mode: 'HUMAN' }, { transaction });
+          await conversation.update({ mode: 'HUMAN', botState: 'MENU' }, { transaction });
           reply = withinOpeningHours(config) ? config.humanReply : config.closedReply;
           const staff = await staffAudienceService.userIds(0, PERMISSIONS.COMMUNICATION_REPLY);
           for (const userId of staff)
@@ -138,6 +156,24 @@ export const whatsappInbox = {
               },
               transaction,
             });
+        } else if (conversation.botState === 'FEATURED_PRODUCTS' && ['0', 'menu', 'volver'].includes(command)) {
+          await conversation.update({ botState: 'MENU' }, { transaction });
+          reply = botMenu(config.welcome);
+        } else if (conversation.botState === 'FEATURED_PRODUCTS' && ['1', '2', '3'].includes(command)) {
+          const products = await loadFeaturedProducts();
+          const product = products[Number(command) - 1];
+          if (product) {
+            await conversation.update({ botState: 'MENU' }, { transaction });
+            reply = featuredProductReply(product);
+          } else {
+            reply = featuredProductsMenu(products);
+          }
+        } else if (command === '5' || ['productos', 'destacados'].includes(command)) {
+          const products = await loadFeaturedProducts();
+          await conversation.update({ botState: products.length ? 'FEATURED_PRODUCTS' : 'MENU' }, { transaction });
+          reply = featuredProductsMenu(products);
+        } else if (conversation.botState === 'FEATURED_PRODUCTS') {
+          reply = featuredProductsMenu(await loadFeaturedProducts());
         } else if (command === '1')
           reply = `Consulta el estado de tus pedidos y pagos aquí: ${portal('/cuenta/pedidos')}\nInicia sesión en tu cuenta para ver tus datos.`;
         else if (command === '2')

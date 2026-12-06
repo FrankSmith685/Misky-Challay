@@ -493,11 +493,11 @@ const optionId = z.object({ optionId: z.coerce.number().int().positive() });
 /**
  * Que campos de una opcion puede tocar quien NO administra el constructor.
  *
- * Los alergenos y las etiquetas de cada ingrediente se validan aquí. El precio,
+ * Las etiquetas de cada ingrediente se validan aquí. El precio,
  * estado, insumo y orden siguen siendo responsabilidad del gestor del constructor.
  */
 const OPTION_FIELD_PERMISSION: Record<string, PermissionCode> = {
-  allergens: PERMISSIONS.ALLERGEN_WRITE,
+
   dietaryTags: PERMISSIONS.DIETARY_TAG_WRITE,
 };
 
@@ -522,7 +522,7 @@ const restrictOptionFields = (req: Request, _res: Response, next: NextFunction):
   if (blocked.length > 0) {
     next(
       ApiError.forbidden(
-        'Sobre este ingrediente solo puedes editar los alérgenos y las etiquetas',
+        'Sobre este ingrediente solo puedes editar las etiquetas',
       ),
     );
     return;
@@ -530,6 +530,12 @@ const restrictOptionFields = (req: Request, _res: Response, next: NextFunction):
 
   next();
 };
+
+router.get(
+  '/builder/catalog-health',
+  requirePermissions(PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE),
+  commercialAdminController.builderCatalogHealth,
+);
 
 router.get(
   '/builder/:productId',
@@ -566,12 +572,6 @@ router.get(
   requirePermissions(PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE),
   validate(z.object({ params: z.object({ productId: z.coerce.number().int().positive() }) })),
   commercialAdminController.builderHealth,
-);
-
-router.get(
-  '/builder/catalog-health',
-  requirePermissions(PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE),
-  commercialAdminController.builderCatalogHealth,
 );
 
 router.get(
@@ -696,7 +696,7 @@ router.post(
           imageAlt: z.string().max(180).nullable().optional(),
           imagePosition: z.string().regex(/^\d{1,3}% \d{1,3}%$/).optional(),
           dietaryTags: z.array(z.string().min(1).max(40)).max(10).optional(),
-          allergens: z.array(z.string().min(1).max(40)).max(10).optional(),
+
           spiceLevel: z.coerce.number().int().min(0).max(3).optional(),
           sortOrder: z.coerce.number().int().min(0).optional(),
           priceDelta: z.coerce.number().min(0),
@@ -717,7 +717,6 @@ router.patch(
   '/builder/options/:optionId',
   requireAnyPermission(
     PERMISSIONS.CATALOG_CUSTOMIZATION_WRITE,
-    PERMISSIONS.ALLERGEN_WRITE,
     PERMISSIONS.DIETARY_TAG_WRITE,
   ),
   validate(
@@ -731,7 +730,7 @@ router.patch(
           imageAlt: z.string().max(180).nullable().optional(),
           imagePosition: z.string().regex(/^\d{1,3}% \d{1,3}%$/).optional(),
           dietaryTags: z.array(z.string().min(1).max(40)).max(10).optional(),
-          allergens: z.array(z.string().min(1).max(40)).max(10).optional(),
+
           spiceLevel: z.coerce.number().int().min(0).max(3).optional(),
           sortOrder: z.coerce.number().int().min(0).optional(),
           priceDelta: z.coerce.number().min(0).optional(),

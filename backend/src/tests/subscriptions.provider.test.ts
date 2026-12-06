@@ -8,6 +8,10 @@ test('la suscripción mensual usa PEN, una referencia estable y cancelación rea
   process.env.MERCADOPAGO_ACCESS_TOKEN = 'APP_USR-test-subscriptions';
   process.env.MERCADOPAGO_WEBHOOK_SECRET = 'test-secret';
   process.env.MERCADOPAGO_MODE = 'test';
+  process.env.CULQI_PUBLIC_KEY = '';
+  process.env.CULQI_SECRET_KEY = '';
+  process.env.CULQI_WEBHOOK_USERNAME = '';
+  process.env.CULQI_WEBHOOK_PASSWORD = '';
   process.env.STRIPE_SECRET_KEY = '';
   process.env.STRIPE_WEBHOOK_SECRET = '';
   const { mpSubscriptions } = await import('../modules/subscriptions/mercadoPagoSubscriptions');

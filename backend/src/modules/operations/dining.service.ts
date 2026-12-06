@@ -209,7 +209,7 @@ const createOrderItems = async (
       lineTotal: line.lineTotal,
       taxableBase: tax.base,
       taxTotal: tax.tax,
-      allergenSnapshotJson: [],
+
       specialInstructions: source?.specialInstructions?.trim() || null,
     }, { transaction });
 

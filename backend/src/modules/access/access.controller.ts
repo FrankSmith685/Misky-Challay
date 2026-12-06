@@ -22,7 +22,8 @@ export const accessController = {
   }),
 
   roles: asyncHandler(async (req: Request, res: Response) => {
-    const roles = await accessService.listRoles(req.query.includeArchived === 'true');
+    const includeArchived = req.user?.isSuperAdmin === true && req.query.includeArchived === 'true';
+    const roles = await accessService.listRoles(includeArchived);
     return ok(res, roles, `${roles.length} roles`);
   }),
 

@@ -56,6 +56,14 @@ export const accountController = {
     await notificationFeed.read(req.user!, req.body ?? { all: true });
     return ok(res, null, 'Notificaciones marcadas como leidas');
   }),
+  clearReadNotifications: asyncHandler(async (req: Request, res: Response) => {
+    const dismissedCount = await notificationFeed.clearRead(req.user!, req.query.audience as FeedAudience | undefined);
+    return ok(res, { dismissedCount }, 'Notificaciones leidas ocultadas');
+  }),
+  removeNotification: asyncHandler(async (req: Request, res: Response) => {
+    await notificationFeed.remove(req.user!, Number(req.params.id), req.query.audience as FeedAudience | undefined);
+    return ok(res, null, 'Notificación eliminada');
+  }),
   getFoodPreferences: asyncHandler(async (req: Request, res: Response) =>
     ok(res, await accountService.getFoodPreferences(requireUserId(req))),
   ),

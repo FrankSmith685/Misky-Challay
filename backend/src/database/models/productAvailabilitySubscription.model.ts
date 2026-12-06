@@ -57,8 +57,8 @@ ProductAvailabilitySubscription.init(
     },
     notifiedAt: { type: DataTypes.DATE, allowNull: true },
     cancelledAt: { type: DataTypes.DATE, allowNull: true },
-    createdAt: DataTypes.DATE,
-    updatedAt: DataTypes.DATE,
+    createdAt: { type: DataTypes.DATE, allowNull: false },
+    updatedAt: { type: DataTypes.DATE, allowNull: false },
   },
   {
     sequelize,

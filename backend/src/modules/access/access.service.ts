@@ -128,7 +128,7 @@ const PERMISSION_DEPENDENCIES: Record<string, string[]> = {
   'catalog.category.write': ['catalog.product.read'],
   'catalog.availability.write': ['catalog.product.read'],
   'catalog.customization.write': ['catalog.product.read'],
-  'allergen.write': ['catalog.product.read'],
+
   'dietary_tag.write': ['catalog.product.read'],
   'experience.write': ['experience.read'],
   'experience.publish': ['experience.read'],

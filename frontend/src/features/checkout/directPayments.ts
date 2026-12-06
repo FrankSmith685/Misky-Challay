@@ -1,5 +1,11 @@
 import { api } from '@services/api/client';
 import type { ApiSuccess } from '@/types/api';
+import { getGuestOrderToken } from './services/checkout.service';
+
+const guestConfig = (orderNumber?: string) => {
+  const token = orderNumber ? getGuestOrderToken(orderNumber) : null;
+  return token ? { headers: { 'X-Guest-Order-Token': token } } : undefined;
+};
 
 export const isDemoDirectQr = (url: string): boolean => {
   try { return /\/images\/payments\/demo-(yape|plin)-qr\.svg$/.test(new URL(url, 'https://local.invalid').pathname); }
@@ -33,7 +39,9 @@ export const PAYMENT_STAGE_LABELS = {
 
 export interface DirectPaymentDetail {
   paymentId: number;
-  provider: 'yape' | 'plin';
+  provider: 'yape' | 'plin' | 'culqi';
+  paymentMethod: 'yape' | 'plin';
+  automatic: boolean;
   amount: number;
   currency: string;
   stage: 'FULL' | 'DEPOSIT' | 'BALANCE';
@@ -125,17 +133,17 @@ export interface DirectPaymentList {
 }
 
 export const directPaymentsApi = {
-  async detail(id: number): Promise<DirectPaymentDetail> {
-    return (await api.get<ApiSuccess<DirectPaymentDetail>>(`/payments/${id}/mobile`)).data.data;
+  async detail(id: number, orderNumber?: string): Promise<DirectPaymentDetail> {
+    return (await api.get<ApiSuccess<DirectPaymentDetail>>(`/payments/${id}/mobile`, guestConfig(orderNumber))).data.data;
   },
-  async report(id: number, report: DirectPaymentReport): Promise<DirectPaymentDetail> {
+  async report(id: number, report: DirectPaymentReport, orderNumber?: string): Promise<DirectPaymentDetail> {
     return (
-      await api.post<ApiSuccess<DirectPaymentDetail>>(`/payments/${id}/mobile/report`, report)
+      await api.post<ApiSuccess<DirectPaymentDetail>>(`/payments/${id}/mobile/report`, report, guestConfig(orderNumber))
     ).data.data;
   },
   async list(
     branchId: number | null | undefined,
-    filters: { state?: string; provider?: string; search?: string; page?: number; from?: string; to?: string },
+    filters: { state?: string; provider?: string; origin?: string; search?: string; page?: number; from?: string; to?: string },
     signal?: AbortSignal,
   ): Promise<DirectPaymentList> {
     return (
@@ -190,7 +198,7 @@ export const directPaymentsApi = {
     return (
       await api.post<ApiSuccess<{ directPayment: DirectPaymentDetail }>>(
         `/orders/${orderNumber}/payment/balance`,
-        { method },
+        { method }, guestConfig(orderNumber),
       )
     ).data.data.directPayment;
   },

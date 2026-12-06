@@ -43,8 +43,8 @@ CashMovement.init(
     orderId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true },
     reason: { type: DataTypes.STRING(255), allowNull: false },
     actorId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true },
-    createdAt: DataTypes.DATE,
-    updatedAt: DataTypes.DATE,
+    createdAt: { type: DataTypes.DATE, allowNull: false },
+    updatedAt: { type: DataTypes.DATE, allowNull: false },
   },
   {
     sequelize,

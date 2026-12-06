@@ -59,8 +59,8 @@ MediaAsset.init(
       { name: 'uq_media_assets_filename', unique: true, fields: ['filename'] },
       { name: 'uq_media_assets_sha256', unique: true, fields: ['sha256'] },
       { fields: ['category'] },
-      { fields: ['review_status'] },
       { fields: ['created_at'] },
+      { name: 'idx_media_assets_review_status', fields: ['review_status'] },
     ],
   },
 );

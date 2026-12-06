@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { authenticate } from '@middlewares/auth.middleware';
+import { authenticate, optionalAuth } from '@middlewares/auth.middleware';
 import { requirePermissions, requireAnyPermission } from '@middlewares/rbac.middleware';
 import { validate } from '@middlewares/validate.middleware';
 import { PERMISSIONS } from '@config/constants';
@@ -9,17 +9,18 @@ import { ok } from '@shared/http/ApiResponse';
 import { audit } from '@shared/utils/audit';
 import { branchScopeCheck, resolveOptionalBranchId } from '@shared/utils/scope';
 import { directPaymentsService } from './directPayments.service';
+import { guestTokenFromRequest } from '@modules/orders/guestAccess';
 
 const router = Router();
 const params = z.object({ paymentId: z.coerce.number().int().positive() });
 const access = (req: import('express').Request) =>
-  req.user!.isSuperAdmin ||
-  req.user!.permissions.some(
+  req.user && (req.user.isSuperAdmin ||
+  req.user.permissions.some(
     (permission) =>
       permission === PERMISSIONS.PAYMENT_VERIFY || permission === PERMISSIONS.PAYMENT_REFUND,
-  )
+  ))
     ? { scopeCheck: branchScopeCheck(req) }
-    : { userId: req.user!.sub };
+    : { userId: req.user?.sub, guestToken: guestTokenFromRequest(req) };
 
 export const directReportBody = z.object({
   operationCode: z
@@ -58,6 +59,7 @@ router.get(
           ])
           .optional(),
         provider: z.enum(['yape', 'plin']).optional(),
+        origin: z.enum(['MANUAL', 'AUTOMATIC']).optional(),
         search: z.string().trim().max(80).optional(),
         from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha inicial inválida').optional(),
         to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha final inválida').optional(),
@@ -81,7 +83,7 @@ router.get(
 
 router.get(
   '/:paymentId/mobile',
-  authenticate,
+  optionalAuth,
   validate(z.object({ params })),
   asyncHandler(async (req, res) => {
     return ok(res, await directPaymentsService.detail(Number(req.params.paymentId), access(req)));
@@ -90,13 +92,14 @@ router.get(
 
 router.post(
   '/:paymentId/mobile/report',
-  authenticate,
+  optionalAuth,
   validate(z.object({ params, body: directReportBody })),
   asyncHandler(async (req, res) => {
     const result = await directPaymentsService.report(
       Number(req.params.paymentId),
-      req.user!.sub,
+      req.user?.sub ?? null,
       req.body,
+      guestTokenFromRequest(req),
     );
     await audit(req, {
       action: 'payment.mobile.report',

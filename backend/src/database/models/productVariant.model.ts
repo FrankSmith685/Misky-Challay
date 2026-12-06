@@ -9,6 +9,10 @@ import {
 import { sequelize } from '../connection';
 import type { ProductNutrition } from './productNutrition.model';
 import type { CakeEffort } from './cakeProduction.model';
+import type { Presentation } from '../../modules/catalog/productProfiles';
+import { SALE_FORMATS, type SaleFormat } from '../../modules/catalog/saleFormats';
+
+export { SALE_FORMATS, type SaleFormat } from '../../modules/catalog/saleFormats';
 
 /** Tabla `product_variants`: la presentacion comprable (Regular, Grande...). */
 export class ProductVariant extends Model<
@@ -22,6 +26,8 @@ export class ProductVariant extends Model<
   declare basePrice: number;
   declare servingSize: CreationOptional<number | null>;
   declare servingUnit: CreationOptional<string | null>;
+  declare saleFormat: CreationOptional<SaleFormat | null>;
+  declare presentationJson: CreationOptional<Presentation | null>;
   declare productionMinutesJson: CreationOptional<CakeEffort>;
   declare isDefault: CreationOptional<boolean>;
   declare isActive: CreationOptional<boolean>;
@@ -43,6 +49,8 @@ ProductVariant.init(
     basePrice: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
     servingSize: { type: DataTypes.DECIMAL(8, 2), allowNull: true },
     servingUnit: { type: DataTypes.STRING(10), allowNull: true, defaultValue: 'g' },
+    saleFormat: { type: DataTypes.ENUM(...SALE_FORMATS), allowNull: true, defaultValue: null },
+    presentationJson: { type: DataTypes.JSON, allowNull: true },
     productionMinutesJson: { type: DataTypes.JSON, allowNull: false, defaultValue: {} },
     isDefault: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     isActive: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },

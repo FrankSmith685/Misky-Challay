@@ -56,8 +56,26 @@ export const monotonicDeliveryState = (current: string, incoming: string): strin
   if (incoming === 'FAILED' && !['DELIVERED', 'READ'].includes(current)) return 'FAILED';
   return (ranks[incoming] ?? -1) > (ranks[current] ?? -1) ? incoming : current;
 };
+
+/** Productos que se muestran en el submenú comercial del bot, en este orden. */
+export const FEATURED_PRODUCT_SLUGS = [
+  'fatia-de-vainilla-con-pudin',
+  'torta-vainilla',
+  'torta-a-tu-gusto',
+] as const;
+
+export type FeaturedProductLink = { name: string; url: string };
+
 export const botMenu = (welcome: string): string =>
-  `${welcome}\n\n1. Consultar mi pedido\n2. Cómo pagar con Yape o Plin\n3. Horarios y delivery\n4. Hablar con una persona\n\nEscribe el número de una opción. Escribe BAJA para desactivar avisos o ALTA para permitirlos de nuevo.`;
+  `${welcome}\n\n1. Consultar mi pedido\n2. Cómo pagar con Yape o Plin\n3. Horarios y delivery\n4. Hablar con una persona\n5. Ver productos destacados\n\nResponde con el número de una opción.`;
+
+export const featuredProductsMenu = (products: FeaturedProductLink[]): string =>
+  products.length
+    ? `✨ Productos destacados\n\n${products.map((product, index) => `${index + 1}. ${product.name}`).join('\n')}\n\nResponde ${products.length === 1 ? '1' : products.length === 2 ? '1 o 2' : '1, 2 o 3'} para abrir el producto.\nEscribe 0 para volver al menú.`
+    : 'Ahora mismo no tenemos productos destacados disponibles. Escribe 0 para volver al menú.';
+
+export const featuredProductReply = (product: FeaturedProductLink): string =>
+  `✨ ${product.name}\n\nÁbrelo aquí para ver sus detalles y pedirlo:\n${product.url}\n\nEscribe 0 para volver al menú.`;
 export const escapeMessageHtml = (value: string) =>
   value.replace(
     /[&<>"']/g,

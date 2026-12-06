@@ -1,5 +1,8 @@
 import { api } from '@services/api/client';
+import type { CustomerDetails } from '@features/catalog/customerDetails';
+import type { ProductProfile, Presentation } from '@features/catalog/productProfiles';
 import type { ApiSuccess } from '@/types/api';
+import type { SaleFormat } from '@features/catalog/salePresentation';
 import type { ProductFamily, PreparationMode } from '@features/catalog/pastry';
 
 export interface AdminVariant {
@@ -9,22 +12,26 @@ export interface AdminVariant {
   basePrice: number;
   servingSize: number | null;
   servingUnit: string | null;
+  saleFormat?: SaleFormat | null; presentationJson?: Presentation | null;
   isDefault: boolean;
   isActive: boolean;
   version: number;
 }
 
 export interface AdminProduct {
+  customerDetailsJson?: CustomerDetails | null;
   id: number;
   name: string;
   slug: string;
   description: string | null;
   type: 'FIXED' | 'CUSTOMIZABLE';
+  catalogOptionsManaged?: boolean;
   family: ProductFamily;
+  productProfile?: ProductProfile | null;
+  linkedProductId?: number | null;
   preparationMode: PreparationMode;
   status: 'DRAFT' | 'ACTIVE' | 'INACTIVE';
   archivedAt: string | null;
-  allergensReviewedAt: string | null;
   isFeatured: boolean;
   imageUrl: string | null;
   imageAlt: string | null;
@@ -33,8 +40,6 @@ export interface AdminProduct {
   /** El menú público de tortas exige un perfil activo además del estado Publicado. */
   cakeProfile?: { isActive: boolean; saleMode: 'STANDARD' | 'SEMI_CUSTOM' | 'ADVANCED'; minLeadHours: number } | null;
   variants: AdminVariant[];
-  dietaryTags: Array<{ id: number; code: string; name: string }>;
-  allergens: Array<{ id: number; code: string; name: string }>;
 }
 
 export interface CatalogMeta {
@@ -42,14 +47,14 @@ export interface CatalogMeta {
     id: number;
     name: string;
     slug: string;
+    family: ProductFamily;
+  productProfile?: ProductProfile | null;
     imageUrl: string | null;
     productCount: number;
     sortOrder: number;
     isActive: boolean;
     version: number;
   }>;
-  allergens: Array<{ id: number; code: string; name: string }>;
-  dietaryTags: Array<{ id: number; code: string; name: string }>;
   health?: {
     total: number;
     active: number;
@@ -57,7 +62,6 @@ export interface CatalogMeta {
     inactive: number;
     withoutImage: number;
     withoutActiveVariant: number;
-    pendingAllergenReview: number;
   };
 }
 
@@ -91,19 +95,25 @@ export const catalogAdminApi = {
   },
 
   async createProduct(input: {
+    customerDetailsJson?: CustomerDetails | null;
     name: string;
     categoryId: number;
     type: 'FIXED' | 'CUSTOMIZABLE';
     family?: ProductFamily;
+    productProfile?: ProductProfile;
+    linkedProductId?: number | null;
     preparationMode?: PreparationMode;
     minLeadHours?: number;
     servingSize?: number | null;
     servingUnit?: string;
+    saleFormat?: SaleFormat | null; presentationJson?: Presentation | null;
     description?: string;
     imageUrl?: string | null;
     imageAlt?: string | null;
     variantName: string;
     basePrice: number;
+    cakePresentations?: Array<{ name: string; servings: number; basePrice: number }>;
+    cakeQuoteEnabled?: boolean;
   }): Promise<{ id: number; slug: string }> {
     const { data } = await api.post<ApiSuccess<{ id: number; slug: string }>>(`${BASE}/products`, input);
     return data.data;
@@ -116,11 +126,14 @@ export const catalogAdminApi = {
       description?: string | null;
       categoryId?: number;
       family?: ProductFamily;
+    productProfile?: ProductProfile;
+    linkedProductId?: number | null;
       preparationMode?: PreparationMode;
       isFeatured?: boolean;
       imageUrl?: string | null;
       imageAlt?: string | null;
       expectedVersion?: number;
+      presentations?: Array<{ id: number; expectedVersion: number; name: string; basePrice: number; saleFormat?: SaleFormat | null; presentationJson: Presentation }>;
     },
   ): Promise<void> {
     await api.patch(`${BASE}/products/${productId}`, input);
@@ -163,26 +176,13 @@ export const catalogAdminApi = {
   /** Cambiar el PRECIO queda auditado en el backend. */
   async updateVariant(
     variantId: number,
-    input: { name?: string; basePrice?: number; servingSize?: number | null; servingUnit?: string; isActive?: boolean; expectedVersion?: number },
+    input: { name?: string; basePrice?: number; servingSize?: number | null; servingUnit?: string; saleFormat?: SaleFormat | null; presentationJson?: Presentation | null; isActive?: boolean; expectedVersion?: number },
   ): Promise<void> {
     await api.patch(`${BASE}/variants/${variantId}`, input);
   },
 
-  async addVariant(productId: number, input: { name: string; basePrice: number; servingSize?: number | null; servingUnit?: string }): Promise<void> {
+  async addVariant(productId: number, input: { name: string; basePrice: number; servingSize?: number | null; servingUnit?: string; saleFormat?: SaleFormat | null; presentationJson?: Presentation | null }): Promise<void> {
     await api.post(`${BASE}/products/${productId}/variants`, input);
-  },
-
-  async setAllergens(productId: number, allergenIds: number[]): Promise<void> {
-    await api.patch(`${BASE}/products/${productId}/allergens`, { allergenIds, reviewed: true });
-  },
-
-  async initializeAllergens(): Promise<number> {
-    const { data } = await api.post<ApiSuccess<Array<{ id: number }>>>(`${BASE}/allergens/initialize`);
-    return data.data.length;
-  },
-
-  async setDietaryTags(productId: number, tagIds: number[]): Promise<void> {
-    await api.patch(`${BASE}/products/${productId}/dietary-tags`, { tagIds });
   },
 
   async setAvailability(
@@ -198,11 +198,11 @@ export const catalogAdminApi = {
     });
   },
 
-  async createCategory(input: { name: string; imageUrl?: string | null; sortOrder?: number; isActive?: boolean }): Promise<{ id: number }> {
+  async createCategory(input: { name: string; family: ProductFamily; productProfile?: ProductProfile; imageUrl?: string | null; sortOrder?: number; isActive?: boolean }): Promise<{ id: number }> {
     const { data } = await api.post<ApiSuccess<{ id: number }>>(`${BASE}/categories`, input);
     return data.data;
   },
-  async updateCategory(id: number, input: { name?: string; imageUrl?: string | null; sortOrder?: number; isActive?: boolean; expectedVersion?: number }): Promise<void> {
+  async updateCategory(id: number, input: { name?: string; family?: ProductFamily; productProfile?: ProductProfile; imageUrl?: string | null; sortOrder?: number; isActive?: boolean; expectedVersion?: number }): Promise<void> {
     await api.patch(`${BASE}/categories/${id}`, input);
   },
   async deleteCategory(id: number): Promise<void> {

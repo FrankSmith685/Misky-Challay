@@ -15,7 +15,6 @@ import {
   FormGroup,
   FormLabel,
   IconButton,
-  InputAdornment,
   LinearProgress,
   Link as MuiLink,
   Menu,
@@ -50,7 +49,6 @@ import {
   Plus,
   ShieldCheck,
   ShoppingBag,
-  Search,
   Sparkles,
 } from 'lucide-react';
 import toast from '@components/mui/MuiToast';
@@ -68,8 +66,8 @@ import {
   Chip as AppChip,
   Checkbox as AppCheckbox,
   Drawer as AppDrawer,
-  FormActions,
   FormGrid,
+  FormSaveBar,
   FormSection,
   FormStack,
   Input as AppInput,
@@ -88,8 +86,8 @@ import {
   Tooltip as AppTooltip,
   Tr,
 } from '@components/ui';
-import { cn } from '@lib/cn';
-import { PageHeader } from '@components/common/PageHeader';
+import { ResponsiveSectionNav } from '@components/ui/ResponsiveSectionNav';
+import { AdminPageHeader } from '@features/admin/components/AdminPageHeader';
 import { ComponentDoc, Label, SectionHeader } from '../designSystem/DocParts';
 import { ThemeEditor } from '../components/ThemeEditor';
 import { useThemeSettings } from '@/theme/ThemeSettingsProvider';
@@ -196,7 +194,7 @@ const Swatch = ({ token, hex }: { token: string; hex: string }) => {
         </span>
       </div>
       <p className="mt-1.5 text-xs font-medium text-ink">{token}</p>
-      <p className="text-[11px] uppercase text-ink-muted">{hex}</p>
+      <p className="text-label uppercase text-ink-muted">{hex}</p>
     </button>
   );
 };
@@ -389,6 +387,9 @@ const ButtonsSection: FC = () => {
 const FormsSection: FC = () => {
   const [delivery, setDelivery] = useState('delivery');
   const [notifications, setNotifications] = useState(true);
+  const [contact, setContact] = useState({ name: '', phone: '', notes: '' });
+  const [savedContact, setSavedContact] = useState(contact);
+  const contactEdited = contact.name !== savedContact.name || contact.phone !== savedContact.phone || contact.notes !== savedContact.notes;
 
   return (
     <div>
@@ -505,29 +506,24 @@ const FormsSection: FC = () => {
         </ComponentDoc>
 
         <ComponentDoc
-          name="Patron de formulario"
+          name="Patrón de formulario"
           tag="@components/ui"
-          description="Ejemplo completo con jerarquia, espacio entre campos y acciones claramente separadas."
+          description="Agrupa campos relacionados y muestra si hay cambios pendientes de guardar."
           canvasClassName="items-stretch"
-          code={`<FormSection title="Datos de contacto">\n  <FormStack>\n    <FormGrid>...</FormGrid>\n    <Textarea ... />\n  </FormStack>\n  <FormActions>...</FormActions>\n</FormSection>`}
+          code={`<form onSubmit={save}>\n  <FormSection title="Datos de contacto">\n    <FormGrid>...</FormGrid>\n  </FormSection>\n  <FormSaveBar dirty={dirty} saving={saving} onDiscard={reset} />\n</form>`}
         >
-          <FormSection
-            title="Datos de contacto"
-            description="Todos los campos relacionados viven dentro del mismo bloque."
-            className="w-full"
-          >
-            <FormStack>
-              <FormGrid>
-                <AppInput label="Nombre completo" placeholder="Andrea Torres" />
-                <AppInput label="Telefono" type="tel" placeholder="+51 999 999 999" />
-              </FormGrid>
-              <AppTextarea label="Indicaciones" rows={3} placeholder="Piso, referencia o persona de contacto" />
-            </FormStack>
-            <FormActions>
-              <AppButton variant="ghost">Cancelar</AppButton>
-              <AppButton>Guardar cambios</AppButton>
-            </FormActions>
-          </FormSection>
+          <form className="grid w-full min-w-0 gap-3" onSubmit={(event) => { event.preventDefault(); setSavedContact(contact); }}>
+            <FormSection title="Datos de contacto">
+              <FormStack>
+                <FormGrid maxColumns={2}>
+                  <AppInput label="Nombre completo" placeholder="Andrea Torres" value={contact.name} onChange={(event) => setContact({ ...contact, name: event.target.value })} />
+                  <AppInput label="Teléfono" type="tel" placeholder="+51 999 999 999" value={contact.phone} onChange={(event) => setContact({ ...contact, phone: event.target.value })} />
+                </FormGrid>
+                <AppTextarea label="Indicaciones" rows={3} placeholder="Piso, referencia o persona de contacto" value={contact.notes} onChange={(event) => setContact({ ...contact, notes: event.target.value })} />
+              </FormStack>
+            </FormSection>
+            <FormSaveBar dirty={contactEdited} saving={false} onDiscard={() => setContact(savedContact)} />
+          </form>
         </ComponentDoc>
       </div>
     </div>
@@ -571,7 +567,7 @@ const DataSection: FC = () => (
 
       <ComponentDoc
         docId="chip"
-        code={`import { Chip } from '@components/ui';\n\n<Chip active onClick={() => setFilter('hoy')}>Hoy</Chip>\n<Chip onRemove={() => quitar('sin gluten')}>Sin gluten</Chip>`}
+        code={`import { Chip } from '@components/ui';\n\n<Chip active onClick={() => setFilter('hoy')}>Hoy</Chip>`}
       >
         <AppChip>Neutro</AppChip>
         <AppChip active>Seleccionado</AppChip>
@@ -719,7 +715,11 @@ const NavigationSection: FC = () => {
         </ComponentDoc>
 
         <ComponentDoc docId="tabs" canvasClassName="items-stretch">
-          <Tabs value={tab} onChange={(_, value) => setTab(value)}>
+          <Tabs
+            value={tab}
+            onChange={(_, value) => setTab(value)}
+            sx={{ '& .MuiTab-root': { flex: { xs: 1, sm: '0 0 auto' }, minWidth: { xs: 0, sm: 90 }, px: { xs: 1, sm: 2 } } }}
+          >
             <Tab label="Resumen" value="resumen" />
             <Tab label="Detalle" value="detalle" />
             <Tab label="Historial" value="historial" />
@@ -905,11 +905,14 @@ const SECTIONS: Record<string, { label: string; Component: FC }> = {
   contenido: { label: 'Contenido', Component: ContentSection },
 };
 
-const FOUNDATION_ITEMS = [
-  { key: 'intro', label: 'Introducción', section: 'intro' },
-  { key: 'tema', label: 'Tema gestionable', section: 'tema' },
-  { key: 'colores', label: 'Colores', section: 'colores' },
-] as const;
+const FOUNDATION_GROUP = {
+  label: 'Fundamentos',
+  items: [
+    { value: 'intro', label: 'Introducción', section: 'intro' },
+    { value: 'tema', label: 'Tema gestionable', section: 'tema' },
+    { value: 'colores', label: 'Colores', section: 'colores' },
+  ],
+} as const;
 
 const COMPONENT_GROUPS = [
   { label: 'Tipografía', section: 'tipografia', ids: ['typography'] },
@@ -922,17 +925,22 @@ const COMPONENT_GROUPS = [
   { label: 'Superficies y contenido', section: 'contenido', ids: ['card', 'paper', 'accordion', 'divider'] },
 ] as const;
 
-const COMPONENT_ITEMS = COMPONENT_GROUPS.flatMap((group) =>
-  group.ids.map((docId) => ({
-    key: docId,
-    label: getDoc(docId)?.name ?? docId,
-    section: group.section,
-    docId,
-    group: group.label,
-  })),
-);
+const COMPONENT_NAV_GROUPS = COMPONENT_GROUPS.map(({ label, section, ids }) => ({
+  label,
+  items: ids.map((docId) => {
+    const doc = getDoc(docId);
+    return {
+      value: docId,
+      label: doc?.name ?? docId,
+      section,
+      docId,
+      searchText: `${doc?.name ?? ''} ${doc?.description ?? ''} ${label}`.toLowerCase(),
+    };
+  }),
+}));
 
-const NAV_ITEMS = [...FOUNDATION_ITEMS, ...COMPONENT_ITEMS];
+const COMPONENT_ITEMS = COMPONENT_NAV_GROUPS.flatMap(({ items }) => items);
+const NAV_ITEMS = [...FOUNDATION_GROUP.items, ...COMPONENT_ITEMS];
 
 const DesignSystemPage = () => {
   const [active, setActive] = useState('intro');
@@ -941,18 +949,17 @@ const DesignSystemPage = () => {
   const ActiveComponent = SECTIONS[active].Component;
 
   const currentKey = selectedDoc ?? active;
-  const index = NAV_ITEMS.findIndex((item) => item.key === currentKey);
+  const index = NAV_ITEMS.findIndex((item) => item.value === currentKey);
   const prevItem = index > 0 ? NAV_ITEMS[index - 1] : null;
   const nextItem = index < NAV_ITEMS.length - 1 ? NAV_ITEMS[index + 1] : null;
 
-  const filteredGroups = COMPONENT_GROUPS.map((group) => ({
-    ...group,
-    ids: group.ids.filter((id) => {
-      const doc = getDoc(id);
-      const haystack = `${doc?.name ?? ''} ${doc?.description ?? ''} ${group.label}`.toLowerCase();
-      return haystack.includes(query.trim().toLowerCase());
-    }),
-  })).filter((group) => group.ids.length > 0);
+  const searchQuery = query.trim().toLowerCase();
+  const groups = searchQuery
+    ? COMPONENT_NAV_GROUPS.map(({ label, items }) => ({
+        label,
+        items: items.filter(({ searchText }) => searchText.includes(searchQuery)),
+      })).filter(({ items }) => items.length > 0)
+    : [FOUNDATION_GROUP, ...COMPONENT_NAV_GROUPS];
 
   const goTo = (item: (typeof NAV_ITEMS)[number]) => {
     setActive(item.section);
@@ -972,11 +979,10 @@ const DesignSystemPage = () => {
   }, [active, selectedDoc]);
 
   return (
-    <div className="mx-auto max-w-8xl pb-16">
-      {/* Encabezado: el mismo `PageHeader` que las otras dieciseis pantallas. El
-          hero artesanal que habia aqui era, junto al del Resumen, lo primero que
-          ve un administrador general, y no compartia ni tipografia ni ritmo. */}
-      <PageHeader
+    <div className="mx-auto grid min-w-0 max-w-8xl gap-3 pb-16 sm:gap-4">
+      {/* El sistema de diseño usa el mismo encabezado que todos los módulos del panel. */}
+      <AdminPageHeader
+        className="mb-0"
         eyebrow="Sistema de diseño"
         title="Componentes de Misky Challay"
         description="Cada componente tiene su entrada individual, demo en vivo, documentación de props y código de referencia. El tema se gestiona desde un solo lugar."
@@ -990,101 +996,26 @@ const DesignSystemPage = () => {
         }
       />
 
-      {/* Selector individual de componente (móviles) */}
-      <div className="mt-6 md:hidden">
-        <TextField
-          select
-          fullWidth
-          size="small"
-          value={currentKey}
-          onChange={(event) => {
-            const item = NAV_ITEMS.find((candidate) => candidate.key === event.target.value);
-            if (item) goTo(item);
-          }}
-          label="Buscar componente"
-        >
-          {FOUNDATION_ITEMS.map((item) => <MenuItem key={item.key} value={item.key}>{item.label}</MenuItem>)}
-          {COMPONENT_GROUPS.map((group) => [
-            <MenuItem key={`${group.label}-title`} disabled sx={{ opacity: 0.72, fontSize: 11, textTransform: 'uppercase' }}>{group.label}</MenuItem>,
-            ...group.ids.map((id) => <MenuItem key={id} value={id} sx={{ pl: 3 }}>{getDoc(id)?.name ?? id}</MenuItem>),
-          ])}
-        </TextField>
-      </div>
-
-      <div className="mt-8 flex gap-6 lg:gap-8">
-        {/* Navegacion (tablet y escritorio) */}
-        <aside className="hidden w-48 shrink-0 md:block lg:w-52">
-          <div className="sticky top-6 max-h-[calc(100vh-48px)] overflow-y-auto pr-2 admin-scrollbar">
-            <TextField
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Buscar componente…"
-              size="small"
-              fullWidth
-              slotProps={{ input: { startAdornment: <InputAdornment position="start"><Search className="size-4" /></InputAdornment> } }}
-              sx={{ mb: 2 }}
-            />
-
-            {!query && (
-              <div className="mb-5">
-                <p className="mb-1 px-3 text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Fundamentos</p>
-                <nav className="space-y-0.5">
-                  {FOUNDATION_ITEMS.map((item) => (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() => goTo(item)}
-                      aria-current={currentKey === item.key ? 'page' : undefined}
-                      className={cn(
-                        'block w-full border-l-2 py-1.5 pl-3 text-left text-sm transition-colors',
-                        currentKey === item.key
-                          ? 'border-brand-600 bg-brand-50 font-medium text-brand-700'
-                          : 'border-transparent text-ink-muted hover:border-line hover:bg-surface-muted hover:text-ink',
-                      )}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </nav>
-              </div>
-            )}
-
-            <div className="grid gap-5">
-              {filteredGroups.map((group) => (
-                <div key={group.label}>
-                  <div className="mb-1 flex items-center justify-between px-3">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">{group.label}</p>
-                    <span className="text-[10px] text-ink-muted">{group.ids.length}</span>
-                  </div>
-                  <nav className="space-y-0.5">
-                    {group.ids.map((id) => {
-                      const item = COMPONENT_ITEMS.find((candidate) => candidate.docId === id)!;
-                      return (
-                        <button
-                          key={id}
-                          type="button"
-                          onClick={() => goTo(item)}
-                          aria-current={selectedDoc === id ? 'page' : undefined}
-                          className={cn(
-                            'block w-full border-l-2 py-1.5 pl-3 text-left text-sm transition-colors',
-                            selectedDoc === id
-                              ? 'border-brand-600 bg-brand-50 font-semibold text-brand-700'
-                              : 'border-transparent text-ink-muted hover:border-line hover:bg-surface-muted hover:text-ink',
-                          )}
-                        >
-                          {item.label}
-                        </button>
-                      );
-                    })}
-                  </nav>
-                </div>
-              ))}
-              {filteredGroups.length === 0 && <p className="px-3 py-4 text-sm text-ink-muted">No encontramos ese componente.</p>}
-            </div>
-          </div>
-        </aside>
-
-        <main className="min-w-0 flex-1">
+      <ResponsiveSectionNav
+        variant="sidebar"
+        label="Sección o componente"
+        navigationLabel="Componentes del sistema de diseño"
+        stackContentFields={false}
+        value={currentKey}
+        groups={groups}
+        search={{
+          label: 'Buscar componente',
+          placeholder: 'Buscar componente…',
+          value: query,
+          onChange: setQuery,
+          emptyMessage: 'No encontramos ese componente.',
+        }}
+        onChange={(value) => {
+          const item = NAV_ITEMS.find((candidate) => candidate.value === value);
+          if (item) goTo(item);
+        }}
+      >
+        <section aria-label="Documentación de componentes" className="min-w-0">
           {selectedDoc && (
             <Paper
               variant="outlined"
@@ -1124,7 +1055,7 @@ const DesignSystemPage = () => {
           </div>
 
           {/* Paginador entre secciones */}
-          <div className="mt-12 grid grid-cols-2 gap-3 border-t border-line pt-6">
+          <div className="mt-12 grid grid-cols-1 gap-3 border-t border-line pt-6 min-[480px]:grid-cols-2">
             {prevItem ? (
               <button
                 type="button"
@@ -1133,12 +1064,12 @@ const DesignSystemPage = () => {
               >
                 <ArrowLeft className="size-4 shrink-0 text-ink-muted" />
                 <span className="min-w-0">
-                  <span className="block text-[11px] uppercase tracking-wide text-ink-muted">Anterior</span>
-                  <span className="block truncate text-sm font-medium text-ink">{prevItem.label}</span>
+                  <span className="block text-label uppercase tracking-wide text-ink-muted">Anterior</span>
+                  <span className="block wrap-anywhere text-sm font-medium text-ink">{prevItem.label}</span>
                 </span>
               </button>
             ) : (
-              <span />
+              <span className="hidden min-[480px]:block" />
             )}
 
             {nextItem ? (
@@ -1148,17 +1079,17 @@ const DesignSystemPage = () => {
                 className="flex items-center justify-end gap-3 rounded-card border border-line px-4 py-3 text-right transition-colors hover:border-brand-300 hover:bg-surface-muted"
               >
                 <span className="min-w-0">
-                  <span className="block text-[11px] uppercase tracking-wide text-ink-muted">Siguiente</span>
-                  <span className="block truncate text-sm font-medium text-ink">{nextItem.label}</span>
+                  <span className="block text-label uppercase tracking-wide text-ink-muted">Siguiente</span>
+                  <span className="block wrap-anywhere text-sm font-medium text-ink">{nextItem.label}</span>
                 </span>
                 <ArrowRight className="size-4 shrink-0 text-ink-muted" />
               </button>
             ) : (
-              <span />
+              <span className="hidden min-[480px]:block" />
             )}
           </div>
-        </main>
-      </div>
+        </section>
+      </ResponsiveSectionNav>
     </div>
   );
 };

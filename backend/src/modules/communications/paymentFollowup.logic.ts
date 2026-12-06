@@ -33,7 +33,7 @@ export const verifiedUnpaidOutcome = (outcome: WebhookOutcome | null): boolean =
     outcome &&
     (outcome.kind === 'FAILED' ||
       (outcome.kind === 'IGNORED' &&
-        ['order.created', 'checkout.session.open'].includes(outcome.eventType))),
+        ['order.created', 'checkout.session.open', 'checkout.pending'].includes(outcome.eventType))),
   );
 
 export const paymentFollowupSkipReason = (
@@ -52,7 +52,7 @@ export const paymentFollowupSkipReason = (
     return 'El pedido ya tiene un pago confirmado o devuelto.';
   if (hasReport) return 'El cliente ya reportó una transferencia; no se solicita otro pago.';
   if (payment.stage === 'BALANCE') return 'Este aviso solo corresponde al pago inicial del pedido.';
-  if (!['yape', 'plin', 'mercadopago', 'stripe', 'mock'].includes(payment.provider))
+  if (!['yape', 'plin', 'mercadopago', 'stripe', 'culqi', 'mock'].includes(payment.provider))
     return 'El medio de pago no admite este seguimiento.';
   if (event === 'PAYMENT_EXPIRED')
     return order.status === 'CANCELLED' && order.cancelReason === PAYMENT_EXPIRED_REASON

@@ -20,8 +20,8 @@ UserSession.init(
     id: { type: DataTypes.BIGINT.UNSIGNED, autoIncrement: true, primaryKey: true },
     userId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false },
     tokenHash: { type: DataTypes.STRING(64), allowNull: false },
-    createdAt: DataTypes.DATE,
-    lastSeenAt: DataTypes.DATE,
+    createdAt: { type: DataTypes.DATE, allowNull: false },
+    lastSeenAt: { type: DataTypes.DATE, allowNull: false },
     expiresAt: { type: DataTypes.DATE, allowNull: false },
     revokedAt: { type: DataTypes.DATE, allowNull: true },
     ip: { type: DataTypes.STRING(64), allowNull: true },
@@ -34,8 +34,8 @@ UserSession.init(
     tableName: 'user_sessions',
     updatedAt: false,
     indexes: [
-      { name: 'uq_user_sessions_token_hash', unique: true, fields: ['token_hash'] },
       { name: 'idx_user_sessions_user_status', fields: ['user_id', 'revoked_at', 'expires_at'] },
+      { name: 'token_hash', unique: true, fields: ['token_hash'] },
     ],
   },
 );

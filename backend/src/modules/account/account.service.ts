@@ -122,7 +122,7 @@ export const accountService = {
   async getFoodPreferences(userId: number) {
     const row = await UserPreference.findOne({ where: { userId } });
     return {
-      allergens: row?.allergens ?? [],
+
       dietaryTags: row?.dietaryTags ?? [],
       dislikedOptionIds: row?.dislikedOptionIds ?? [],
     };
@@ -131,14 +131,14 @@ export const accountService = {
   async updateFoodPreferences(userId: number, input: UpdateFoodPreferencesInput) {
     const [row] = await UserPreference.findOrCreate({
       where: { userId },
-      defaults: { userId, allergens: [], dietaryTags: [], dislikedOptionIds: [] },
+      defaults: { userId,  dietaryTags: [], dislikedOptionIds: [] },
     });
     return row.update({
-      allergens: [...new Set(input.allergens)],
+
       dietaryTags: [...new Set(input.dietaryTags)],
       dislikedOptionIds: [...new Set(input.dislikedOptionIds)],
     }).then((updated) => ({
-      allergens: updated.allergens,
+
       dietaryTags: updated.dietaryTags,
       dislikedOptionIds: updated.dislikedOptionIds,
     }));

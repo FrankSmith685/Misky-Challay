@@ -66,6 +66,8 @@ router.delete(
 router.get('/notifications', accountController.listNotifications);
 router.get('/notifications/feed', validate(z.object({ query: z.object({ audience: z.enum(['CUSTOMER', 'STAFF', 'ALL']).default('ALL'), page: z.coerce.number().int().positive().default(1), pageSize: z.coerce.number().int().min(1).max(50).default(15) }) })), accountController.notificationFeed);
 router.patch('/notifications/read', validate(z.object({ body: z.object({ ids: z.array(z.number().int().positive()).min(1).max(100).optional(), all: z.boolean().optional(), throughId: z.number().int().positive().optional(), audience: z.enum(['CUSTOMER', 'STAFF', 'ALL']).optional() }).optional() })), accountController.markNotificationsRead);
+router.delete('/notifications/read', validate(z.object({ query: z.object({ audience: z.enum(['CUSTOMER', 'STAFF', 'ALL']).optional() }) })), accountController.clearReadNotifications);
+router.delete('/notifications/:id', validate(z.object({ params: z.object({ id: z.coerce.number().int().positive() }), query: z.object({ audience: z.enum(['CUSTOMER', 'STAFF', 'ALL']).optional() }) })), accountController.removeNotification);
 router.post(
   '/mobile-devices',
   validate(z.object({ body: z.object({

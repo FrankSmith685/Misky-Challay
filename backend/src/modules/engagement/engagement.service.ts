@@ -167,7 +167,7 @@ export const engagementService = {
 
   async recommendations(userId: number | null, branchId: number | undefined, limit: number) {
     const preferences = userId ? await UserPreference.findOne({ where: { userId } }) : null;
-    const products = await catalogService.listProducts({ branchId, audience: 'RETAIL', excludeAllergens: preferences?.allergens ?? [] });
+    const products = await catalogService.listProducts({ branchId, audience: 'RETAIL' });
     const available = products.filter((product) => product.isAvailable);
     const favorites = userId ? await ProductFavorite.findAll({ where: { userId }, attributes: ['productId'] }) : [];
     const favoriteIds = new Set(favorites.map((favorite) => favorite.productId));

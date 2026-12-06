@@ -20,12 +20,12 @@ export class MessagingSetting extends Model<
 }
 MessagingSetting.init(
   {
-    id: { type: DataTypes.TINYINT.UNSIGNED, primaryKey: true, defaultValue: 1 },
+    id: { type: DataTypes.TINYINT.UNSIGNED, primaryKey: true, defaultValue: () => 1 },
     config: { type: DataTypes.JSON, allowNull: false },
     secrets: { type: DataTypes.JSON, allowNull: true },
     updatedBy: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true, references: { model: 'users', key: 'id' }, onDelete: 'SET NULL' },
-    createdAt: DataTypes.DATE,
-    updatedAt: DataTypes.DATE,
+    createdAt: { type: DataTypes.DATE, allowNull: false },
+    updatedAt: { type: DataTypes.DATE, allowNull: false },
   },
   { sequelize, tableName: 'messaging_settings', modelName: 'MessagingSetting' },
 );
@@ -86,8 +86,8 @@ CommunicationDelivery.init(
     userId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true, references: { model: 'users', key: 'id' }, onDelete: 'SET NULL' },
     messageId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true, references: { model: 'whatsapp_messages', key: 'id' }, onDelete: 'SET NULL' },
     acceptedAt: { type: DataTypes.DATE, allowNull: true },
-    createdAt: DataTypes.DATE,
-    updatedAt: DataTypes.DATE,
+    createdAt: { type: DataTypes.DATE, allowNull: false },
+    updatedAt: { type: DataTypes.DATE, allowNull: false },
   },
   {
     sequelize,
@@ -106,6 +106,8 @@ export class WhatsappConversation extends Model<
   declare name: CreationOptional<string | null>;
   declare isTest: boolean;
   declare mode: CreationOptional<'BOT' | 'HUMAN'>;
+  /** Menú que debe interpretar la siguiente respuesta numérica del bot. */
+  declare botState: CreationOptional<'MENU' | 'FEATURED_PRODUCTS'>;
   declare assignedTo: CreationOptional<number | null>;
   declare optedOutAt: CreationOptional<Date | null>;
   declare lastInboundAt: CreationOptional<Date | null>;
@@ -121,13 +123,14 @@ WhatsappConversation.init(
     name: { type: DataTypes.STRING(120), allowNull: true },
     isTest: { type: DataTypes.BOOLEAN, allowNull: false },
     mode: { type: DataTypes.STRING(10), allowNull: false, defaultValue: 'BOT' },
+    botState: { type: DataTypes.STRING(30), allowNull: false, defaultValue: 'MENU' },
     assignedTo: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true, references: { model: 'users', key: 'id' }, onDelete: 'SET NULL' },
     optedOutAt: { type: DataTypes.DATE, allowNull: true },
     lastInboundAt: { type: DataTypes.DATE, allowNull: true },
     lastMessage: { type: DataTypes.STRING(255), allowNull: false, defaultValue: '' },
     unread: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false, defaultValue: 0 },
-    createdAt: DataTypes.DATE,
-    updatedAt: DataTypes.DATE,
+    createdAt: { type: DataTypes.DATE, allowNull: false },
+    updatedAt: { type: DataTypes.DATE, allowNull: false },
   },
   {
     sequelize,
@@ -158,8 +161,8 @@ WhatsappMessage.init(
     body: { type: DataTypes.TEXT, allowNull: false },
     providerMessageId: { type: DataTypes.STRING(255), allowNull: true, unique: true },
     actorId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true, references: { model: 'users', key: 'id' }, onDelete: 'SET NULL' },
-    createdAt: DataTypes.DATE,
-    updatedAt: DataTypes.DATE,
+    createdAt: { type: DataTypes.DATE, allowNull: false },
+    updatedAt: { type: DataTypes.DATE, allowNull: false },
   },
   {
     sequelize,

@@ -18,7 +18,6 @@ export const listProductsSchema = z.object({
     categoryId: z.coerce.number().int().positive().optional(),
     search: z.string().max(80).optional(),
     dietaryTags: csvList,
-    excludeAllergens: csvList,
     sort: z.enum(['BEST_SELLERS', 'RECOMMENDED']).default('RECOMMENDED'),
     featured: z
       .enum(['true', 'false'])

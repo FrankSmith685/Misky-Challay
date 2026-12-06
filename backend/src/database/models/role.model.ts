@@ -38,7 +38,10 @@ Role.init(
     sequelize,
     modelName: 'Role',
     tableName: 'roles',
-    indexes: [{ name: 'uq_roles_code', unique: true, fields: ['code'] }],
+    indexes: [
+      { name: 'uq_roles_code', unique: true, fields: ['code'] },
+      { name: 'idx_roles_lifecycle', fields: ['archived_at', 'is_system'] },
+    ],
   },
 );
 

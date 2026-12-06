@@ -99,6 +99,11 @@ export interface LocalPaymentSettingsState {
   version: number;
 }
 
+export interface LocalPaymentCheck {
+  providers: Array<{ provider: 'yape' | 'plin'; enabled: boolean; valid: boolean; qrConfigured: boolean }>;
+  checkedAt: string;
+}
+
 export type ReceiptMode = 'INTERNAL_ONLY' | 'EXTERNAL_MANUAL' | 'INTEGRATED';
 
 export interface ReceiptSettings {
@@ -195,8 +200,8 @@ export const settingsAdminApi = {
     return data.data;
   },
 
-  async checkLocalPayments(): Promise<{ providers: Array<{ provider: 'yape' | 'plin'; enabled: boolean; valid: boolean; qrConfigured: boolean }>; checkedAt: string }> {
-    const { data } = await api.post<ApiSuccess<{ providers: Array<{ provider: 'yape' | 'plin'; enabled: boolean; valid: boolean; qrConfigured: boolean }>; checkedAt: string }>>(ENDPOINTS.settings.localPaymentsCheck);
+  async checkLocalPayments(): Promise<LocalPaymentCheck> {
+    const { data } = await api.post<ApiSuccess<LocalPaymentCheck>>(ENDPOINTS.settings.localPaymentsCheck);
     return data.data;
   },
 
@@ -251,7 +256,10 @@ export const settingsAdminApi = {
     return data.data;
   },
 
-  async rollback(scope: SettingRevision['scope'], revisionId: number, expectedVersion?: number): Promise<void> {
-    await api.post(`/settings/revisions/${scope}/${revisionId}/rollback`, { expectedVersion });
+  async rollbackBusiness(revisionId: number, expectedVersion?: number): Promise<BusinessSettingsState> {
+    const { data } = await api.post<ApiSuccess<Pick<BusinessSettingsState, 'business' | 'updatedAt' | 'version'>>>(
+      `/settings/revisions/business/${revisionId}/rollback`, { expectedVersion },
+    );
+    return { ...data.data, source: 'database', isConfigured: true };
   },
 };

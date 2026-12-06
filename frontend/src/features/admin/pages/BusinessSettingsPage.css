@@ -1,0 +1,39 @@
+@media (max-height: 700px) {
+  .admin-shell main:has([data-business-settings]) {
+    padding-block-start: 0.75rem;
+  }
+
+  [data-business-settings] .business-settings-title[data-ui-page-header][data-density="compact"] {
+    margin-bottom: 0.5rem;
+    padding-block: 0.625rem;
+  }
+
+  .business-settings-title [data-ui-page-eyebrow] {
+    display: none;
+  }
+
+  .business-settings-panel {
+    gap: 0.625rem;
+  }
+
+  .business-settings-summary {
+    background: transparent;
+    border: 0;
+    padding: 0 0.25rem;
+  }
+
+  .business-settings-summary-icon {
+    display: none;
+  }
+
+  .business-settings-summary-content {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.125rem 0.75rem;
+  }
+
+  .business-settings-summary-content > p {
+    margin: 0;
+  }
+}

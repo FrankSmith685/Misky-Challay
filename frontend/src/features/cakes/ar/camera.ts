@@ -54,7 +54,7 @@ const start = async ({ snapshot, expiresAt }: CakeArInput) => {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   container.append(renderer.domElement);
   scene.add(new THREE.HemisphereLight(0xfff8ee, 0xa39487, 2.1));
   const light = new THREE.DirectionalLight(0xffffff, 2.5);

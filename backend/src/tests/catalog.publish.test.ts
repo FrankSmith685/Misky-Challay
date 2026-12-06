@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { afterEach, mock, test } from 'node:test';
+import { afterEach, beforeEach, mock, test } from 'node:test';
 import type { Transaction } from 'sequelize';
-import { Allergen, CakeProductProfile, CustomizationGroup, CustomizationOption, Product, ProductAllergen, ProductCustomizationGroup, ProductNutrition, ProductVariant, Recipe, RecipeItem, sequelize } from '@database/models';
+import { CakeProductProfile, Category, CustomizationGroup, CustomizationOption, Product, ProductCustomizationGroup, ProductNutrition, ProductVariant, Recipe, RecipeItem, sequelize } from '@database/models';
 import { catalogAdminService } from '../modules/admin/catalogAdmin.service';
 
 afterEach(() => mock.restoreAll());
+beforeEach(() => mock.method(sequelize, 'transaction', async (callback: (tx: Transaction) => Promise<unknown>) => callback({ LOCK: { UPDATE: 'UPDATE' } } as Transaction)));
+beforeEach(() => mock.method(Category, 'findByPk', async () => ({ family: 'DESSERT', productProfile: 'DESSERT', isActive: true }) as Category));
 
 test('un producto sin presentaciones activas no se puede publicar', async () => {
   mock.method(Product, 'findByPk', async () => ({ id: 12, status: 'DRAFT' }) as Product);
@@ -14,28 +16,6 @@ test('un producto sin presentaciones activas no se puede publicar', async () => 
     catalogAdminService.changeStatus(12, 'ACTIVE'),
     /Activa al menos una presentación/,
   );
-});
-
-test('una revisión sin alérgenos marcados queda confirmada cuando existe una lista para revisar', async () => {
-  const product = { id: 12, allergensReviewedAt: null, save: async () => undefined } as unknown as Product;
-  mock.method(catalogAdminService, 'getProductOrFail', async () => product);
-  mock.method(CakeProductProfile, 'findByPk', async () => null);
-  mock.method(Allergen, 'findAll', async () => [{ id: 1, name: 'Gluten' }] as Allergen[]);
-  mock.method(ProductAllergen, 'findAll', async () => []);
-  mock.method(ProductAllergen, 'destroy', async () => 0);
-  mock.method(sequelize, 'transaction', async (callback: (transaction: Transaction) => Promise<unknown>) => callback({} as Transaction));
-
-  await catalogAdminService.setAllergens(12, []);
-
-  assert.ok(product.allergensReviewedAt);
-});
-
-test('no se confirma una revisión si faltan todas las opciones de alérgenos', async () => {
-  mock.method(catalogAdminService, 'getProductOrFail', async () => ({ id: 12 }) as Product);
-  mock.method(CakeProductProfile, 'findByPk', async () => null);
-  mock.method(Allergen, 'findAll', async () => []);
-
-  await assert.rejects(catalogAdminService.setAllergens(12, []), /No hay opciones de alérgenos configuradas/);
 });
 
 test('no se puede desactivar la última presentación de un producto publicado', async () => {
@@ -89,7 +69,7 @@ test('una torta personalizable necesita opciones activas antes de publicarse', a
   mock.method(RecipeItem, 'count', async () => 1);
   mock.method(ProductCustomizationGroup, 'findAll', async () => [{ groupId: 3, minSelectionOverride: null }] as ProductCustomizationGroup[]);
   mock.method(CustomizationGroup, 'findOne', async () => ({ id: 3, isActive: true, minSelection: 1 }) as CustomizationGroup);
-  mock.method(CustomizationOption, 'count', async () => 0);
+  mock.method(CustomizationOption, 'findAll', async () => []);
 
   await assert.rejects(catalogAdminService.changeStatus(12, 'ACTIVE'), /opciones activas/);
 });

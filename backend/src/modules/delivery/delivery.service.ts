@@ -4,6 +4,8 @@ import {
   DeliveryEvent,
   DeliveryEvidence,
   Driver,
+  CoverageZone,
+  KitchenTicket,
   Order,
   Payment,
   sequelize,
@@ -89,6 +91,19 @@ export const deliveryService = {
       { deliveryId: delivery.id, fromStatus: null, toStatus: DELIVERY_STATUS.PENDING },
       { transaction },
     );
+
+    // Un producto preparado puede dejar el pedido en READY antes de crear el
+    // reparto. En ese caso no hubo paso PREPARING que escribiera el ETA; solo
+    // queda el tiempo de traslado de la zona, sin inventar minutos de cocina.
+    if (order.status === ORDER_STATUS.READY) {
+      const [ticket, zone] = await Promise.all([
+        KitchenTicket.findOne({ where: { orderId: order.id }, transaction }),
+        order.coverageZoneId ? CoverageZone.findByPk(order.coverageZoneId, { transaction }) : Promise.resolve(null),
+      ]);
+      const kitchenMinutes = ticket ? Math.max(0, Math.round((ticket.targetAt.getTime() - Date.now()) / 60000)) : 0;
+      delivery.etaMinutes = kitchenMinutes + (zone?.estimatedMinutes ?? 0);
+      await delivery.save({ transaction });
+    }
 
     return delivery;
   },

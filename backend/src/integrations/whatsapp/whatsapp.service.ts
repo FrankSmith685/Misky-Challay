@@ -6,6 +6,7 @@ import { whatsappRecipient } from '@shared/utils/whatsappPhone';
 import { communicationQueue } from '@modules/communications/communications.queue';
 import type { CommunicationEvent } from '@modules/communications/communications.config';
 import { orderWhatsappText } from '@modules/communications/orderCommunications.logic';
+import { isReadyStockOnlyOrder } from '@modules/orders/readyStock.logic';
 
 export const whatsappService = {
   async notifyOrder(orderId: number, status: OrderStatus) {
@@ -28,9 +29,13 @@ export const whatsappService = {
     const user = await User.findByPk(order.userId);
     const recipient = whatsappRecipient(user?.phone);
     if (!recipient) return;
+    const readyStockOnly = (status === ORDER_STATUS.PENDING_PAYMENT || status === ORDER_STATUS.CONFIRMED)
+      && (order.deliveryType === 'DELIVERY' || order.deliveryType === 'PICKUP')
+      && await isReadyStockOnlyOrder(order.id);
+    const actionUrl = new URL(`/cuenta/pedidos/${encodeURIComponent(order.orderNumber)}`, env.FRONTEND_URL).toString();
     await communicationQueue.enqueue({ channel: 'WHATSAPP', recipient, userId: order.userId, orderId, event,
       subject: `Pedido ${order.orderNumber}: ${status}`, key: `wa:order:${order.id}:${status}`,
-      payload: { kind: 'template', parameters: [order.orderNumber, new URL(`/cuenta/pedidos/${encodeURIComponent(order.orderNumber)}`, env.FRONTEND_URL).toString()], text: orderWhatsappText(order.orderNumber, status, new URL(`/cuenta/pedidos/${encodeURIComponent(order.orderNumber)}`, env.FRONTEND_URL).toString()) } });
+      payload: { kind: 'template', parameters: [order.orderNumber, actionUrl], text: orderWhatsappText(order.orderNumber, status, actionUrl, { readyStockOnly }) } });
   },
   async notifyDesignQuote(requestId: number, quoteId: number) {
     const request = await CakeDesignRequest.findByPk(requestId);

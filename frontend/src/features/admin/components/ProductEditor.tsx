@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Archive, ImageOff, Package, Plus, Store, Trash2, TriangleAlert, Wallet } from 'lucide-react';
+import { Archive, CheckCircle2, ClipboardCheck, ImageOff, Package, Plus, Store, Trash2, Wallet } from 'lucide-react';
 import toast from '@components/mui/MuiToast';
-import { Modal } from '@components/ui/Modal';
+import { ProductWorkspace } from './ProductWorkspace';
+import { ProductDetailsLayout } from './ProductDetailsLayout';
 import { Badge } from '@components/ui/Badge';
 import { Button } from '@components/ui/Button';
 import { Input } from '@components/ui/Input';
@@ -27,14 +28,25 @@ import {
 } from '../services/catalogAdmin.service';
 import { useActiveBranch } from '../hooks/useActiveBranch';
 import { MediaPicker } from './MediaPicker';
-import { cakesApi, type CakeCustomServings, type CakeSizeGuide } from '@features/cakes/cakes.service';
-import { PRODUCT_FAMILIES, PREPARATION_MODES, PRESENTATION_UNITS, type ProductFamily, type PreparationMode } from '@features/catalog/pastry';
+import { isGroupedSaleFormat, type SaleFormat } from '@features/catalog/salePresentation';
+import { ProductSaleFields } from './ProductSaleFields';
+import { PRODUCT_PROFILES, PROFILE_FAMILIES, profileFor, presentationError, presentationForProfileChange, presentationContent, type ProductProfile, type Presentation } from '@features/catalog/productProfiles';
+import { ReadyStockInventoryProvider, ReadyStockInventoryScope, ReadyStockVariantConnection, useReadyStockInventory } from './ReadyStockVariantConnection';
+import { cakesApi, type CakeCustomServings, type CakeSizeGuide, type PreparationEditorState } from '@features/cakes/cakes.service';
+import { ProductPreparation } from './ProductPreparation';
+import { ProductOptionsEditor } from './ProductOptionsEditor';
+import { ProductEditorNavigation, PRODUCT_EDITOR_STEPS, type ProductEditorStep, type ProductSaveAction } from './ProductEditorNavigation';
+import { stockConnectionPreview } from '../services/readyStockInventory.service';
+import { isCakeConfigurator, PREPARATION_MODES, productHref, type PreparationMode, type ProductFamily } from '@features/catalog/pastry';
 
 interface ProductEditorProps {
   product: AdminProduct;
+  step?: ProductEditorStep;
+  onStepChange?: (step: ProductEditorStep) => void;
   meta: CatalogMeta;
   onClose: () => void;
   onSaved: () => void | Promise<void>;
+  onDraftStateChange?: (state: { dirty: boolean; busy: boolean }) => void;
   onToggleStatus?: () => Promise<void>;
   onDeleteDraft?: () => Promise<void>;
   onArchive?: () => Promise<void>;
@@ -46,16 +58,15 @@ interface ProductEditorProps {
 /**
  * Permisos que hacen EDITABLE alguno de los bloques de este editor.
  *
- * Vive aqui y no en la pantalla porque es la misma lista que decide si el modal
+ * Vive aqui y no en la pantalla porque es la misma lista que decide si la ficha
  * tiene algo que guardar: el boton del catalogo dice "Editar" o "Ver ficha"
  * segun esto, y asi no puede quedarse desfasado de los bloques reales.
  */
 // eslint-disable-next-line react-refresh/only-export-components
 export const PRODUCT_EDITOR_WRITE_PERMISSIONS = [
   PERM.CATALOG_PRODUCT_WRITE,
-  PERM.ALLERGEN_WRITE,
   PERM.CATALOG_AVAILABILITY_WRITE,
-  PERM.DIETARY_TAG_WRITE,
+  PERM.CATALOG_CUSTOMIZATION_WRITE,
 ];
 
 /** Etiquetas del estado del producto. Las comparte la tarjeta del catalogo. */
@@ -87,6 +98,15 @@ const availabilityApi = {
 /** Conserva lo tecleado (`mine`) salvo que siga siendo lo que trajo el servidor. */
 const keepEdited = <T,>(base: T, mine: T, incoming: T): T => (mine === base ? incoming : mine);
 
+const emptyNewVariant = (family: ProductFamily) => ({
+  name: '',
+  servingSize: family === 'CAKE' ? '' : '1',
+  servingUnit: family === 'CAKE' ? 'porciones' : 'unidades',
+  basePrice: '',
+  saleFormat: 'UNIT' as SaleFormat,
+  presentationJson: null as Presentation | null,
+});
+
 /**
  * F20: guardar UNA presentacion no puede borrar lo tecleado en las otras.
  *
@@ -113,45 +133,61 @@ const mergeVariants = (
       basePrice: keepEdited(previous.basePrice, local.basePrice, server.basePrice),
       servingSize: keepEdited(previous.servingSize, local.servingSize, server.servingSize),
       servingUnit: keepEdited(previous.servingUnit, local.servingUnit, server.servingUnit),
+      saleFormat: keepEdited(previous.saleFormat, local.saleFormat, server.saleFormat),
+      presentationJson: JSON.stringify(local.presentationJson) === JSON.stringify(previous.presentationJson) ? server.presentationJson : local.presentationJson,
     };
   });
-
-/** Compara dos listas de ids sin depender del orden en que llegaron. */
-const sameIds = (left: number[], right: number[]): boolean => {
-  if (left.length !== right.length) return false;
-  const a = [...left].sort((x, y) => x - y);
-  const b = [...right].sort((x, y) => x - y);
-  return a.every((id, index) => id === b[index]);
-};
 
 /**
  * Editor del producto.
  *
  * Cada bloque se muestra segun los permisos; el gestor de catalogo ve los datos
- * y los precios, y la ficha de torta conserva solo la revision de alergenos.
  * Aunque alguien forzara la UI, el backend rechaza lo que no le corresponde.
  *
  * Lo que el rol NO puede escribir se pinta igual, en solo lectura. El auditor y el
- * administrador de sucursal abrian este modal y encontraban el titulo, el slug y
+ * administrador de sucursal abrían esta ficha y encontraban el título, el slug y
  * NADA debajo: eso no parece un 403, parece la aplicacion rota.
  */
-export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus, onDeleteDraft, onArchive, archiveChanging = false, deleteChanging = false, statusChanging = false }: ProductEditorProps) => {
+export const ProductEditor = (props: ProductEditorProps) => (
+  <ReadyStockInventoryProvider product={props.product} onSaved={props.onSaved}>
+    <ProductEditorForm {...props} />
+  </ReadyStockInventoryProvider>
+);
+
+const ProductEditorForm = ({ product, step, onStepChange, meta, onClose, onSaved, onDraftStateChange, onToggleStatus, onDeleteDraft, onArchive, archiveChanging = false, deleteChanging = false, statusChanging = false }: ProductEditorProps) => {
   const { can } = usePermissions();
+  const inventory = useReadyStockInventory();
   const confirm = useConfirm();
   const canEditProduct = can(PERM.CATALOG_PRODUCT_WRITE);
   const canConfigureCake = can(PERM.CATALOG_PRODUCT_WRITE, PERM.CATALOG_CUSTOMIZATION_WRITE);
-  const canEditAllergens = can(PERM.ALLERGEN_WRITE);
-  const canEditTags = can(PERM.DIETARY_TAG_WRITE);
   const canEditAvailability = can(PERM.CATALOG_AVAILABILITY_WRITE);
+  const canEditPreparation = can(PERM.CATALOG_CUSTOMIZATION_WRITE);
+  const hasPreparationEditor = Boolean(product.cakeProfile && product.preparationMode !== 'READY_STOCK' && canEditPreparation);
+  const [preparationState, setPreparationState] = useState<PreparationEditorState>({ dirty: false, busy: true, ready: false });
+  const [optionsState, setOptionsState] = useState<PreparationEditorState>({ dirty: false, busy: true, ready: false });
+  const optionsBusy = canEditPreparation && optionsState.busy;
+  const preparationBusy = hasPreparationEditor && preparationState.busy;
+  const preparationRef = useRef<HTMLDivElement>(null);
+  const preparationSave = useRef<ProductSaveAction>(null);
+  const optionsSave = useRef<ProductSaveAction>(null);
+  const [localStep, setLocalStep] = useState<ProductEditorStep>(step ?? 'details');
+  const currentStep = localStep;
+  useEffect(() => { if (step) setLocalStep(step); }, [step]);
+  const [continuing, setContinuing] = useState(false);
+  const continuingRef = useRef(false);
+  const chooseStep = (next: ProductEditorStep, afterSaving = false) => {
+    if (categoryMismatch && next !== 'details') { toast.error('Aplica el tipo de la categoría o elige una categoría compatible antes de continuar.'); return; }
+    if (classificationChanged && !afterSaving && !['details', 'presentations'].includes(next)) { toast.error('Guarda la categoría y revisa sus presentaciones antes de continuar.'); return; }
+    setLocalStep(next); onStepChange?.(next);
+    window.scrollTo({ top: 0 });
+  };
+  const showPreparation = () => chooseStep('preparation');
   // El producto personalizable puede conservar un perfil de torta antiguo o
   // todavía no tenerlo cargado en el listado. El tipo CUSTOMIZABLE es la fuente
-  // de verdad para decidir el flujo del Constructor y sus alérgenos.
-  const isCustomCake = product.type === 'CUSTOMIZABLE'
-    || product.cakeProfile?.saleMode === 'SEMI_CUSTOM'
-    || product.cakeProfile?.saleMode === 'ADVANCED';
-  const isCakeProduct = Boolean(product.cakeProfile);
-  const canEditAnything =
-    canEditProduct || canEditAllergens || canEditAvailability || canEditTags;
+  // La familia comercial es la fuente de verdad para decidir si el producto
+  // usa porciones de torta. Algunos postres antiguos conservan un perfil de
+  // torta historico, pero no deben mostrar campos ni reglas de torta.
+  const canEditAnything = canEditProduct || canEditAvailability || can(PERM.CATALOG_CUSTOMIZATION_WRITE);
 
   /** Categoria que el servidor da por buena hoy. Sirve de origen del estado sucio. */
   const serverCategoryId = product.category?.id ?? meta.categories[0]?.id ?? 0;
@@ -162,58 +198,111 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
   const [imageAlt, setImageAlt] = useState(product.name);
   const [categoryId, setCategoryId] = useState(serverCategoryId);
   const [family, setFamily] = useState(product.family ?? 'CAKE');
+  const [productProfile, setProductProfile] = useState<ProductProfile>(() => profileFor(product));
+  const selectedCategory = meta.categories.find(category => category.id === categoryId);
+  const categoryProfile = selectedCategory && (selectedCategory.productProfile || selectedCategory.family) ? profileFor(selectedCategory) : null;
+  const categoryMismatch = Boolean(categoryProfile && categoryProfile !== productProfile);
+  const classificationChanged = productProfile !== profileFor(product);
+  const isCakeProduct = productProfile === 'CAKE';
+  const cakeProfile = isCakeProduct ? product.cakeProfile : null;
+  const publicPurchase = { ...product, cakeSaleMode: product.cakeProfile?.saleMode };
+  const publicProductPath = productHref(publicPurchase);
+  const [linkedProductId, setLinkedProductId] = useState<number | null>(product.linkedProductId ?? null);
+  const [relatedCandidates, setRelatedCandidates] = useState<AdminProduct[]>([]);
+  useEffect(() => {
+    if (!canEditProduct) return;
+    let active = true;
+    catalogAdminApi.products().then(rows => { if (active) setRelatedCandidates(rows.filter(row => row.id !== product.id)); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [canEditProduct, product.id]);
   const [preparationMode, setPreparationMode] = useState(product.preparationMode ?? 'MADE_TO_ORDER');
-  const [tagIds, setTagIds] = useState(product.dietaryTags.map((tag) => tag.id));
   const [isFeatured, setIsFeatured] = useState(product.isFeatured);
   const [nameError, setNameError] = useState('');
   const [descriptionError, setDescriptionError] = useState('');
 
   const [variants, setVariants] = useState(product.variants);
-  const [allergensConfirmed, setAllergensConfirmed] = useState(false);
-  const [newVariant, setNewVariant] = useState({ name: '', servingSize: '', servingUnit: product.family === 'CAKE' ? 'porciones' : 'unidades', basePrice: '' });
+  const [newVariant, setNewVariant] = useState(() => emptyNewVariant(product.family));
   const [newVariantAttempted, setNewVariantAttempted] = useState(false);
+  const profileDrafts = useRef(new Map<ProductProfile, { variants: AdminVariant[]; newVariant: typeof newVariant }>());
+  useEffect(() => { profileDrafts.current.clear(); }, [product.productProfile]);
+  const changeProfile = (next: ProductProfile) => {
+    if (next === productProfile) return;
+    if (preparationState.dirty && hasPreparationEditor || optionsState.dirty && canEditPreparation || inventory?.dirty) {
+      toast.error('Guarda o descarta los cambios de preparación, existencias y opciones antes de cambiar el tipo.'); return;
+    }
+    profileDrafts.current.set(productProfile, { variants, newVariant });
+    const cached = profileDrafts.current.get(next);
+    setProductProfile(next); setFamily(PROFILE_FAMILIES[next]);
+    setVariants(cached?.variants ?? variants.map(variant => {
+      const presentationJson = presentationForProfileChange(next, variant);
+      const content = presentationContent(next, presentationJson, variant.saleFormat);
+      return { ...variant, presentationJson, servingSize: content.quantity === '' ? null : Number(content.quantity), servingUnit: content.unit };
+    }));
+    if (cached) setNewVariant(cached.newVariant);
+    else if (newVariant.name.trim() || newVariant.basePrice.trim() || newVariant.presentationJson) {
+      const presentationJson = presentationForProfileChange(next, { ...newVariant, servingSize: Number(newVariant.servingSize) || null });
+      const content = presentationContent(next, presentationJson, newVariant.saleFormat);
+      setNewVariant({ ...newVariant, presentationJson, servingSize: String(content.quantity), servingUnit: content.unit });
+    } else setNewVariant(emptyNewVariant(PROFILE_FAMILIES[next]));
+  };
+  const changeCategory = (nextCategoryId: number) => {
+    const category = meta.categories.find(row => row.id === nextCategoryId);
+    if (!category) return;
+    const nextProfile = profileFor(category);
+    if (nextProfile !== productProfile && (preparationState.dirty && hasPreparationEditor || optionsState.dirty && canEditPreparation || inventory?.dirty)) {
+      toast.error('Guarda o descarta los cambios de preparación, existencias y opciones antes de cambiar el tipo.'); return;
+    }
+    setCategoryId(nextCategoryId);
+    changeProfile(nextProfile);
+  };
   const [customRule, setCustomRule] = useState<CakeCustomServings | null>(null);
-  const activeCakeVariants = [...variants].filter((variant) => variant.isActive && variant.servingUnit === 'porciones' && variant.servingSize).sort((a, b) => Number(a.servingSize) - Number(b.servingSize));
-  const editableSizeGuides: CakeSizeGuide[] = activeCakeVariants.map((variant, index) => {
+  const activeCakeVariants = [...variants].filter((variant) => variant.isActive && variant.servingUnit === 'porciones' && variant.servingSize && (!variant.saleFormat || variant.saleFormat === 'UNIT')).sort((a, b) => Number(a.servingSize) - Number(b.servingSize));
+  const sizeGuidesEnabled = Boolean(customRule?.sizeGuides?.some((guide) => guide.minServings !== guide.maxServings || guide.diameterCm !== null));
+  const largestCakeVariant = activeCakeVariants.at(-1);
+  const editableSizeGuides: CakeSizeGuide[] = activeCakeVariants.map((variant) => {
     const saved = customRule?.sizeGuides?.find((guide) => guide.variantId === variant.id);
     return saved ?? {
       variantId: variant.id,
-      diameterCm: [14, 18, 28][index] ?? 28 + (index - 2) * 4,
-      minServings: [6, 12, 24][index] ?? Math.max(1, Number(activeCakeVariants[index - 1]?.servingSize ?? 0) + 1),
+      diameterCm: variant.presentationJson?.diameterCm ?? null,
+      minServings: Number(variant.servingSize),
       maxServings: Number(variant.servingSize),
     };
-  }).map((guide) => ({ ...guide, maxServings: Number(variants.find((variant) => variant.id === guide.variantId)?.servingSize ?? guide.maxServings) }));
-  const sizeGuidesValid = editableSizeGuides.length === variants.filter((variant) => variant.isActive).length
-    && editableSizeGuides.every((guide, index) => Number.isFinite(guide.diameterCm) && guide.diameterCm >= 8 && guide.diameterCm <= 80 && Number.isInteger(guide.diameterCm * 2) && Number.isInteger(guide.minServings) && Number.isInteger(guide.maxServings) && guide.minServings >= 1 && guide.minServings <= guide.maxServings && (!index || guide.diameterCm > editableSizeGuides[index - 1].diameterCm && guide.minServings > editableSizeGuides[index - 1].maxServings))
-    && (!customRule?.enabled || (editableSizeGuides.length > 0 && customRule.baseVariantId === editableSizeGuides[editableSizeGuides.length - 1].variantId && customRule.minServings === editableSizeGuides[editableSizeGuides.length - 1].maxServings + 1 && customRule.maxServings >= customRule.minServings && customRule.pricePerExtraServing > 0));
-  const editSizeGuide = (variantId: number, patch: Partial<CakeSizeGuide>) => setCustomRule((rule) => rule && ({
-    ...rule,
-    sizeGuides: editableSizeGuides.map((guide) => guide.variantId === variantId ? { ...guide, ...patch } : guide),
-  }));
-
-  const [allergenIds, setAllergenIds] = useState<number[]>(
-    product.allergens.map((allergen) => allergen.id),
-  );
+  });
+  const sizeGuidesValid = (!sizeGuidesEnabled || editableSizeGuides.length === activeCakeVariants.length
+    && editableSizeGuides.every((guide, index) => (guide.diameterCm === null || Number.isFinite(guide.diameterCm) && guide.diameterCm >= 8 && guide.diameterCm <= 80 && Number.isInteger(guide.diameterCm * 2)) && Number.isInteger(guide.minServings) && Number.isInteger(guide.maxServings) && guide.minServings >= 1 && guide.minServings <= guide.maxServings && (!index || guide.minServings > editableSizeGuides[index - 1].maxServings && guide.maxServings > editableSizeGuides[index - 1].maxServings)))
+    && (!customRule?.enabled || (largestCakeVariant && customRule.baseVariantId === largestCakeVariant.id
+      && Number.isInteger(customRule.minServings) && customRule.minServings === (editableSizeGuides.find((guide) => guide.variantId === largestCakeVariant.id)?.maxServings ?? Number(largestCakeVariant.servingSize)) + 1
+      && Number.isInteger(customRule.maxServings) && customRule.maxServings >= customRule.minServings && customRule.maxServings <= 500
+      && Number.isFinite(customRule.pricePerExtraServing) && customRule.pricePerExtraServing > 0 && customRule.pricePerExtraServing <= 10000));
+  const editSizeGuide = (variantId: number, patch: Partial<CakeSizeGuide>) => setCustomRule((rule) => {
+    if (!rule) return rule;
+    const sizeGuides = editableSizeGuides.map((guide) => guide.variantId === variantId ? { ...guide, ...patch } : guide);
+    const largestGuide = sizeGuides.find((guide) => guide.variantId === largestCakeVariant?.id);
+    const customStart = largestGuide ? largestGuide.maxServings + 1 : rule.minServings;
+    return { ...rule, sizeGuides, ...(rule.enabled && largestGuide ? { minServings: customStart, maxServings: Math.max(rule.maxServings, customStart) } : {}) };
+  });
 
   const [savingBlock, setSavingBlock] = useState<string | null>(null);
 
   /** Foto anterior del servidor: es el arbitro del merge, no lo que se pinta. */
   const serverVariantsRef = useRef(product.variants);
-  const serverAllergenIdsRef = useRef(product.allergens.map((row) => row.id));
   const savedCustomRuleRef = useRef<CakeCustomServings | null>(null);
 
   useEffect(() => {
-    if (product.cakeProfile?.saleMode !== 'SEMI_CUSTOM' || !canEditProduct) return;
+    if (!isCakeProduct || product.preparationMode !== 'MADE_TO_ORDER' || !cakeProfile || cakeProfile.saleMode === 'ADVANCED' || !canEditProduct) return;
     let active = true;
     cakesApi.getCustomServings(product.id).then((rule) => {
       if (!active) return;
-      const largest = [...product.variants].filter((row) => row.isActive && row.servingSize).sort((a, b) => Number(b.servingSize) - Number(a.servingSize))[0];
-      const normalized = { ...rule, baseVariantId: rule?.baseVariantId ?? largest?.id ?? null };
+      const largest = [...product.variants].filter((row) => row.isActive && row.servingUnit === 'porciones' && row.servingSize && (!row.saleFormat || row.saleFormat === 'UNIT')).sort((a, b) => Number(b.servingSize) - Number(a.servingSize))[0];
+      const largestGuide = rule?.sizeGuides?.find((guide) => guide.variantId === largest?.id);
+      const normalized = { ...rule, baseVariantId: rule?.baseVariantId ?? largest?.id ?? null,
+        ...(!rule?.enabled && !rule?.baseVariantId && largest ? { minServings: (largestGuide?.maxServings ?? Number(largest.servingSize)) + 1, maxServings: Math.max(rule?.maxServings ?? 60, (largestGuide?.maxServings ?? Number(largest.servingSize)) + 1) } : {}) };
+      const previous = savedCustomRuleRef.current;
       savedCustomRuleRef.current = normalized;
-      setCustomRule(normalized);
+      setCustomRule(current => current && previous && JSON.stringify(current) !== JSON.stringify(previous) ? current : normalized);
     }).catch((cause) => { if (active) toast.error(getApiErrorMessage(cause)); });
     return () => { active = false; };
-  }, [canEditProduct, product.id, product.cakeProfile?.saleMode, product.variants]);
+  }, [canEditProduct, product.id, isCakeProduct, product.preparationMode, cakeProfile?.saleMode, product.variants]);
 
   useEffect(() => {
     const previous = serverVariantsRef.current;
@@ -221,17 +310,14 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
     setVariants((current) => mergeVariants(previous, current, product.variants));
   }, [product.variants]);
 
-  useEffect(() => {
-    const incoming = product.allergens.map((row) => row.id);
-    const previous = serverAllergenIdsRef.current;
-    serverAllergenIdsRef.current = incoming;
-    setAllergenIds((current) => sameIds(current, previous) ? incoming : current);
-  }, [product.allergens]);
-
-  /** Hay algo escrito que el servidor todavia no tiene. */
-  const isDirty = useMemo(() => {
-    if (allergensConfirmed) return true;
-    if (customRule && savedCustomRuleRef.current && JSON.stringify(customRule) !== JSON.stringify(savedCustomRuleRef.current)) return true;
+  /** Identifica los bloques pendientes sin confundirlos con preparación faltante. */
+  const unsavedBlocks = useMemo(() => {
+    const blocks: string[] = [];
+    if (hasPreparationEditor && preparationState.dirty) blocks.push('Preparación e insumos');
+    if (canEditPreparation && optionsState.dirty) blocks.push('Opciones del cliente');
+    if (inventory?.dirty) blocks.push('Conexión con Inventario');
+    const newVariantDefaults = emptyNewVariant(family);
+    if (customRule && savedCustomRuleRef.current && JSON.stringify(customRule) !== JSON.stringify(savedCustomRuleRef.current)) blocks.push('Tamaños y porciones');
     if (
       canEditProduct
       && (name !== product.name
@@ -239,40 +325,38 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
         || imageUrl !== (product.imageUrl ?? '')
         || categoryId !== serverCategoryId
         || family !== (product.family ?? 'CAKE')
+        || productProfile !== profileFor(product)
+        || linkedProductId !== (product.linkedProductId ?? null)
         || preparationMode !== (product.preparationMode ?? 'MADE_TO_ORDER')
-        || isFeatured !== product.isFeatured
-        || newVariant.name.trim() !== ''
-        || newVariant.servingSize.trim() !== ''
-        || newVariant.basePrice.trim() !== '')
+        || isFeatured !== product.isFeatured)
     ) {
-      return true;
+      blocks.push('Datos del producto');
     }
+    if (canEditProduct && (newVariant.name.trim() !== ''
+      || newVariant.servingSize.trim() !== newVariantDefaults.servingSize
+      || newVariant.servingUnit !== newVariantDefaults.servingUnit
+      || newVariant.saleFormat !== newVariantDefaults.saleFormat
+      || newVariant.basePrice.trim() !== '' || newVariant.presentationJson !== null)) blocks.push('Nueva opción de venta');
 
     const variantEdited = product.variants.some((server) => {
       const local = variants.find((variant) => variant.id === server.id);
       if (!local) return false;
-      if (canEditProduct && (local.name !== server.name || local.basePrice !== server.basePrice || local.servingSize !== server.servingSize || local.servingUnit !== server.servingUnit)) {
+      if (canEditProduct && (local.name !== server.name || local.basePrice !== server.basePrice || local.servingSize !== server.servingSize || local.servingUnit !== server.servingUnit || local.saleFormat !== server.saleFormat || JSON.stringify(local.presentationJson) !== JSON.stringify(server.presentationJson))) {
         return true;
       }
       return false;
     });
-    if (variantEdited) return true;
-    if (canEditTags && !sameIds(tagIds, product.dietaryTags.map((tag) => tag.id))) return true;
-
-    if (canEditAllergens && !sameIds(allergenIds, product.allergens.map((row) => row.id))) {
-      return true;
-    }
-    return false;
+    if (variantEdited) blocks.push('Presentaciones');
+    return blocks;
   }, [
-    allergenIds,
-    allergensConfirmed,
-    canEditAllergens,
     canEditProduct,
-    canEditTags,
     customRule,
     family,
+    productProfile,
+    linkedProductId,
+    canEditPreparation,
+    optionsState.dirty,
     preparationMode,
-    tagIds,
     categoryId,
     description,
     imageUrl,
@@ -282,15 +366,22 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
     product,
     serverCategoryId,
     variants,
+    inventory?.dirty,
+    hasPreparationEditor,
+    preparationState.dirty,
   ]);
+  const isDirty = unsavedBlocks.length > 0;
+  const unsavedMessage = `Cambios sin guardar: ${unsavedBlocks.join('; ')}.`;
+  useEffect(() => {
+    if (!isDirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isDirty]);
 
-  /**
-   * Cerrar NUNCA guarda: cada bloque tiene su propio boton. Sin este aviso, un
-   * toque fuera del dialogo se llevaba las tres presentaciones recien tecleadas
-   * sin preguntar (por eso el Modal va con `disableBackdropClose`).
-   */
+  /** Salir de la ficha conserva únicamente los bloques que ya se guardaron. */
   const handleClose = async () => {
-    if (savingBlock || statusChanging) return;
+    if (savingBlock || statusChanging || inventory?.busy || preparationBusy || optionsBusy) return;
     if (!isDirty) return onClose();
 
     const { confirmed } = await confirm({
@@ -310,8 +401,10 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
       await action();
       toast.success(message);
       await onSaved();
+      return true;
     } catch (error) {
       toast.error(getApiErrorMessage(error));
+      return false;
     } finally {
       setSavingBlock(null);
     }
@@ -342,11 +435,24 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
   };
 
   const saveVariant = async (variant: AdminVariant, price: number) => {
+    if (categoryMismatch) { toast.error('Corrige primero el tipo y la categoría en Datos del producto.'); return false; }
+    if (classificationChanged) return saveDetails();
     const previous = product.variants.find((row) => row.id === variant.id);
-    const servingSize = variant.servingSize === null || variant.servingSize === undefined ? null : Number(variant.servingSize);
-    if (isCakeProduct && product.status === 'ACTIVE' && variant.isActive && previous && (servingSize !== previous.servingSize || variant.servingUnit !== previous.servingUnit)) {
-      toast.error('Desactiva esta presentación antes de cambiar sus porciones. Después actualiza su receta e insumos.');
-      return;
+    const servingSize = isCakeProduct
+      ? variant.servingSize === null || variant.servingSize === undefined ? null : Number(variant.servingSize)
+      : variant.servingSize === null || variant.servingSize === undefined ? 1 : Number(variant.servingSize);
+    const contentChanged = previous && (servingSize !== previous.servingSize || variant.servingUnit !== previous.servingUnit || variant.saleFormat !== previous.saleFormat || JSON.stringify(variant.presentationJson) !== JSON.stringify(previous.presentationJson));
+    if (product.preparationMode === 'READY_STOCK' && contentChanged) {
+      const { confirmed } = await confirm({
+        title: 'Revisar equivalencia de Inventario',
+        message: `Cambiar el contenido requiere confirmar cuánto se descuenta por venta. Se conservará la conexión anterior para revisarla.${product.status === 'ACTIVE' && variant.isActive ? ' El producto se retirará de la venta hasta que revises la conexión y vuelvas a activarlo.' : ''} Las existencias y los pedidos registrados se conservan.`,
+        confirmLabel: 'Guardar contenido y revisar', cancelLabel: 'Seguir editando',
+      });
+      if (!confirmed) return false;
+    }
+    if (product.preparationMode !== 'READY_STOCK' && isCakeProduct && product.status === 'ACTIVE' && variant.isActive && contentChanged) {
+      toast.error('Desactiva esta presentación, guarda el cambio, actualiza su receta e insumos y luego vuelve a activarla.');
+      return false;
     }
     if (product.status === 'ACTIVE' && previous && Number(previous.basePrice) !== price) {
       const { confirmed } = await confirm({
@@ -355,13 +461,150 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
         confirmLabel: 'Guardar nuevo precio',
         cancelLabel: 'Revisar precio',
       });
-      if (!confirmed) return;
+      if (!confirmed) return false;
     }
-    await run(`variant-${variant.id}`, async () => {
+    return run(`variant-${variant.id}`, async () => {
       const normalizedName = variant.name.trim();
-      await catalogAdminApi.updateVariant(variant.id, { name: normalizedName, basePrice: price, servingSize, servingUnit: variant.servingUnit ?? 'unidades', expectedVersion: variant.version });
+      await catalogAdminApi.updateVariant(variant.id, { name: normalizedName, basePrice: price, servingSize, servingUnit: variant.servingUnit ?? 'unidades', saleFormat: variant.saleFormat, presentationJson: variant.presentationJson, expectedVersion: variant.version });
       patchVariant(variant.id, { name: normalizedName, servingSize, version: variant.version + 1 });
     }, 'Presentación actualizada');
+  };
+
+  const saveDetails = async () => {
+                  if (categoryMismatch) { toast.error('El tipo debe corresponder a la categoría. Aplica su tipo o elige otra categoría.'); return false; }
+                  if (classificationChanged && product.status === 'ACTIVE') {
+                    toast.error('Retira primero el producto de la venta para guardar el cambio de tipo.');
+                    return false;
+                  }
+                  if (name.trim().length < 3 || name.trim().length > 120) {
+                    setNameError('El nombre debe tener entre 3 y 120 caracteres.');
+                    return false;
+                  }
+                  if (description.trim().length > 2000) {
+                    setDescriptionError('La descripción admite hasta 2000 caracteres.');
+                    return false;
+                  }
+                  if (!meta.categories.some(row => row.id === categoryId)) { toast.error('Elige una categoría válida.'); return false; }
+                  if (productProfile !== profileFor(meta.categories.find(row => row.id === categoryId)!)) { toast.error('El tipo debe corresponder a la categoría elegida.'); return false; }
+                  if (classificationChanged) {
+                    const invalid = variants.find(variant => !variant.presentationJson || presentationError(productProfile, variant.presentationJson, variant.saleFormat)
+                      || variant.name.trim().length < 2 || variant.name.trim().length > 80 || !(Number(variant.basePrice) > 0) || !Number.isFinite(Number(variant.basePrice)));
+                    if (invalid) { chooseStep('presentations'); toast.error(`Revisa «${invalid.name}»: completa los campos del tipo ${PRODUCT_PROFILES[productProfile].toLocaleLowerCase('es')}.`); return false; }
+                    if (variants.some(variant => Number(variant.basePrice) !== Number(product.variants.find(row => row.id === variant.id)?.basePrice))) {
+                      const { confirmed } = await confirm({ title: 'Guardar categoría y precios', message: 'Se guardarán el nuevo tipo, sus presentaciones y los precios modificados. Los pedidos existentes conservarán sus datos.', confirmLabel: 'Guardar cambios', cancelLabel: 'Seguir editando' });
+                      if (!confirmed) return false;
+                    }
+                  }
+                  return run(
+                    'product',
+                    async () => {
+                      const normalizedName = name.trim();
+                      const normalizedDescription = description.trim();
+                      await catalogAdminApi.updateProduct(product.id, {
+                        name: normalizedName,
+                        description: normalizedDescription || null,
+                        categoryId,
+                        family,
+                        productProfile,
+                        linkedProductId,
+                        preparationMode,
+                        isFeatured,
+                        imageUrl: imageUrl || null,
+                        imageAlt: imageAlt.trim() || normalizedName,
+                        expectedVersion: product.version,
+                        ...(classificationChanged ? { presentations: variants.map(variant => ({ id: variant.id, expectedVersion: variant.version,
+                          name: variant.name.trim(), basePrice: Number(variant.basePrice), saleFormat: variant.saleFormat, presentationJson: variant.presentationJson! })) } : {}),
+                      });
+                      setName(normalizedName);
+                      setDescription(normalizedDescription);
+                    },
+                    'Producto actualizado',
+                  );
+  };
+  const addVariant = async () => {
+                      if (categoryMismatch) { toast.error('Corrige primero el tipo y la categoría en Datos del producto.'); return false; }
+                      if (classificationChanged) { toast.error('Guarda primero el cambio de categoría y sus presentaciones actuales.'); return false; }
+                      preparationRef.current?.querySelector<HTMLDetailsElement>('[data-new-presentation]')?.setAttribute('open', '');
+                      setNewVariantAttempted(true);
+                      const servingSize = Number(newVariant.servingSize);
+                      const price = Number(newVariant.basePrice);
+                      if (presentationError(productProfile, newVariant.presentationJson, newVariant.saleFormat)) return false;
+                      if (newVariant.name.trim().length < 2 || newVariant.name.trim().length > 80 || !newVariant.servingSize.trim() || !Number.isFinite(servingSize) || servingSize <= 0 || servingSize > 100000 || !newVariant.basePrice.trim() || !Number.isFinite(price) || !(price > 0)) return false;
+                      return run(
+                        'new-variant',
+                        async () => {
+                          await catalogAdminApi.addVariant(product.id, {
+                            name: newVariant.name.trim(),
+                            basePrice: price,
+                            servingSize,
+                            servingUnit: newVariant.servingUnit,
+                            saleFormat: newVariant.saleFormat,
+                            presentationJson: newVariant.presentationJson,
+                          });
+                          setNewVariant(emptyNewVariant(product.family));
+                          setNewVariantAttempted(false);
+                        },
+                        product.status === 'ACTIVE' && cakeProfile?.isActive
+                          ? 'Presentación agregada como inactiva. Completa su receta en Producción > Recetas e insumos antes de activarla.'
+                          : 'Presentación agregada',
+                      );
+  };
+  const savePresentations = async () => {
+    if (classificationChanged) {
+      const saved = await saveDetails();
+      if (saved && unsavedBlocks.includes('Nueva opción de venta')) {
+        toast('Tipo actualizado. Revisa y guarda la nueva opción de venta antes de continuar.');
+        return false;
+      }
+      return saved;
+    }
+    for (const variant of variants) {
+      const original = product.variants.find(row => row.id === variant.id);
+      if (original && (variant.name !== original.name || Number(variant.basePrice) !== Number(original.basePrice) || variant.servingSize !== original.servingSize || variant.servingUnit !== original.servingUnit || variant.saleFormat !== original.saleFormat || JSON.stringify(variant.presentationJson) !== JSON.stringify(original.presentationJson))) {
+        if (variant.name.trim().length < 2 || variant.name.trim().length > 80 || !Number.isFinite(Number(variant.basePrice)) || Number(variant.basePrice) <= 0 || !Number.isFinite(Number(variant.servingSize)) || Number(variant.servingSize) <= 0 || Number(variant.servingSize) > 100000 || presentationError(profileFor(product), variant.presentationJson, variant.saleFormat)) { toast.error('Completa el nombre, contenido y precio de cada presentación.'); return false; }
+        if (!await saveVariant(variant, Number(variant.basePrice))) return false;
+      }
+    }
+    if (unsavedBlocks.includes('Nueva opción de venta') && !await addVariant()) return false;
+    if (unsavedBlocks.includes('Tamaños y porciones') && !await saveSizes()) return false;
+    return true;
+  };
+  const saveSizes = async () => {
+    if (!customRule?.baseVariantId || !sizeGuidesValid) { toast.error('Revisa los tamaños y rangos de porciones.'); return false; }
+    return run('custom-servings', async () => {
+      const updated = await cakesApi.updateCustomServings(product.id, { ...customRule, baseVariantId: customRule.baseVariantId!, sizeGuides: sizeGuidesEnabled ? editableSizeGuides : [] });
+      savedCustomRuleRef.current = updated.customServingsJson; setCustomRule(updated.customServingsJson);
+    }, 'Tamaños y porciones guardados');
+  };
+  const prepared = product.preparationMode === 'READY_STOCK';
+  const busy = continuing || (step !== undefined && step !== localStep) || savingBlock !== null || statusChanging || Boolean(inventory?.busy || inventory?.loading) || preparationBusy || optionsBusy;
+  useLayoutEffect(() => { onDraftStateChange?.({ dirty: isDirty, busy }); }, [isDirty, busy, onDraftStateChange]);
+  const preparationReady = prepared ? Boolean(inventory && !inventory.loading && !inventory.error && !inventory.missing) : hasPreparationEditor ? preparationState.ready : Boolean(product.cakeProfile?.isActive);
+  const canActivate = !categoryMismatch && !isDirty && !busy && preparationReady && (!canEditPreparation || optionsState.ready);
+  const steps = [
+    { id: 'details' as const, label: 'Datos', complete: !categoryMismatch, dirty: unsavedBlocks.includes('Datos del producto'), ...(categoryMismatch ? { status: 'Tipo incompatible' } : {}) },
+    { id: 'presentations' as const, label: 'Presentaciones', complete: product.variants.some(row => row.isActive), dirty: unsavedBlocks.some(block => ['Presentaciones', 'Nueva opción de venta', 'Tamaños y porciones'].includes(block)) },
+    { id: 'preparation' as const, label: prepared ? 'Existencias' : 'Preparación', complete: preparationReady, dirty: Boolean(inventory?.dirty || preparationState.dirty && hasPreparationEditor), busy: prepared ? inventory?.loading : preparationBusy },
+    { id: 'options' as const, label: 'Opciones del cliente', complete: !canEditPreparation || optionsState.ready, dirty: optionsState.dirty, busy: optionsBusy },
+    { id: 'review' as const, label: 'Revisión', complete: product.status === 'ACTIVE', dirty: false },
+  ];
+  const continueStep = async () => {
+    if (continuingRef.current || busy) return;
+    continuingRef.current = true; setContinuing(true);
+    try {
+      let saved = true;
+      if (currentStep === 'details' && unsavedBlocks.includes('Datos del producto')) saved = await saveDetails();
+      if (currentStep === 'presentations' && canEditProduct) saved = await savePresentations();
+      if (currentStep === 'preparation') {
+        if (prepared && inventory) saved = await inventory.saveChanges();
+        else if (hasPreparationEditor) saved = await preparationSave.current?.() ?? preparationReady;
+        if (saved && !prepared && !hasPreparationEditor && !preparationReady) saved = false;
+      }
+      if (currentStep === 'options' && canEditPreparation) saved = await optionsSave.current?.() ?? optionsState.ready;
+      if (!saved) return;
+      const next = PRODUCT_EDITOR_STEPS[PRODUCT_EDITOR_STEPS.indexOf(currentStep) + 1];
+      if (next) chooseStep(next, true);
+    } finally { continuingRef.current = false; setContinuing(false); }
   };
 
   /* El admin de sucursal entra aqui a una sola cosa: agotar un plato en SU cocina.
@@ -372,82 +615,55 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
   ) : null;
 
   return (
-    <Modal
-      isOpen
+    <ProductWorkspace
       onClose={() => void handleClose()}
       title={product.name}
       description={
-        canEditAnything
-          ? `Identificador: ${product.slug} · cada bloque se guarda por separado`
-          : `Identificador: ${product.slug} · ficha de solo lectura`
+        product.status === 'DRAFT' ? 'Borrador guardado. Completa los pasos y revisa el producto antes de activarlo.' : 'Administra los datos, la preparación y la disponibilidad de este producto.'
       }
-      icon={Package}
-      eyebrow={canEditAnything ? 'Editor de producto' : 'Ficha de producto'}
-      maxWidth="lg"
-      disableBackdropClose
+      eyebrow={(canEditAnything ? PRODUCT_STATUS_LABEL[product.status] : 'Consulta') + ' · ' + (prepared ? 'Producto preparado' : 'Por encargo')}
+      busy={busy}
       actions={
-        <div className="flex w-full flex-wrap items-center justify-between gap-3">
-          <span className="text-xs font-semibold text-ink-muted">{isDirty ? 'Hay cambios sin guardar. Guarda cada bloque antes de salir o activar.' : 'Cada bloque se guarda por separado.'}</span>
-          <div className="flex flex-wrap gap-2">
-            {onToggleStatus && (
-              <Button
-                variant={product.status === 'ACTIVE' ? 'outline' : 'secondary'}
-                disabled={isDirty || savingBlock !== null}
-                isLoading={statusChanging}
-                onClick={() => void onToggleStatus()}
-              >
-                {product.status === 'ACTIVE' ? 'Retirar de la venta' : 'Activar producto'}
-              </Button>
-            )}
-            {onDeleteDraft && product.status === 'DRAFT' && (
-              <Button
-                variant="danger"
-                disabled={isDirty || savingBlock !== null || statusChanging}
-                isLoading={deleteChanging}
-                leftIcon={<Trash2 className="size-4" />}
-                onClick={() => void onDeleteDraft()}
-              >
-                Eliminar borrador
-              </Button>
-            )}
-            {onArchive && product.status === 'INACTIVE' && (
-              <Button variant="outline" disabled={isDirty || savingBlock !== null || statusChanging} isLoading={archiveChanging} leftIcon={<Archive className="size-4" />} onClick={() => void onArchive()}>
-                Archivar producto
-              </Button>
-            )}
-            <Button variant="outline" disabled={savingBlock !== null || statusChanging} onClick={() => void handleClose()}>Cerrar ficha</Button>
+        <div className="grid w-full min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+          <p role="status" className="min-w-0 text-xs text-ink-muted">{isDirty ? unsavedMessage : 'Cambios guardados. Puedes cerrar y retomar esta ficha.'}</p>
+          <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 sm:flex sm:flex-wrap sm:justify-end">
+            <Button size="sm" variant="ghost" className="hidden sm:inline-flex" disabled={busy} onClick={() => void handleClose()}>Cerrar ficha</Button>
+            {currentStep !== 'details' && <Button size="sm" variant="outline" disabled={busy} onClick={() => chooseStep(PRODUCT_EDITOR_STEPS[PRODUCT_EDITOR_STEPS.indexOf(currentStep) - 1])}>Anterior</Button>}
+            {currentStep !== 'review' ? <Button size="sm" className={currentStep === 'details' ? 'col-span-2 sm:col-auto' : undefined} isLoading={continuing} disabled={busy} onClick={() => void continueStep()}>Guardar y continuar</Button> : onToggleStatus && <Button size="sm" disabled={product.status === 'ACTIVE' ? isDirty || busy : !canActivate} isLoading={statusChanging} onClick={() => void onToggleStatus()}>{product.status === 'ACTIVE' ? 'Retirar de la venta' : 'Activar producto'}</Button>}
           </div>
         </div>
       }
       headerAside={imageUrl ? (
         <div className="hidden items-center gap-3 rounded-card border border-white/70 bg-white/75 p-1.5 pr-3 shadow-e1 sm:flex">
           <img src={imageUrl} alt="" className="size-14 rounded-field object-cover" />
-          <div className="max-w-32"><p className="text-[10px] font-bold uppercase tracking-wide text-ink-muted">Imagen seleccionada</p><p className="truncate text-xs font-bold text-ink">{name}</p></div>
+          <div className="max-w-32"><p className="text-label-xs font-bold uppercase tracking-wide text-ink-muted">Imagen seleccionada</p><p className="truncate text-xs font-bold text-ink">{name}</p></div>
         </div>
       ) : undefined}
     >
-      <div className="grid min-w-0 gap-7">
-        <p className="rounded-card border border-brand-200 bg-brand-50 p-3 text-sm leading-6 text-brand-800">
-          {canEditAnything ? 'Edita solo el bloque que necesites y pulsa su botón Guardar. Cerrar la ficha no guarda los cambios. ' : 'Esta ficha es de consulta según tus permisos. '}
-          {product.cakeProfile?.isActive ? 'Este producto tiene un reglas de preparación activas; para venderse en la web también debe estar publicado y disponible en la cocina del cliente.' : product.cakeProfile ? 'Las reglas de preparación están inactivas. Actívalo y completa tiempos y receta en Producción antes de publicar esta torta.' : 'Completa las reglas de preparación y la receta para ofrecer este producto en el catálogo.'}
-        </p>
-        <div className="grid min-w-0 gap-2 rounded-card border border-line bg-surface-muted/40 p-4 text-xs leading-5 text-ink-muted sm:grid-cols-2">
-          <p><strong className="block text-sm text-ink">Estado actual: {PRODUCT_STATUS_LABEL[product.status]}</strong>{product.status === 'ACTIVE' ? 'Está habilitado para los canales configurados; la disponibilidad se decide por cocina.' : product.status === 'DRAFT' ? 'Todavía no se ofrece en pedidos nuevos. Completa la ficha y luego actívalo.' : 'Ya no se ofrece en pedidos nuevos; puedes volver a activarlo.'}</p>
-          <p><strong className="block text-sm text-ink">Antes de ofrecerlo</strong>Revisa foto, precio y presentaciones. Configura su preparación, tiempos y receta; los alérgenos se calculan desde Inventario y Constructor.</p>
-        </div>
-        {!product.cakeProfile && product.status === 'DRAFT' && product.variants.length === 1 && canConfigureCake && <div className="rounded-card border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
-          <p className="font-bold">¿Quieres vender este producto como torta en la web?</p>
-          <p className="mt-1">Completa su perfil de producción, receta y tiempos. El asistente conserva este mismo producto y su imagen; después volverás a Catálogo para publicarlo.</p>
-          {isDirty ? <p className="mt-2 font-semibold">Guarda los cambios de esta ficha antes de continuar.</p>
-            : <Button size="sm" variant="outline" className="mt-3" component={Link} to={`${ROUTES.adminCakes}?producto=${product.id}`}>Completar perfil y receta</Button>}
-        </div>}
-        {product.cakeProfile && !product.allergensReviewedAt && <div role="status" className="rounded-card border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-          <p>Los alérgenos se calculan desde los insumos de las recetas y las opciones activas. Clasifica los insumos pendientes en Inventario para poder publicar.</p>
-          <Link className="mt-2 inline-flex font-bold underline underline-offset-2" to={`${ROUTES.adminInventory}?filter=cake-allergens`}>Ver insumos pendientes en Inventario →</Link>
-        </div>}
-        {onToggleStatus && isDirty && <p role="status" className="-mt-4 text-xs font-semibold text-accent-700">Para activar o retirar, guarda o descarta primero los cambios pendientes de esta ficha.</p>}
-        {!canEditProduct && availabilityBlock}
-
+      <div className="product-workspace-layout">
+        <ProductEditorNavigation current={currentStep} onChange={chooseStep} steps={steps.map(item => {
+          const pending = categoryMismatch && item.id !== 'details' || classificationChanged && !['details', 'presentations'].includes(item.id);
+          return { ...item, disabled: pending, ...(pending ? { complete: false, status: 'Después de guardar el cambio' } : {}) };
+        })} disabled={busy} />
+        <div className="min-w-0" ref={preparationRef}>
+        {categoryMismatch && categoryProfile && <section aria-label="Tipo distinto de la categoría" className="mb-5 space-y-3 rounded-card border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <p>La categoría <strong>{selectedCategory?.name}</strong> utiliza el tipo <strong>{PRODUCT_PROFILES[categoryProfile]}</strong>. Esta ficha conserva el tipo <strong>{PRODUCT_PROFILES[productProfile]}</strong>.</p>
+          <p>Corrige esta combinación antes de guardar o activar el producto.</p>
+          {canEditProduct && <Button size="sm" variant="outline" disabled={busy} onClick={() => { changeProfile(categoryProfile); chooseStep('details'); }}>Usar opciones de la categoría</Button>}
+        </section>}
+        {classificationChanged && <section aria-label="Cambio de tipo pendiente" className="mb-5 space-y-3 rounded-card border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <p className="font-bold">Cambio pendiente: {PRODUCT_PROFILES[profileFor(product)]} → {PRODUCT_PROFILES[productProfile]}</p>
+          <p>Los campos ya corresponden a {PRODUCT_PROFILES[productProfile].toLocaleLowerCase('es')}. Revisa todas las presentaciones: la categoría y su contenido se guardarán juntos. Después deberás revisar {preparationMode === 'READY_STOCK' ? 'las conexiones de existencias' : 'las reglas, tiempos y recetas'} antes de publicar.</p>
+          {product.status === 'ACTIVE' && <p className="font-semibold">Este producto sigue publicado con su configuración guardada. Retíralo de la venta antes de aplicar el cambio de tipo.</p>}
+          <div className="flex flex-wrap gap-2">
+            {currentStep !== 'presentations' && <Button size="sm" variant="outline" disabled={busy} onClick={() => chooseStep('presentations')}>Revisar presentaciones</Button>}
+            {product.status === 'ACTIVE' && onToggleStatus && <Button size="sm" disabled={busy} isLoading={statusChanging} onClick={() => void onToggleStatus()}>Retirar para cambiar el tipo</Button>}
+            {product.status === 'ACTIVE' && !onToggleStatus && <p>Solicita a alguien con permiso de publicación que retire el producto.</p>}
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => { changeProfile(profileFor(product)); setCategoryId(serverCategoryId); }}>Descartar cambio de tipo</Button>
+          </div>
+        </section>}
+        <div hidden={currentStep !== 'details'} className="min-w-0 space-y-5" role="region" aria-label="Datos del producto">
+          <p className="rounded-card border border-brand-100 bg-brand-50 p-3 text-sm leading-6 text-brand-900">{prepared ? 'Este producto se vende según las existencias de cada sucursal. Vincula el artículo terminado en el paso Existencias.' : 'Este producto se elabora para cada pedido. Completa sus etapas, tiempos y receta en el paso Preparación.'} <Button size="sm" variant="ghost" onClick={showPreparation}>{prepared ? 'Configurar existencias' : preparationReady ? 'Revisar preparación e insumos' : 'Completar preparación e insumos'}</Button></p>
         {/* --- Datos comerciales (gestor de catalogo) --- */}
         {canEditProduct ? (
           <FormSection
@@ -455,11 +671,28 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
             description="Cambia el nombre, la categoría, el texto y la foto de la ficha. Pulsa «Guardar datos» para aplicar este bloque."
             icon={Package}
           >
-            <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+            <ProductDetailsLayout media={layout => <MediaPicker
+              label="Imagen del producto"
+              layout={layout}
+              value={imageUrl}
+              altText={imageAlt}
+              category="products"
+              imagePurpose={isCakeProduct ? 'cake' : 'product'}
+              subjectName={name}
+              subjectDescription={description}
+              aspect={4 / 3}
+              hint={isCakeConfigurator(publicPurchase) && publicPurchase.cakeSaleMode === 'SEMI_CUSTOM' ? 'Se comparte con «Crea tu torta» y su tarjeta del inicio. Formato 4:3, bien iluminada y sin texto.' : 'Formato 4:3, bien iluminada y sin texto.'}
+              onChange={(image) => {
+                setImageUrl(image.url);
+                setImageAlt(image.altText);
+              }}
+            />}>
               <FormStack className="min-w-0">
                 <FormGrid minColumnWidth={180}>
-                  <Select label="Familia del producto" value={family} disabled={product.status === 'ACTIVE'} hint={product.status === 'ACTIVE' ? 'Retira el producto antes de cambiar su familia.' : undefined} onChange={(event) => setFamily(event.target.value as ProductFamily)}>{Object.entries(PRODUCT_FAMILIES).map(([value, label]) => <SelectOption key={value} value={value}>{label}</SelectOption>)}</Select>
-                  <Select label="Forma de preparación" value={preparationMode} disabled={product.status === 'ACTIVE'} onChange={(event) => setPreparationMode(event.target.value as PreparationMode)}>{Object.entries(PREPARATION_MODES).map(([value, label]) => <SelectOption key={value} value={value}>{label}</SelectOption>)}</Select>
+                  <Select label="Tipo de producto" value={productProfile} disabled hint="Se define con la categoría. Para cambiarlo, elige otra categoría.">
+                    <SelectOption value={productProfile}>{PRODUCT_PROFILES[productProfile]}</SelectOption>
+                  </Select>
+                  <Select label="Forma de preparación" value={preparationMode} disabled={product.status === 'ACTIVE' || hasPreparationEditor && preparationState.dirty} hint={hasPreparationEditor && preparationState.dirty ? 'Guarda o descarta los cambios de preparación antes de cambiar este modo.' : undefined} onChange={(event) => setPreparationMode(event.target.value as PreparationMode)}>{Object.entries(PREPARATION_MODES).map(([value, label]) => <SelectOption key={value} value={value}>{label}</SelectOption>)}</Select>
                 </FormGrid>
                 <FormGrid minColumnWidth={240}>
                   <Input
@@ -477,8 +710,8 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
                     id="cat"
                     label="Categoría"
                     value={categoryId ? String(categoryId) : ''}
-                    onChange={(e) => setCategoryId(Number(e.target.value))}
-                    hint="Grupo donde se organiza el producto."
+                    onChange={(event) => changeCategory(Number(event.target.value))}
+                    hint="Al elegir una categoría se actualizan el tipo de producto, sus presentaciones y sus campos."
                   >
                     {meta.categories.map((category) => (
                       <SelectOption key={category.id} value={String(category.id)}>
@@ -497,6 +730,7 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
                   rows={2}
                   maxLength={2000}
                 />
+                <Select label="Producto relacionado (opcional)" value={linkedProductId ?? ''} hint="Vincula, por ejemplo, la torta entera con su fatia. Cada ficha conserva su modalidad e inventario." onChange={event => setLinkedProductId(event.target.value ? Number(event.target.value) : null)}><SelectOption value="">Sin producto relacionado</SelectOption>{relatedCandidates.map(row => <SelectOption key={row.id} value={row.id}>{row.name}</SelectOption>)}</Select>
                 <Switch
                   id={`featured-${product.id}`}
                   checked={isFeatured}
@@ -506,62 +740,14 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
                 />
               </FormStack>
 
-              <div className="min-w-0">
-                <MediaPicker
-                  label="Imagen del producto"
-                  layout="stacked"
-                  value={imageUrl}
-                  altText={imageAlt}
-                  category="products"
-                  imagePurpose={product.cakeProfile ? 'cake' : 'product'}
-                  subjectName={name}
-                  subjectDescription={description}
-                  aspect={4 / 3}
-                  hint="Formato 4:3, bien iluminada y sin texto."
-                  onChange={(image) => {
-                    setImageUrl(image.url);
-                    setImageAlt(image.altText);
-                  }}
-                />
-              </div>
-            </div>
+            </ProductDetailsLayout>
             <p className="pt-3 text-xs leading-5 text-ink-muted">Elegir o subir una imagen la selecciona en este formulario. Para asociarla a la ficha pulsa «Guardar datos»; si sales antes, el producto conserva su foto anterior.</p>
 
             <div className="pt-5">
               <Button
                 size="sm"
                 isLoading={savingBlock === 'product'}
-                onClick={() => {
-                  if (name.trim().length < 3 || name.trim().length > 120) {
-                    setNameError('El nombre debe tener entre 3 y 120 caracteres.');
-                    return;
-                  }
-                  if (description.trim().length > 2000) {
-                    setDescriptionError('La descripción admite hasta 2000 caracteres.');
-                    return;
-                  }
-                  void run(
-                    'product',
-                    async () => {
-                      const normalizedName = name.trim();
-                      const normalizedDescription = description.trim();
-                      await catalogAdminApi.updateProduct(product.id, {
-                        name: normalizedName,
-                        description: normalizedDescription || null,
-                        categoryId,
-                        family,
-                        preparationMode,
-                        isFeatured,
-                        imageUrl: imageUrl || null,
-                        imageAlt: imageAlt.trim() || normalizedName,
-                        expectedVersion: product.version,
-                      });
-                      setName(normalizedName);
-                      setDescription(normalizedDescription);
-                    },
-                    'Producto actualizado',
-                  );
-                }}
+                onClick={() => void saveDetails()}
               >
                 Guardar datos
               </Button>
@@ -573,7 +759,7 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
             description="Solo lectura: el nombre, la categoría y la foto los mantiene el gestor de catálogo."
             icon={Package}
           >
-            <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_240px]">
+            <div className="grid min-w-0 gap-5 md:grid-cols-[minmax(0,1fr)_240px]">
               <Facts
                 items={[
                   { label: 'Categoría', value: product.category?.name ?? 'Sin categoría' },
@@ -581,9 +767,9 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
                   { label: 'Destacado', value: product.isFeatured ? 'Sí' : 'No' },
                   {
                     label: 'Tipo',
-                    value: product.type === 'CUSTOMIZABLE' ? 'Se arma en el constructor' : 'Sin personalización',
+                    value: isCakeConfigurator(publicPurchase) ? 'Configurador de tortas' : product.type === 'CUSTOMIZABLE' ? 'Producto con opciones del cliente' : 'Sin personalización',
                   },
-                  { label: 'Ficha en catálogo web', value: product.status === 'ACTIVE' && product.cakeProfile?.isActive && product.allergensReviewedAt ? <Link className="font-bold text-brand-700 underline" to={ROUTES.cake(product.slug)}>Ver ficha pública →</Link> : `Aún no disponible · ${ROUTES.cake(product.slug)}` },
+                  { label: 'Ficha en cat?logo web', value: product.status === 'ACTIVE' && (!isCakeProduct || cakeProfile?.isActive) ? <Link className="font-bold text-brand-700 underline" to={publicProductPath}>Ver ficha p?blica ?</Link> : `A?n no disponible ? ${publicProductPath}` },
                   {
                     label: 'Descripción',
                     value: product.description || 'Sin descripción',
@@ -612,27 +798,30 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
         )}
 
         {/* --- Precios (solo gestor de catalogo). --- */}
+        </div>
+        <div hidden={currentStep !== 'presentations'} className="min-w-0 space-y-5" role="region" aria-label="Presentaciones del producto">
         {canEditProduct ? (
           <FormSection
-            title="Presentaciones y precios"
-            description={isCakeProduct ? 'Cada presentación define sus porciones, receta e insumos y tiene un precio propio. El cliente solo puede elegir presentaciones activas y publicadas.' : 'Cada tamaño o formato se elige y cobra por separado. Cambiar un precio afecta pedidos nuevos; los anteriores conservan el precio registrado.'}
+            title="Opciones de venta y precios"
+            description="Indica qué recibirá el cliente y cuánto pagará. Cada tamaño, caja o producto individual puede tener su propio precio."
             icon={Wallet}
           >
             <div className="grid min-w-0 gap-4">
               <div className="flex flex-wrap items-end justify-between gap-2">
                 <div>
-                  <h4 className="text-sm font-bold text-ink">Presentaciones registradas</h4>
-                  <p className="mt-0.5 text-xs text-ink-muted">Cada una tiene su nombre, precio y disponibilidad.</p>
+                  <h4 className="text-sm font-bold text-ink">Lo que vendes</h4>
+                  <p className="mt-0.5 text-xs text-ink-muted">Estos nombres y precios aparecerán en la tienda.</p>
                 </div>
-                <Badge variant="neutral">{variants.length} {variants.length === 1 ? 'presentación' : 'presentaciones'}</Badge>
+                <Badge variant="neutral">{variants.length} {variants.length === 1 ? 'opción' : 'opciones'}</Badge>
               </div>
               {variants.map((variant) => {
                 const price = Number(variant.basePrice);
                 const servings = variant.servingSize === null || variant.servingSize === undefined ? null : Number(variant.servingSize);
-                const servingsValid = !isCakeProduct || (Number.isFinite(servings) && Number(servings) > 0 && Number(servings) <= 100000);
-                const isValid = variant.name.trim().length >= 2 && variant.name.trim().length <= 80 && servingsValid && Number.isFinite(price) && price > 0;
+                const content = isCakeProduct || isGroupedSaleFormat(variant.saleFormat) ? servings : (servings ?? 1);
+                const servingsValid = Number.isFinite(content) && Number(content) > 0 && Number(content) <= 100000;
+                const isValid = variant.name.trim().length >= 2 && variant.name.trim().length <= 80 && servingsValid && Number.isFinite(price) && price > 0 && !presentationError(productProfile, variant.presentationJson, variant.saleFormat);
                 const original = product.variants.find((row) => row.id === variant.id);
-                const hasChanges = Boolean(original && (variant.name !== original.name || price !== Number(original.basePrice) || variant.servingSize !== original.servingSize || variant.servingUnit !== original.servingUnit));
+                const hasChanges = Boolean(original && (variant.name !== original.name || price !== Number(original.basePrice) || variant.servingSize !== original.servingSize || variant.servingUnit !== original.servingUnit || variant.saleFormat !== original.saleFormat || JSON.stringify(variant.presentationJson) !== JSON.stringify(original.presentationJson)));
                 return (
                   <article
                     key={variant.id}
@@ -640,42 +829,30 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
                       <div>
-                        <h5 className="text-sm font-bold text-ink">{variant.name || 'Presentación sin nombre'}</h5>
-                        <p className="break-all text-xs text-ink-muted">{variant.isDefault ? 'Presentación principal' : 'Presentación adicional'} · SKU {variant.sku}</p>
+                        <h5 className="text-sm font-bold text-ink">{variant.name || 'Opción sin nombre'}</h5>
+                        <p className="break-all text-xs text-ink-muted">{variant.isDefault ? 'Opción principal' : 'Opción adicional'} · SKU {variant.sku}</p>
                       </div>
                       <Badge variant={variant.isActive ? 'brand' : 'neutral'}>{variant.isActive ? 'Activa' : 'Inactiva'}</Badge>
                     </div>
 
-                    <div className="mt-4 grid min-w-0 gap-4 sm:grid-cols-2">
-                      <Input
-                        label="Nombre de la presentación"
-                        value={variant.name}
-                        onChange={(e) => patchVariant(variant.id, { name: e.target.value })}
-                        error={
-                          variant.name.trim().length < 2 || variant.name.trim().length > 80
-                            ? 'Usa entre 2 y 80 caracteres.'
-                            : undefined
-                        }
-                      />
-                      {isCakeProduct && <Input
-                        label="Contenido de la presentación"
-                        type="number"
-                        min="0.01"
-                        max="100000"
-                        step="any"
-                        value={variant.servingSize ?? ''}
-                        onChange={(e) => patchVariant(variant.id, { servingSize: e.target.value === '' ? null : Number(e.target.value) })}
-                        error={!servingsValid ? 'Ingresa una cantidad mayor que cero.' : undefined}
-                      />}
-                      <Select label="Unidad de presentación" value={variant.servingUnit ?? 'unidades'} onChange={(event) => patchVariant(variant.id, { servingUnit: event.target.value })}>{Object.entries(PRESENTATION_UNITS).map(([value, label]) => <SelectOption key={value} value={value}>{label}</SelectOption>)}</Select>
-                      <Input
-                        label="Precio de venta"
-                        type="number"
-                        step="0.10"
-                        min="0"
-                        value={variant.basePrice}
-                        onChange={(e) => patchVariant(variant.id, { basePrice: Number(e.target.value) })}
-                        error={price > 0 && Number.isFinite(price) ? undefined : 'Ingresa un precio mayor que cero.'}
+                    <div className="mt-4">
+                      <ProductSaleFields
+                        family={family}
+                        productProfile={productProfile}
+                        value={{ name: variant.name, price: variant.basePrice, quantity: isCakeProduct || isGroupedSaleFormat(variant.saleFormat) ? variant.servingSize ?? '' : variant.servingSize ?? 1, unit: variant.servingUnit ?? 'unidades', saleFormat: variant.saleFormat, presentationJson: variant.presentationJson }}
+                        errors={{
+                          name: variant.name.trim().length < 2 || variant.name.trim().length > 80 ? 'Usa entre 2 y 80 caracteres.' : undefined,
+                          price: price > 0 && Number.isFinite(price) ? undefined : 'Ingresa un precio mayor que cero.',
+                          quantity: !servingsValid ? 'Ingresa una cantidad mayor que cero.' : undefined,
+                        }}
+                        onChange={(patch) => patchVariant(variant.id, {
+                          ...(patch.name !== undefined ? { name: patch.name } : {}),
+                          ...(patch.price !== undefined ? { basePrice: Number(patch.price) } : {}),
+                          ...(patch.quantity !== undefined ? { servingSize: patch.quantity === '' ? null : Number(patch.quantity) } : {}),
+                          ...(patch.unit !== undefined ? { servingUnit: patch.unit } : {}),
+                          ...(patch.saleFormat ? { saleFormat: patch.saleFormat } : {}),
+                          ...(patch.presentationJson !== undefined ? { presentationJson: patch.presentationJson } : {}),
+                        })}
                       />
                     </div>
 
@@ -683,11 +860,11 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
                       <p className={cn('text-xs', hasChanges ? 'font-semibold text-accent-700' : 'text-ink-muted')}>
                         {hasChanges ? 'Cambios pendientes en esta presentación.' : 'Presentación guardada.'}
                       </p>
-                      {hasChanges && (
+                      {hasChanges && !classificationChanged && (
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={!isValid || savingBlock !== null}
+                          disabled={!isValid || savingBlock !== null || inventory?.busy}
                           isLoading={savingBlock === `variant-${variant.id}`}
                           onClick={() => void saveVariant(variant, price)}
                         >
@@ -700,7 +877,7 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
                       <Switch
                         id={`variant-active-${variant.id}`}
                         checked={variant.isActive}
-                        disabled={savingBlock !== null}
+                        disabled={classificationChanged || savingBlock !== null || inventory?.busy}
                         label="Ofrecer esta presentación"
                         description={variant.isActive ? 'Se puede elegir en pedidos nuevos cuando el producto esté activo y disponible en la cocina.' : 'No se puede elegir en pedidos nuevos. Actívala cuando esté lista.'}
                         onChange={(next) => void toggleVariant(variant, next)}
@@ -710,84 +887,53 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
                 );
               })}
 
-              <div className="rounded-card border border-brand-200 bg-brand-50/45 p-4">
-                <div className="flex items-start gap-2">
+              <details data-new-presentation className="rounded-card border border-brand-200 bg-brand-50/45 p-4">
+                <summary className="cursor-pointer text-sm font-bold text-ink">Agregar otra opción de venta</summary>
+                <div className="mt-3 flex items-start gap-2">
                   <span className="grid size-8 shrink-0 place-items-center rounded-field bg-white text-brand-700"><Plus className="size-4" /></span>
                   <div>
-                    <h4 className="text-sm font-bold text-ink">Agregar presentación</h4>
-                    <p className="mt-0.5 text-xs leading-5 text-ink-muted">Añade una presentación que el cliente podrá elegir. Indica su contenido y unidad: porciones, unidades, cajas o peso.</p>
+                    <p className="mt-0.5 text-xs leading-5 text-ink-muted">Por ejemplo, otro tamaño de torta o una caja con más unidades, con su propio precio.</p>
                   </div>
                 </div>
-                <div className="mt-4 grid min-w-0 gap-4 sm:grid-cols-2 sm:items-start">
-                  <Input
-                    label="Nombre"
-                    placeholder="Por ejemplo, Grande"
-                    value={newVariant.name}
-                    error={newVariantAttempted && (newVariant.name.trim().length < 2 || newVariant.name.trim().length > 80) ? 'Usa entre 2 y 80 caracteres.' : undefined}
-                    onChange={(e) => setNewVariant((c) => ({ ...c, name: e.target.value }))}
-                  />
-                  {isCakeProduct && <Input
-                    label="Contenido de la presentación"
-                    type="number"
-                    min="0.01"
-                    max="100000"
-                    step="any"
-                    placeholder="30"
-                    value={newVariant.servingSize}
-                    error={newVariantAttempted && (!newVariant.servingSize.trim() || !Number.isFinite(Number(newVariant.servingSize)) || Number(newVariant.servingSize) <= 0 || Number(newVariant.servingSize) > 100000) ? 'Ingresa una cantidad mayor que cero.' : undefined}
-                    onChange={(e) => setNewVariant((c) => ({ ...c, servingSize: e.target.value }))}
-                  />}
-                  <Select label="Unidad de presentación" value={newVariant.servingUnit} onChange={(event) => setNewVariant((current) => ({ ...current, servingUnit: event.target.value }))}>{Object.entries(PRESENTATION_UNITS).map(([value, label]) => <SelectOption key={value} value={value}>{label}</SelectOption>)}</Select>
-                  <Input
-                    label="Precio de venta"
-                    type="number"
-                    step="0.10"
-                    min="0"
-                    placeholder="32.90"
-                    value={newVariant.basePrice}
-                    error={newVariantAttempted && (!newVariant.basePrice.trim() || !Number.isFinite(Number(newVariant.basePrice)) || Number(newVariant.basePrice) <= 0) ? 'Ingresa un precio mayor que cero.' : undefined}
-                    onChange={(e) => setNewVariant((c) => ({ ...c, basePrice: e.target.value }))}
+                <div className="mt-4 grid min-w-0 gap-4">
+                  <ProductSaleFields
+                    family={family}
+                    productProfile={productProfile}
+                    value={{ name: newVariant.name, price: newVariant.basePrice, quantity: newVariant.servingSize, unit: newVariant.servingUnit, saleFormat: newVariant.saleFormat, presentationJson: newVariant.presentationJson }}
+                    errors={{
+                      name: newVariantAttempted && (newVariant.name.trim().length < 2 || newVariant.name.trim().length > 80) ? 'Usa entre 2 y 80 caracteres.' : undefined,
+                      price: newVariantAttempted && (!newVariant.basePrice.trim() || !Number.isFinite(Number(newVariant.basePrice)) || Number(newVariant.basePrice) <= 0) ? 'Ingresa un precio mayor que cero.' : undefined,
+                      quantity: newVariantAttempted && (!newVariant.servingSize.trim() || !Number.isFinite(Number(newVariant.servingSize)) || Number(newVariant.servingSize) <= 0 || Number(newVariant.servingSize) > 100000) ? 'Ingresa una cantidad mayor que cero.' : undefined,
+                    }}
+                    onChange={(patch) => setNewVariant((current) => ({
+                      ...current,
+                      ...(patch.name !== undefined ? { name: patch.name } : {}),
+                      ...(patch.price !== undefined ? { basePrice: String(patch.price) } : {}),
+                      ...(patch.quantity !== undefined ? { servingSize: String(patch.quantity) } : {}),
+                      ...(patch.unit !== undefined ? { servingUnit: patch.unit } : {}),
+                      ...(patch.saleFormat ? { saleFormat: patch.saleFormat } : {}),
+                      ...(patch.presentationJson !== undefined ? { presentationJson: patch.presentationJson } : {}),
+                    }))}
                   />
                   <Button
                     size="sm"
                     variant="outline"
-                    className="sm:mt-2"
+                    className="justify-self-start"
                     leftIcon={<Plus className="size-4" />}
                     disabled={savingBlock !== null}
                     isLoading={savingBlock === 'new-variant'}
-                    onClick={() => {
-                      setNewVariantAttempted(true);
-                      const servingSize = Number(newVariant.servingSize);
-                      const price = Number(newVariant.basePrice);
-                      if (newVariant.name.trim().length < 2 || newVariant.name.trim().length > 80 || (isCakeProduct && (!newVariant.servingSize.trim() || !Number.isFinite(servingSize) || servingSize <= 0 || servingSize > 100000)) || !newVariant.basePrice.trim() || !Number.isFinite(price) || !(price > 0)) return;
-                      void run(
-                        'new-variant',
-                        async () => {
-                          await catalogAdminApi.addVariant(product.id, {
-                            name: newVariant.name.trim(),
-                            basePrice: price,
-                            servingSize: isCakeProduct ? servingSize : null,
-                            servingUnit: newVariant.servingUnit,
-                          });
-                          setNewVariant({ name: '', servingSize: '', servingUnit: product.family === 'CAKE' ? 'porciones' : 'unidades', basePrice: '' });
-                          setNewVariantAttempted(false);
-                        },
-                        product.status === 'ACTIVE' && product.cakeProfile?.isActive
-                          ? 'Presentación agregada como inactiva. Completa su receta en Producción > Recetas e insumos antes de activarla.'
-                          : 'Presentación agregada',
-                      );
-                    }}
+                    onClick={() => void addVariant()}
                   >
-                    Agregar presentación
+                    Agregar opción de venta
                   </Button>
                 </div>
-                <p className="mt-3 text-xs leading-5 text-ink-muted">{isCakeProduct ? 'El precio se fija por presentación. Después de agregarla, configura su receta e insumos antes de ofrecerla.' : 'La nueva presentación quedará disponible para configurar su precio.'}</p>
-              </div>
+                {isCakeProduct && <p className="mt-3 text-xs leading-5 text-ink-muted">Después de agregarla, configura su receta e insumos antes de ofrecerla.</p>}
+              </details>
             </div>
           </FormSection>
         ) : (
           <FormSection
-            title="Presentaciones y precios"
+            title="Opciones de venta y precios"
             description="Solo lectura: el precio de venta lo fija el gestor de catálogo."
             icon={Wallet}
           >
@@ -800,7 +946,7 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
                 {product.variants.map((variant) => (
                   <li
                     key={variant.id}
-                    className="flex items-center justify-between gap-3 rounded-card border border-line px-3.5 py-2.5"
+                    className="min-w-0 rounded-card border border-line px-3.5 py-2.5"
                   >
                     <span className="min-w-0 truncate text-sm font-semibold text-ink">
                       {variant.name}
@@ -821,130 +967,99 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
           </FormSection>
         )}
 
-        {product.cakeProfile?.saleMode === 'SEMI_CUSTOM' && customRule && <FormSection title="Tamaños y porciones" description="Define el diámetro y el rendimiento de cada presentación. El cliente verá estos rangos al crear su torta." icon={Wallet}>
-          <div className="grid gap-3">
+        {isCakeProduct && product.preparationMode === 'MADE_TO_ORDER' && cakeProfile?.saleMode !== 'ADVANCED' && customRule && <FormSection title="Tamaños y porciones" description="Define rangos como 8-14 y 15-26. El diametro es un dato unico de la torta y se configura en la presentacion." icon={Wallet}>
+          <label className="mb-4 flex items-center gap-2 text-sm font-semibold text-ink"><input type="checkbox" checked={sizeGuidesEnabled} onChange={event => setCustomRule(rule => {
+            if (!rule) return rule;
+            const sizeGuides = event.target.checked ? editableSizeGuides : [];
+            const largestGuide = sizeGuides.find((guide) => guide.variantId === largestCakeVariant?.id);
+            return { ...rule, sizeGuides, ...(event.target.checked && rule.enabled && largestGuide ? { minServings: largestGuide.maxServings + 1, maxServings: Math.max(rule.maxServings, largestGuide.maxServings + 1) } : {}) };
+          })} disabled={!canEditProduct || busy} />Mostrar diámetros y rangos de porciones (opcional)</label>
+          {sizeGuidesEnabled && <div className="grid gap-3">
             {editableSizeGuides.map((guide) => {
               const variant = activeCakeVariants.find((row) => row.id === guide.variantId)!;
-              return <div key={guide.variantId} className="grid gap-3 rounded-card border border-line bg-surface-muted p-4 sm:grid-cols-[minmax(0,1fr)_130px_150px] sm:items-center">
-                <div className="min-w-0"><p className="text-sm font-semibold text-ink">{variant.name}</p><p className="mt-1 text-xs text-ink-muted">Rinde de {guide.minServings || '—'} a {variant.servingSize} porciones · desde {formatCurrency(variant.basePrice)}</p></div>
-                <Input label="Diámetro (cm)" type="number" min="8" max="80" step="0.5" value={guide.diameterCm || ''} onChange={(event) => editSizeGuide(guide.variantId, { diameterCm: Number(event.target.value) })} disabled={!canEditProduct} />
-                <Input label="Desde (porciones)" type="number" min="1" max={Number(variant.servingSize)} step="1" value={guide.minServings || ''} onChange={(event) => editSizeGuide(guide.variantId, { minServings: Number(event.target.value) })} disabled={!canEditProduct} />
+              return <div key={guide.variantId} className="grid gap-3 rounded-card border border-line bg-surface-muted p-4 sm:grid-cols-[minmax(0,1fr)_130px_150px_150px] sm:items-center">
+                <div className="min-w-0"><p className="text-sm font-semibold text-ink">{variant.name}</p><p className="mt-1 text-xs text-ink-muted">Rinde de {guide.minServings || '—'} a {guide.maxServings} porciones · referencia de receta: {variant.servingSize}</p></div>
+                <Input label="Diámetro (cm, opcional)" type="number" min="8" max="80" step="0.5" value={guide.diameterCm ?? ''} onChange={(event) => editSizeGuide(guide.variantId, { diameterCm: event.target.value ? Number(event.target.value) : null })} disabled={!canEditProduct} />
+                <Input label="Desde (porciones)" type="number" min="1" max="500" step="1" value={guide.minServings || ''} onChange={(event) => editSizeGuide(guide.variantId, { minServings: Number(event.target.value) })} disabled={!canEditProduct} />
+                <Input label="Hasta (porciones)" type="number" min="1" max="500" step="1" value={guide.maxServings || ''} onChange={(event) => editSizeGuide(guide.variantId, { maxServings: Number(event.target.value) })} disabled={!canEditProduct} />
               </div>;
             })}
-          </div>
-          <p className="mt-3 text-xs leading-5 text-ink-muted">El máximo de cada rango sigue el rendimiento de su presentación. Revisa el precio y la receta de cada tamaño antes de publicarlo. Los rangos deben crecer sin superponerse.</p>
-          {!sizeGuidesValid && <p role="alert" className="mt-3 rounded-card border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">Revisa los rangos: cada mínimo debe caber en su presentación, los diámetros deben crecer y las porciones adicionales deben comenzar después de la mayor con una tarifa positiva.</p>}
-          <div className="mt-5 border-t border-line pt-4"><h4 className="text-sm font-semibold text-ink">Porciones adicionales</h4><p className="mt-1 text-xs leading-5 text-ink-muted">Para más de {editableSizeGuides.at(-1)?.maxServings ?? 'la presentación mayor'} porciones, el cliente indica el número exacto. El precio, la receta y el consumo se escalan desde la presentación mayor.</p></div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Select label="Presentación base" value={String(customRule.baseVariantId ?? '')} onChange={(event) => setCustomRule((rule) => { if (!rule) return rule; const variant = variants.find((row) => row.id === Number(event.target.value)); const minServings = Math.max(rule.minServings, Number(variant?.servingSize ?? 0) + 1); return { ...rule, baseVariantId: Number(event.target.value), minServings, maxServings: Math.max(rule.maxServings, minServings) }; })} disabled={!canEditProduct}>
-              {variants.filter((variant) => variant.isActive && variant.servingSize).map((variant) => <SelectOption key={variant.id} value={String(variant.id)}>{variant.name} · {variant.servingSize} porciones</SelectOption>)}
+          </div>}
+          <p className="mt-3 text-xs leading-5 text-ink-muted">El rango visible es independiente de la porción de referencia usada por la receta y el precio. Evita rangos superpuestos.</p>
+          {!sizeGuidesValid && <p role="alert" className="mt-3 rounded-card border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">Revisa que cada mínimo no supere su máximo, que los rangos crezcan con el tamaño anterior y que las porciones personalizadas comiencen después del rango mayor.</p>}
+          <div className="mt-5 border-t border-line pt-4"><h4 className="text-sm font-semibold text-ink">Cuarta tarjeta: Personalizado</h4><p className="mt-1 text-xs leading-5 text-ink-muted">Por defecto abre el formulario a medida para esta torta: porciones, ocasión, sabor, relleno, diseño y fecha. Revisas la solicitud antes de enviar el precio.</p></div>
+          <label className="my-4 flex items-start gap-2 text-sm font-semibold text-ink"><input className="mt-1" type="checkbox" checked={!customRule.enabled && customRule.quoteEnabled !== false} onChange={event => setCustomRule(rule => rule && ({ ...rule, enabled: false, quoteEnabled: event.target.checked }))} disabled={!canEditProduct || busy} />Ofrecer Personalizado por cotización</label>
+          <label className="my-4 flex items-center gap-2 text-sm font-semibold text-ink"><input type="checkbox" checked={customRule.enabled} onChange={(event) => setCustomRule((rule) => rule && ({ ...rule, enabled: event.target.checked, quoteEnabled: false }))} disabled={!canEditProduct || busy || !largestCakeVariant} />Ofrecer porciones personalizadas con precio automático</label>
+          {customRule.enabled && <div className="grid gap-3 sm:grid-cols-2">
+            <Select label="Presentación base para calcular extras" value={String(customRule.baseVariantId ?? '')} onChange={(event) => setCustomRule((rule) => { if (!rule) return rule; const variant = variants.find((row) => row.id === Number(event.target.value)); const guide = editableSizeGuides.find((row) => row.variantId === Number(event.target.value)); const minServings = Math.max(rule.minServings, (guide?.maxServings ?? Number(variant?.servingSize ?? 0)) + 1); return { ...rule, baseVariantId: Number(event.target.value), minServings, maxServings: Math.max(rule.maxServings, minServings) }; })} disabled={!canEditProduct}>
+              {activeCakeVariants.map((variant) => <SelectOption key={variant.id} value={String(variant.id)}>{variant.name} · {variant.servingSize} porciones</SelectOption>)}
             </Select>
             <Input label="Precio por cada porción adicional (S/)" type="number" min="0.01" step="0.01" value={customRule.pricePerExtraServing} onChange={(event) => setCustomRule((rule) => rule && ({ ...rule, pricePerExtraServing: Number(event.target.value) }))} disabled={!canEditProduct} />
             <Input label="Desde (porciones)" type="number" min="2" max="500" value={customRule.minServings} onChange={(event) => setCustomRule((rule) => rule && ({ ...rule, minServings: Number(event.target.value) }))} disabled={!canEditProduct} />
-            <Input label="Máximo de porciones" hint="No aparece en la tarjeta. Si el cliente supera este valor, verá un aviso y deberá corregir la cantidad." type="number" min="2" max="500" value={customRule.maxServings} onChange={(event) => setCustomRule((rule) => rule && ({ ...rule, maxServings: Number(event.target.value) }))} disabled={!canEditProduct} />
-          </div>
-          <label className="mt-4 flex items-center gap-2 text-sm font-semibold text-ink"><input type="checkbox" checked={customRule.enabled} onChange={(event) => setCustomRule((rule) => rule && ({ ...rule, enabled: event.target.checked }))} disabled={!canEditProduct} />Ofrecer porciones personalizadas con precio automático</label>
-          <p className="mt-2 text-xs text-ink-muted">Precio base + porciones adicionales × tarifa. La opción «Más porciones» no muestra el rango; el máximo configurado se comprueba al ingresar la cantidad.</p>
-          {canEditProduct && <Button className="mt-4" disabled={!customRule.baseVariantId || !sizeGuidesValid || savingBlock === 'custom-servings'} isLoading={savingBlock === 'custom-servings'} onClick={async () => {
-            if (!customRule.baseVariantId) return;
-            setSavingBlock('custom-servings');
-            try { const updated = await cakesApi.updateCustomServings(product.id, { ...customRule, baseVariantId: customRule.baseVariantId, sizeGuides: editableSizeGuides }); savedCustomRuleRef.current = updated.customServingsJson; setCustomRule(updated.customServingsJson); toast.success('Tamaños y porciones guardados'); await onSaved(); }
-            catch (cause) { toast.error(getApiErrorMessage(cause)); }
-            finally { setSavingBlock(null); }
-          }}>Guardar tamaños y porciones</Button>}
+            <Input label="Hasta (porciones)" hint="Las porciones personalizadas empiezan después del rango estándar más grande." type="number" min="2" max="500" value={customRule.maxServings} onChange={(event) => setCustomRule((rule) => rule && ({ ...rule, maxServings: Number(event.target.value) }))} disabled={!canEditProduct} />
+          </div>}
+          {customRule.enabled && <p className="mt-2 text-xs text-ink-muted">Precio base + porciones adicionales × tarifa. La tarjeta «Personalizable» aparece junto a los tamaños guardados cuando habilitas esta opción y existe la receta base.</p>}
+          {canEditProduct && <Button className="mt-4" disabled={!customRule.baseVariantId || !sizeGuidesValid || savingBlock === 'custom-servings'} isLoading={savingBlock === 'custom-servings'} onClick={() => void saveSizes()}>Guardar tamaños y porciones</Button>}
+          <div className="mt-5 flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between"><p className="text-sm text-ink-muted">Los rellenos y adicionales se configuran por presentación en Opciones del cliente.</p><Button variant="outline" onClick={() => chooseStep('options')}>Configurar rellenos y adicionales</Button></div>
         </FormSection>}
 
-        {product.cakeProfile && <FormSection title="Receta, personalización y plazos" description="Configura las opciones que admite este producto, su anticipación y la receta de cada presentación." icon={Package}>
-          <p className="text-sm text-ink-muted">{product.preparationMode === 'READY_STOCK' ? 'Conecta la receta con artículos clasificados como Producto terminado en Inventario. El pedido reserva y descuenta esas existencias.' : `Anticipación actual: ${product.cakeProfile.minLeadHours} horas. La fecha ofrecida también depende de la capacidad de producción.`}</p>
-          {can(PERM.CATALOG_CUSTOMIZATION_WRITE) && <Button component={Link} to={`${ROUTES.adminCakes}?producto=${product.id}`} variant="outline" className="mt-4">Configurar receta y preparación</Button>}
-          {isCustomCake && can(PERM.CATALOG_CUSTOMIZATION_WRITE) && <Button component={Link} to={`${ROUTES.adminBuilder}?productId=${product.id}`} variant="outline" className="ml-2 mt-4">Abrir Constructor</Button>}
+        </div>
+        <div hidden={currentStep !== 'preparation'} className="min-w-0 space-y-5" role="region" aria-label={prepared ? 'Existencias del producto' : 'Preparación del producto'}>
+        {prepared && <FormSection title="Existencias y descuento por venta" description="Vincula cada presentación con un producto terminado. Crear la ficha no genera existencias; registra la cantidad física real o una producción." icon={Store}>
+          <ReadyStockInventoryScope />
+          <div className="mt-4 grid gap-4">{variants.map(variant => {
+            const original = product.variants.find(row => row.id === variant.id) ?? variant;
+            const changed = JSON.stringify(variant) !== JSON.stringify(original);
+            return <article key={variant.id} className="min-w-0 rounded-card border border-line bg-white p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="text-base font-bold">{variant.name}</h4><span className="text-sm font-semibold">{formatCurrency(Number(variant.basePrice))}</span></div>
+              {!variant.isActive && <p className="mt-1 text-sm text-ink-muted">Presentación inactiva.</p>}
+              {changed && <Button size="sm" variant="outline" className="mt-2" onClick={() => chooseStep('presentations')}>Guardar primero la presentación</Button>}
+              <ReadyStockVariantConnection product={product} variant={variant} savedVariant={original} presentationDirty={changed || savingBlock !== null} />
+            </article>;
+          })}</div>
         </FormSection>}
+        {hasPreparationEditor && <div className="min-w-0 scroll-mt-4">
+          <ProductPreparation saveRef={preparationSave} product={product} disabled={savingBlock !== null || statusChanging || deleteChanging || archiveChanging || preparationMode !== product.preparationMode} onSaved={onSaved} onStateChange={setPreparationState} />
+        </div>}
+        {product.cakeProfile && product.preparationMode !== 'READY_STOCK' && !canEditPreparation && <FormSection title="Preparación e insumos" description="Reglas, tiempos y receta por presentación." icon={Package}>
+          <p className="text-sm text-ink-muted">Anticipación actual: {product.cakeProfile.minLeadHours} horas. Para editar las reglas de preparación y los insumos necesitas el permiso de configuración de productos.</p>
+        </FormSection>}
+        {isCakeProduct && !cakeProfile && canConfigureCake && <FormSection title="Completar preparación" description="Este producto antiguo todavía necesita un perfil de producción." icon={Package}><Button component={Link} variant="outline" disabled={isDirty || busy} to={`${ROUTES.adminCakes}?producto=${product.id}&seccion=overview&accion=completar`}>Completar perfil y receta</Button></FormSection>}
+        </div>
+        <div hidden={currentStep !== 'options'} className="min-w-0 space-y-5" role="region" aria-label="Opciones del cliente">
+        {canEditPreparation && <ProductOptionsEditor active={currentStep === 'options'} saveRef={optionsSave} product={product} disabled={savingBlock !== null || statusChanging || deleteChanging || archiveChanging || preparationMode !== product.preparationMode} onSaved={onSaved} onStateChange={setOptionsState} />}
+        {!canEditPreparation && <p className="rounded-card border border-line bg-white p-4 text-sm">Las opciones las administra el responsable de configuración de productos.</p>}
 
-        <FormSection title="Características del producto" description="Se usan para filtrar el catálogo. Asigna «Sin azúcar» solamente cuando corresponda a la receta revisada." icon={Package}>
-          {canEditTags ? <>
-            <ToggleChips options={meta.dietaryTags} selected={tagIds} tone="brand" onToggle={(id) => setTagIds((current) => current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id])} />
-            {!product.allergensReviewedAt && <p className="mt-3 text-xs text-ink-muted">Completa la receta y clasifica sus insumos antes de asignar características.</p>}
-            <Button className="mt-4" size="sm" disabled={savingBlock !== null || (!product.allergensReviewedAt && tagIds.length > 0)} isLoading={savingBlock === 'tags'} onClick={() => void run('tags', () => catalogAdminApi.setDietaryTags(product.id, tagIds), 'Características guardadas')}>Guardar características</Button>
-          </> : <StaticChips items={product.dietaryTags} tone="brand" empty="Sin características asignadas." />}
-        </FormSection>
-
-        {canEditProduct && availabilityBlock}
-
-        {/* --- Control interno de ingredientes --- */}
-        {!isCakeProduct && (canEditAllergens ? (
-          <FormSection
-            id="product-allergens"
-            title={isCustomCake ? 'Revisión interna de ingredientes' : 'Ingredientes de esta torta'}
-            description={isCustomCake ? 'El sistema consolida la ficha de ingredientes de las opciones activas. Aquí revisas la receta base y confirmas el resultado antes de publicar.' : 'Registra los ingredientes relevantes de la receta antes de ofrecer la torta.'}
-            icon={TriangleAlert}
-          >
-            {isCustomCake && <div className="mb-4 rounded-card border border-brand-200 bg-brand-50/55 p-3 text-sm leading-5 text-brand-900">
-              <p className="font-bold">Cómo se construye la lista</p>
-              <p className="mt-1">Las opciones activas del Constructor suman automáticamente sus alérgenos cuando guardes. Marca aquí los que corresponden a la receta base y considera siempre el contacto cruzado.</p>
-              <Link className="mt-2 inline-flex font-bold text-brand-800 underline underline-offset-2" to={`${ROUTES.adminBuilder}?productId=${product.id}`}>Revisar opciones en Constructor →</Link>
-            </div>}
-            <p className="mb-3 text-xs leading-5 text-ink-muted">{isCustomCake ? 'Si cambias la receta o una opción, la revisión vuelve a quedar pendiente. Una selección vacía no significa ausencia de contacto cruzado.' : 'Incluye los alérgenos presentes en la receta. Una selección vacía no significa ausencia de contacto cruzado.'}</p>
-            <p className="mb-3 text-xs font-semibold text-ink">{product.allergensReviewedAt ? 'Revisión confirmada' : isCustomCake ? 'Pendiente de confirmación' : 'Pendiente de revisión'}</p>
-            {meta.allergens.length === 0 && <div role="status" className="mb-4 rounded-card border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-              <p className="font-semibold">Faltan las opciones básicas de alérgenos.</p>
-              <p className="mt-1">Cárgalas para poder revisar la receta. Esta acción no marca ningún alérgeno en el producto.</p>
-              <Button size="sm" variant="outline" className="mt-3" isLoading={savingBlock === 'allergens-setup'} disabled={savingBlock !== null} onClick={() => void run('allergens-setup', async () => { await catalogAdminApi.initializeAllergens(); }, 'Opciones de alérgenos cargadas. Revisa la receta y guarda tu selección.')}>Cargar opciones básicas</Button>
-            </div>}
-            {meta.allergens.length > 0 && <>
-              <p className="mb-2 text-xs font-bold uppercase tracking-wide text-ink-muted">{isCustomCake ? 'Alérgenos de la receta base · las opciones se agregan automáticamente' : 'Alérgenos declarados'}</p>
-              <ToggleChips
-                options={meta.allergens}
-                selected={allergenIds}
-                tone="danger"
-                onToggle={(id) => {
-                  setAllergensConfirmed(false);
-                  setAllergenIds((current) =>
-                    current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
-                  );
-                }}
-              />
-            </>}
-
-            {meta.allergens.length > 0 && <label className="mt-3 flex items-start gap-2 text-xs leading-5 text-ink-muted">
-              <input type="checkbox" checked={allergensConfirmed} onChange={(event) => setAllergensConfirmed(event.target.checked)} className="mt-1 accent-brand-700" />
-              {isCustomCake ? 'Confirmo que revisé la receta base y las opciones activas; la selección incluye los alérgenos posibles en cualquier configuración.' : 'Confirmo que revisé la receta y que la selección incluye los alérgenos presentes.'}
-            </label>}
-            {meta.allergens.length > 0 && <p className="mt-2 text-xs text-ink-muted">Si ninguno de la lista aplica, déjalos sin marcar, confirma y guarda. No declares ausencia de contacto cruzado.</p>}
-            <div className="pt-4">
-              <Button
-                size="sm"
-                disabled={meta.allergens.length === 0 || !allergensConfirmed}
-                isLoading={savingBlock === 'allergens'}
-                onClick={() =>
-                  run(
-                    'allergens',
-                    async () => { await catalogAdminApi.setAllergens(product.id, allergenIds); setAllergensConfirmed(false); },
-                    isCustomCake ? 'Alérgenos de receta y opciones consolidados' : 'Alérgenos revisados y guardados',
-                  )
-                }
-              >
-                {isCustomCake ? 'Confirmar revisión y guardar' : 'Guardar alérgenos'}
-              </Button>
+        </div>
+        <div hidden={currentStep !== 'review'} className="min-w-0 space-y-5" role="region" aria-label="Revisión y publicación">
+          <FormSection title="Revisa el producto antes de publicarlo" description="Configuración y existencias tienen estados independientes. Una ficha completa puede estar agotada." icon={ClipboardCheck}>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {steps.filter(item => item.id !== 'review').map(item => <button key={item.id} type="button" onClick={() => chooseStep(item.id)} className="flex min-w-0 items-start gap-3 rounded-card border border-line p-4 text-left hover:bg-surface-muted">
+                <CheckCircle2 className={cn('mt-0.5 size-5 shrink-0', item.complete && !item.dirty ? 'text-brand-700' : 'text-amber-700')} />
+                <span><strong className="block text-sm">{item.label}</strong><span className="mt-1 block text-sm text-ink-muted">{item.dirty ? 'Guarda los cambios pendientes' : item.busy ? 'Comprobando…' : item.complete ? 'Configuración guardada' : 'Falta completar este paso'}</span></span>
+              </button>)}
             </div>
+            {prepared && inventory?.data && <div className="mt-4 grid gap-2">{product.variants.filter(row => row.isActive).map(variant => {
+              const connection = inventory.data!.connections.find(row => row.variantId === variant.id);
+              const preview = connection?.recipe ? stockConnectionPreview(connection.recipe, inventory.data!.inventoryItems, Number(variant.basePrice), inventory.data!.commissionRate) : null;
+              const configured = connection?.assortment?.ready ?? Boolean(connection?.recipe?.isActive && preview?.valid);
+              return <p key={variant.id} className="rounded-field bg-surface-muted p-3 text-sm"><strong>{variant.name}</strong> · {configured ? 'Conexión configurada' : 'Conexión pendiente'} · {connection?.assortment ? connection.assortment.available ? 'Piezas disponibles' : 'Sin piezas suficientes en esta sucursal' : preview?.available ? preview.available + ' presentaciones disponibles' : 'Agotado en esta sucursal'}</p>;
+            })}</div>}
+            {isDirty && <p role="status" className="mt-4 text-sm font-semibold text-amber-900">{unsavedMessage} Guarda o descarta esos cambios antes de activar el producto.</p>}
+            {!isDirty && !preparationReady && <p role="status" className="mt-4 text-sm text-amber-900">Completa {prepared ? 'las conexiones de inventario de cada presentación activa' : 'las reglas, tiempos y recetas'} para activar el producto.</p>}
           </FormSection>
-        ) : (
-          <FormSection
-            id="product-allergens"
-            title={isCustomCake ? 'Revisión interna de ingredientes' : 'Ingredientes de esta torta'}
-            description={isCustomCake ? 'El sistema consolida la ficha de ingredientes de las opciones activas. Aquí revisas la receta base y confirmas el resultado antes de publicar.' : 'Registra los ingredientes relevantes de la receta antes de ofrecer la torta.'}
-            icon={TriangleAlert}
-          >
-            {meta.allergens.length === 0 && !product.allergensReviewedAt && <p className="mb-3 rounded-card bg-amber-50 p-3 text-sm text-amber-900">Faltan las opciones de alérgenos. Pide a una persona con permiso para revisarlos que cargue las opciones básicas en esta ficha.</p>}
-            <StaticChips
-              items={product.allergens}
-              tone="danger"
-              empty={product.allergensReviewedAt ? 'Revisión confirmada sin alérgenos de esta lista.' : 'Pendiente de revisión.'}
-            />
-          </FormSection>
-        ))}
+          {availabilityBlock}
+          {(onDeleteDraft || onArchive) && <details className="rounded-card border border-line bg-white p-4"><summary className="cursor-pointer text-sm font-bold">Administrar producto</summary><div className="mt-3 flex flex-wrap gap-2">
+            {onDeleteDraft && product.status === 'DRAFT' && <Button size="sm" variant="danger" disabled={isDirty || busy} isLoading={deleteChanging} leftIcon={<Trash2 className="size-4" />} onClick={() => void onDeleteDraft()}>Eliminar borrador</Button>}
+            {onArchive && product.status === 'INACTIVE' && <Button size="sm" variant="outline" disabled={isDirty || busy} isLoading={archiveChanging} leftIcon={<Archive className="size-4" />} onClick={() => void onArchive()}>Archivar producto</Button>}
+          </div></details>}
+        </div>
 
+
+
+        </div>
       </div>
-    </Modal>
+    </ProductWorkspace>
   );
 };
 
@@ -960,8 +1075,10 @@ export const ProductEditor = ({ product, meta, onClose, onSaved, onToggleStatus,
  */
 const BranchAvailabilitySection = ({ product }: { product: AdminProduct }) => {
   const confirm = useConfirm();
+  const inventory = useReadyStockInventory();
+  const fallbackBranch = useActiveBranch();
   const { branchId, branches, setBranchId, isLoadingBranches, branchesError, reloadBranches } =
-    useActiveBranch();
+    inventory ?? fallbackBranch;
 
   const [rows, setRows] = useState<BranchAvailabilityRow[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -1085,78 +1202,6 @@ const BranchAvailabilitySection = ({ product }: { product: AdminProduct }) => {
   );
 };
 
-/**
- * Multiseleccion por chips. Alergenos y etiquetas son la misma interaccion con
- * distinto color; tenerla dos veces significaba que un arreglo de accesibilidad
- * habia que hacerlo dos veces y solo se hacia en una.
- */
-const ToggleChips = ({
-  options,
-  selected,
-  tone,
-  onToggle,
-}: {
-  options: Array<{ id: number; name: string }>;
-  selected: number[];
-  tone: 'danger' | 'brand';
-  onToggle: (id: number) => void;
-}) => (
-  <div className="flex flex-wrap gap-2">
-    {options.length === 0 && <p className="text-sm text-ink-muted">Todavía no hay opciones configuradas para seleccionar.</p>}
-    {options.map((option) => {
-      const active = selected.includes(option.id);
-      return (
-        <button
-          key={option.id}
-          type="button"
-          aria-pressed={active}
-          onClick={() => onToggle(option.id)}
-          className={cn(
-            'min-h-9 rounded-pill border px-3 text-xs font-semibold transition-colors',
-            'focus-visible:outline-2 focus-visible:outline-offset-2',
-            active
-              ? tone === 'danger'
-                ? 'border-red-500 bg-red-500 text-white focus-visible:outline-red-600'
-                : 'border-brand-600 bg-brand-600 text-white focus-visible:outline-brand-700'
-              : tone === 'danger'
-                ? 'border-line text-ink-muted hover:border-red-300 hover:text-red-700 focus-visible:outline-red-600'
-                : 'border-line text-ink-muted hover:border-brand-300 hover:text-brand-700 focus-visible:outline-brand-700',
-          )}
-        >
-          {option.name}
-        </button>
-      );
-    })}
-  </div>
-);
-
-/**
- * Lo mismo que `ToggleChips` pero sin interaccion: en solo lectura solo importa
- * lo que el producto TIENE, no la lista completa de opciones posibles.
- */
-const StaticChips = ({
-  items,
-  tone,
-  empty,
-}: {
-  items: Array<{ id: number; name: string }>;
-  tone: 'danger' | 'brand';
-  empty: string;
-}) =>
-  items.length === 0 ? (
-    <p className="text-sm text-ink-muted">{empty}</p>
-  ) : (
-    <ul className="flex flex-wrap gap-2">
-      {items.map((item) => (
-        <li key={item.id}>
-          <Badge variant={tone === 'danger' ? 'danger' : 'brand'} className="px-3 py-1">
-            {item.name}
-          </Badge>
-        </li>
-      ))}
-    </ul>
-  );
-
 /** Pares etiqueta/valor de la ficha de solo lectura. */
 const Facts = ({
   items,
@@ -1174,7 +1219,7 @@ const Facts = ({
           item.wide && (columns === 3 ? 'sm:col-span-3' : 'sm:col-span-2'),
         )}
       >
-        <dt className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
+        <dt className="text-label font-semibold uppercase tracking-wide text-ink-muted">
           {item.label}
         </dt>
         <dd className="mt-0.5 text-sm font-semibold text-ink">{item.value}</dd>

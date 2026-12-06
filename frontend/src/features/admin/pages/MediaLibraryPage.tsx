@@ -1,24 +1,29 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Tooltip } from '@mui/material';
-import { AlertTriangle, ArchiveRestore, CheckCircle2, Crop, FileImage, ImagePlus, Link2, Pencil, Search, ShieldCheck, Sparkles, Trash2, Upload } from 'lucide-react';
+import { ListToolbar, ListToolbarCheckbox, ListToolbarSelect } from '@components/ui/ListToolbar';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Menu, MenuItem, Tooltip } from '@mui/material';
+import { AlertTriangle, ArchiveRestore, CheckCircle2, ChevronDown, Crop, FileImage, ImagePlus, Link2, MoreHorizontal, Pencil, ShieldCheck, SlidersHorizontal, Sparkles, Trash2, Upload } from 'lucide-react';
 import toast from '@components/mui/MuiToast';
+import { EmptyState } from '@components/common/EmptyState';
 import { LoadError } from '@components/common/LoadError';
-import { PageHeader } from '@components/common/PageHeader';
+import { AdminPageHeader } from '@features/admin/components/AdminPageHeader';
+import { Badge } from '@components/ui/Badge';
 import { Button } from '@components/ui/Button';
-import { Card } from '@components/ui/Card';
 import { useConfirm } from '@components/ui/ConfirmDialog';
 import { Dropzone } from '@components/ui/Dropzone';
+import { FormSection } from '@components/ui/FormSection';
 import { Input } from '@components/ui/Input';
 import { Modal } from '@components/ui/Modal';
 import { Pagination } from '@components/ui/Pagination';
+import { ResponsiveSectionNav } from '@components/ui/ResponsiveSectionNav';
 import { Select, SelectOption } from '@components/ui/Select';
 import { getApiErrorMessage } from '@services/api/client';
 import { cn } from '@lib/cn';
 import { formatRelative } from '@lib/format';
-import { mediaAdminApi, optimizeImage, type MediaAsset, type MediaHealth, type MediaListParams } from '../services/mediaAdmin.service';
+import { MEDIA_CATEGORY_LABELS, mediaAdminApi, optimizeImage, type MediaAsset, type MediaHealth, type MediaListParams, type SavedMediaImage } from '../services/mediaAdmin.service';
 import { AiImageGenerator } from '../components/AiImageGenerator';
 
-const CATEGORIES = ['ingredients', 'products', 'categories', 'builder-presets', 'marketing'];
+const CATEGORIES = Object.keys(MEDIA_CATEGORY_LABELS);
+const UPLOAD_CATEGORIES = CATEGORIES.filter((value) => value !== 'payment-qr');
 /** Tamano de pagina del servidor. Cuatro columnas en xl: seis filas completas. */
 const PAGE_SIZE = 24;
 
@@ -38,9 +43,12 @@ const SORTS = [
   { value: 'usage', label: 'Más usadas · en esta página' },
 ] as const;
 type SortValue = (typeof SORTS)[number]['value'];
+type MediaSection = 'images' | 'add' | 'health';
 
-const usageCount = (asset: MediaAsset) =>
+const replaceableUsageCount = (asset: MediaAsset) =>
   asset.usage.products.length + asset.usage.options.length + asset.usage.presets.length + asset.usage.categories.length + (asset.usage.inventoryItems?.length ?? 0) + (asset.usage.themes?.length ?? 0);
+const usageCount = (asset: MediaAsset) =>
+  replaceableUsageCount(asset) + (asset.usage.paymentQrs?.length ?? 0);
 
 const MediaLibraryPage = () => {
   const confirm = useConfirm();
@@ -51,6 +59,9 @@ const MediaLibraryPage = () => {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('all');
   const [includeDeleted, setIncludeDeleted] = useState(false);
+  const [section, setSection] = useState<MediaSection>('images');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [assetMenu, setAssetMenu] = useState<{ asset: MediaAsset; anchor: HTMLElement } | null>(null);
   const [editing, setEditing] = useState<MediaAsset | null>(null);
   const [editAlt, setEditAlt] = useState('');
   const [editCategory, setEditCategory] = useState('ingredients');
@@ -75,9 +86,14 @@ const MediaLibraryPage = () => {
   /** Accion en curso sobre UNA tarjeta: solo esa fila muestra su spinner. */
   const [busyId, setBusyId] = useState<number | null>(null);
   const [health, setHealth] = useState<MediaHealth | null>(null);
+  const [healthError, setHealthError] = useState('');
+  const listRequest = useRef(0);
+  const [listVersion, setListVersion] = useState(0);
 
   const load = useCallback(async () => {
+    const request = ++listRequest.current;
     setIsLoading(true);
+    setLoadError('');
     try {
       const params: MediaQuery = {
         category: category === 'all' ? undefined : category,
@@ -88,27 +104,36 @@ const MediaLibraryPage = () => {
         sort: sort === 'usage' ? 'recent' : sort,
       };
       const { items, total: count } = await mediaAdminApi.list(params);
+      if (request !== listRequest.current) return;
       setAssets(items);
       setTotal(count);
-      setLoadError('');
     } catch (error) {
+      if (request !== listRequest.current) return;
       // La lista se vacia a proposito: dejar la pagina anterior en pantalla con
       // un error al lado hace creer que los datos siguen vigentes.
       setAssets([]);
       setTotal(0);
       setLoadError(getApiErrorMessage(error));
     } finally {
-      setIsLoading(false);
+      if (request === listRequest.current) setIsLoading(false);
     }
   }, [category, includeDeleted, page, search, sort]);
-  useEffect(() => { void load(); }, [load]);
-  useEffect(() => { void mediaAdminApi.health().then(setHealth).catch(() => setHealth(null)); }, [assets.length, includeDeleted]);
+  useEffect(() => { void load(); }, [listVersion, load]);
+  const loadHealth = useCallback(async () => {
+    setHealth(null);
+    setHealthError('');
+    try { setHealth(await mediaAdminApi.health()); }
+    catch (error) { setHealthError(getApiErrorMessage(error)); }
+  }, []);
+  useEffect(() => { if (section === 'health') void loadHealth(); }, [section, loadHealth]);
 
   // El buscador consulta al servidor: sin espera, cada tecla seria una peticion.
   useEffect(() => {
-    const timer = setTimeout(() => { setSearch(query.trim()); setPage(1); }, 350);
+    const term = query.trim();
+    if (term === search) return undefined;
+    const timer = setTimeout(() => { setSearch(term); setPage(1); }, 350);
     return () => clearTimeout(timer);
-  }, [query]);
+  }, [query, search]);
 
   useEffect(() => {
     if (!file) { setPreviewUrl(''); return undefined; }
@@ -120,7 +145,7 @@ const MediaLibraryPage = () => {
   // Al filtrar por una categoria, lo que se sube pertenece a esa categoria: dar
   // por bueno "ingredients" hacia que la foto recien subida desapareciera de la
   // rejilla que se estaba mirando.
-  useEffect(() => { if (category !== 'all') setUploadCategory(category); }, [category]);
+  useEffect(() => { if (UPLOAD_CATEGORIES.includes(category)) setUploadCategory(category); }, [category]);
 
   // Candidatos a reemplazo: se buscan en el SERVIDOR y no entre lo que hay en
   // pantalla, porque la imagen buena casi nunca esta en la misma pagina.
@@ -146,11 +171,32 @@ const MediaLibraryPage = () => {
     [assets, sort],
   );
   const replacementAsset = candidates.find((asset) => asset.id === replacementId) ?? null;
+  const hasFilters = Boolean(query || category !== 'all' || includeDeleted || sort !== 'recent');
+  const clearFilters = () => {
+    setQuery('');
+    setSearch('');
+    setCategory('all');
+    setIncludeDeleted(false);
+    setSort('recent');
+    setPage(1);
+  };
+  const showSavedImage = (asset: SavedMediaImage) => {
+    clearFilters();
+    setCategory(asset.category);
+    setFiltersOpen(false);
+    setSection('images');
+    setListVersion((version) => version + 1);
+  };
 
   /** `assetId` marca la tarjeta que actua; sin el, el spinner va en la barra de subida. */
-  const run = async (action: () => Promise<void>, message: string, assetId?: number) => {
+  const run = async (action: () => Promise<void | SavedMediaImage>, message: string, assetId?: number) => {
     if (assetId) setBusyId(assetId); else setBusy(true);
-    try { await action(); toast.success(message); await load(); }
+    try {
+      const saved = await action();
+      if (saved) showSavedImage(saved);
+      else setListVersion((version) => version + 1);
+      toast.success(message);
+    }
     catch (error) { toast.error(getApiErrorMessage(error)); }
     finally { if (assetId) setBusyId(null); else setBusy(false); }
   };
@@ -159,16 +205,18 @@ const MediaLibraryPage = () => {
     if (!file || !uploadAlt.trim()) return;
     await run(async () => {
       const optimized = await optimizeImage(file, Number(uploadAspect), 1200, { x: focusX, y: focusY });
-      await mediaAdminApi.upload({ ...optimized, altText: uploadAlt.trim(), category: uploadCategory });
+      const asset = await mediaAdminApi.upload({ ...optimized, altText: uploadAlt.trim(), category: uploadCategory });
       setFile(null); setUploadAlt('');
+      return asset;
     }, 'Imagen optimizada y agregada');
   };
 
   const importFromUrl = async () => {
     if (!sourceUrl.trim() || !uploadAlt.trim()) return;
     await run(async () => {
-      await mediaAdminApi.importFromUrl({ sourceUrl: sourceUrl.trim(), altText: uploadAlt.trim(), category: uploadCategory });
+      const asset = await mediaAdminApi.importFromUrl({ sourceUrl: sourceUrl.trim(), altText: uploadAlt.trim(), category: uploadCategory });
       setSourceUrl(''); setUploadAlt('');
+      return asset;
     }, 'Imagen importada y guardada en la biblioteca');
   };
 
@@ -193,136 +241,358 @@ const MediaLibraryPage = () => {
   };
 
   return (
-    <div>
-      {health && <Card className="mb-5 border-brand-200 bg-brand-50/40 p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="flex items-center gap-2 font-bold text-ink"><ShieldCheck className="size-4 text-brand-700" /> Salud de la biblioteca</p><p className="mt-1 text-xs text-ink-muted">Última revisión: {new Date(health.checkedAt).toLocaleString('es-PE')}</p></div><span className="rounded-pill bg-white px-3 py-1 text-xs font-bold text-ink">{health.totals.active} activos · {health.totals.drafts} borrador(es)</span></div><div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-5"><div className="rounded-xl bg-white p-3"><p className="text-xs text-ink-muted">Sin texto alternativo</p><p className="mt-1 text-xl font-black text-ink">{health.withoutAlt.count}</p></div><div className="rounded-xl bg-white p-3"><p className="text-xs text-ink-muted">Sin uso</p><p className="mt-1 text-xl font-black text-ink">{health.unused.count}</p></div><div className="rounded-xl bg-white p-3"><p className="text-xs text-ink-muted">Duplicados</p><p className="mt-1 text-xl font-black text-ink">{health.duplicateGroups.length}</p></div><div className="rounded-xl bg-white p-3"><p className="text-xs text-ink-muted">Archivos faltantes</p><p className="mt-1 text-xl font-black text-ink">{health.missingFiles.length}</p></div><div className="rounded-xl bg-white p-3"><p className="text-xs text-ink-muted">Huérfanos en disco</p><p className="mt-1 text-xl font-black text-ink">{health.orphanFiles.length}</p></div></div>{(health.withoutAlt.count || health.missingFiles.length || health.orphanFiles.length) ? <p className="mt-3 flex items-center gap-2 text-xs font-semibold text-amber-900"><AlertTriangle className="size-4" /> Hay incidencias que requieren revisión del superadmin.</p> : <p className="mt-3 flex items-center gap-2 text-xs font-semibold text-brand-800"><CheckCircle2 className="size-4" /> La biblioteca no presenta incidencias críticas.</p>}</Card>}
-      <PageHeader eyebrow="Contenido visual" title="Biblioteca de imágenes" description="Gestiona recursos locales, accesibilidad, usos y papelera sin romper referencias." icon={FileImage} />
+    <div className="grid min-w-0 gap-4">
+      <AdminPageHeader className="mb-0" eyebrow="Contenido visual" title="Biblioteca de imágenes" icon={FileImage} />
 
-      <Card className="mb-5 overflow-hidden p-0">
-        <div className="border-b border-line bg-gradient-to-r from-brand-50 to-white px-5 py-4">
-          <p className="flex items-center gap-2 font-extrabold text-ink"><ImagePlus className="size-4 text-brand-700" /> Agregar una imagen</p>
-          <p className="mt-1 text-xs text-ink-muted">Sube una foto, importa una URL o genera una propuesta visual. Revisa el resultado antes de usarlo en una ficha.</p>
-        </div>
-        <div className="flex flex-wrap gap-2 border-b border-line px-4 py-3 sm:px-5">
-          <Button size="sm" variant={sourceMode === 'file' ? 'primary' : 'secondary'} leftIcon={<Upload className="size-4" />} onClick={() => setSourceMode('file')}>Desde archivo</Button>
-          <Button size="sm" variant={sourceMode === 'url' ? 'primary' : 'secondary'} leftIcon={<Link2 className="size-4" />} onClick={() => setSourceMode('url')}>Desde URL</Button>
-          <Button size="sm" variant={sourceMode === 'ai' ? 'primary' : 'secondary'} leftIcon={<Sparkles className="size-4" />} onClick={() => setSourceMode('ai')}>Generar con IA</Button>
-        </div>
-        {sourceMode === 'ai' ? (
-          <div className="grid max-w-8xl gap-4 p-4 sm:p-5">
-            <div className="max-w-xs">
-              <Select id="ai-upload-category" label="Carpeta de la biblioteca" value={uploadCategory} onChange={(event) => setUploadCategory(event.target.value)}>
-                {CATEGORIES.map((value) => <SelectOption key={value} value={value}>{value}</SelectOption>)}
-              </Select>
-            </div>
-            <AiImageGenerator category={uploadCategory} onSaved={(asset) => {
-              const alreadyShowingNewest = category === asset.category && !includeDeleted && sort === 'recent' && page === 1 && !query && !search;
-              setQuery('');
-              setSearch('');
-              setCategory(asset.category);
-              setIncludeDeleted(false);
-              setSort('recent');
-              setPage(1);
-              if (alreadyShowingNewest) void load();
-            }} />
-          </div>
-        ) : <div className="grid min-w-0 gap-5 p-4 sm:p-5 lg:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]">
-          {sourceMode === 'file' ? <Dropzone
-            className="min-w-0"
-            accept={['image/jpeg', 'image/png', 'image/webp']}
-            maxSizeMb={12}
-            label="Arrastra o elige una imagen"
-            hint="JPG, PNG o WebP · se convierte a WebP al subir"
-            onSelect={(next) => {
-              setFile(next);
-              if (!uploadAlt) setUploadAlt(next.name.replace(/\.[^.]+$/, '').replace(/[-_]/g, ' '));
-            }}
-          /> : (
-            <div className="grid content-center gap-3 rounded-card border border-dashed border-brand-300 bg-brand-50/45 p-5">
-              <div className="flex size-11 items-center justify-center rounded-field bg-white text-brand-700 shadow-e1"><Link2 className="size-5" /></div>
-              <Input label="URL pública de la imagen" value={sourceUrl} onChange={(event) => setSourceUrl(event.target.value)} placeholder="https://sitio.com/imagen.jpg" hint="HTTPS · JPG, PNG o WebP · máximo 5 MB" />
-              <p className="text-xs leading-5 text-ink-muted">La descargamos y validamos antes de guardarla. Tus productos no dependerán de que el sitio externo siga disponible.</p>
-            </div>
+      <ResponsiveSectionNav
+        variant="sidebar"
+        label="Sección de medios"
+        navigationLabel="Secciones de medios"
+        value={section}
+        groups={[
+          { label: 'Biblioteca', items: [
+            { value: 'images', label: 'Imágenes', icon: FileImage },
+            { value: 'add', label: 'Agregar imagen', icon: ImagePlus },
+          ] },
+          { label: 'Seguimiento', items: [{ value: 'health', label: 'Salud de la biblioteca', icon: ShieldCheck }] },
+        ]}
+        onChange={(value) => setSection(value as MediaSection)}
+      >
+        <div className="@container grid min-w-0 gap-4">
+          {section === 'images' && (
+            <FormSection
+              id="media-library-images"
+              tabIndex={-1}
+              title="Imágenes"
+              icon={FileImage}
+              density="compact"
+              headingLevel={2}
+              className="min-w-0 scroll-mt-[calc(var(--admin-header-height,76px)+1rem)] p-3.5 [&>[data-ui-form-section-header]]:mb-3"
+            >
+              <div className="mb-3 flex min-w-0 items-center gap-2">
+                <button
+                  type="button"
+                  aria-expanded={filtersOpen}
+                  aria-controls="media-library-filters"
+                  className="flex min-h-11 min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-field border border-line bg-surface px-2.5 py-2 text-left hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-brand-600"
+                  onClick={() => setFiltersOpen((current) => !current)}
+                >
+                  <span className="flex items-center gap-1.5 text-sm font-semibold">
+                    <SlidersHorizontal aria-hidden="true" className="size-4 shrink-0 text-brand-700" />
+                    <span className="hidden min-[400px]:inline">Buscar y filtrar</span>
+                    <span className="min-[400px]:hidden">Filtros</span>
+                  </span>
+                  <span className="flex items-center gap-1">
+                    {!isLoading && !loadError && <Badge variant={hasFilters ? 'brand' : 'neutral'}>{total} {total === 1 ? 'imagen' : 'imágenes'}</Badge>}
+                    <ChevronDown aria-hidden="true" className={cn('size-4 shrink-0 text-ink-muted', filtersOpen && 'rotate-180')} />
+                  </span>
+                </button>
+                <Tooltip title="Agregar imagen">
+                  <Button size="sm" aria-label="Agregar imagen" onClick={() => setSection('add')} sx={{ minWidth: 44, minHeight: 44, gap: 1 }}>
+                    <ImagePlus aria-hidden="true" className="size-4" />
+                    <span className="hidden min-[460px]:inline">Agregar imagen</span>
+                  </Button>
+                </Tooltip>
+              </div>
+
+              <div id="media-library-filters" hidden={!filtersOpen} className="mb-3">
+                <ListToolbar
+                  className="shadow-none"
+                  ariaLabel="Buscar y filtrar biblioteca de imágenes"
+                  search={{ label: 'Buscar imagen', placeholder: 'Nombre o descripción', value: query, onChange: setQuery }}
+                  results={isLoading ? 'Cargando imágenes…' : `${total} imágenes con estos filtros`}
+                  onReset={hasFilters ? clearFilters : undefined}
+                  filters={<ListToolbarCheckbox label="Mostrar papelera" checked={includeDeleted} onChange={(value) => { setIncludeDeleted(value); setPage(1); }} />}
+                >
+                  <ListToolbarSelect
+                    className="@max-[720px]:flex-[1_1_224px]"
+                    label="Categoría"
+                    value={category}
+                    onChange={(value) => { setCategory(value); setPage(1); }}
+                    options={[{ value: 'all', label: 'Todas las categorías' }, ...CATEGORIES.map((value) => ({ value, label: MEDIA_CATEGORY_LABELS[value] }))]}
+                  />
+                  <ListToolbarSelect<SortValue>
+                    label="Ordenar por"
+                    wrapValue
+                    value={sort}
+                    onChange={(value) => { setSort(value as SortValue); setPage(1); }}
+                    options={SORTS}
+                  />
+                </ListToolbar>
+              </div>
+
+              {loadError ? (
+                <LoadError title="No pudimos cargar las imágenes" message={loadError} onRetry={() => void load()} />
+              ) : visible.length ? (
+                <section
+                  aria-label="Galería de imágenes"
+                  aria-busy={isLoading}
+                  className="grid min-w-0 grid-cols-2 gap-2 @min-[600px]:grid-cols-3 @min-[880px]:grid-cols-4 sm:gap-3"
+                >
+                  {visible.map((asset, index) => {
+                    const name = asset.altText || asset.originalName;
+                    const usage = usageCount(asset);
+                    const acting = busyId === asset.id;
+                    const references = [
+                      ...asset.usage.products, ...asset.usage.options, ...asset.usage.presets,
+                      ...asset.usage.categories, ...(asset.usage.inventoryItems ?? []), ...(asset.usage.themes ?? []),
+                    ].map((item) => item.name).concat(asset.usage.paymentQrs ?? []);
+                    return (
+                      <article key={asset.id} className={cn('flex min-w-0 flex-col overflow-hidden rounded-card border bg-white', asset.deletedAt ? 'border-dashed border-red-200' : 'border-line')}>
+                        <div className="relative aspect-square bg-surface-muted">
+                          <img
+                            src={asset.url}
+                            alt={asset.altText ?? ''}
+                            loading={index < 2 ? 'eager' : 'lazy'}
+                            decoding="async"
+                            width={700}
+                            height={700}
+                            className={cn('size-full', asset.category === 'payment-qr' ? 'bg-white object-contain p-2' : 'object-cover')}
+                          />
+                          {asset.deletedAt ? (
+                            <Badge variant="danger" className="absolute left-1 top-1">Papelera</Badge>
+                          ) : (asset.sourceType === 'AI' || asset.originalName.startsWith('flux-')) && (
+                            <Badge variant="brand" className="absolute left-1 top-1">Generada con IA</Badge>
+                          )}
+                        </div>
+                        <div className="flex min-w-0 flex-1 flex-col p-2 @min-[500px]:p-3">
+                          <h3 className="line-clamp-2 text-sm font-extrabold wrap-anywhere text-ink" title={name}>{name}</h3>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-muted">
+                            <span className="wrap-anywhere">{MEDIA_CATEGORY_LABELS[asset.category] ?? asset.category}</span>
+                            <time dateTime={asset.createdAt} className="hidden @min-[500px]:inline">{formatRelative(asset.createdAt)}</time>
+                            <span className="inline-flex items-center gap-1"><Link2 aria-hidden="true" className="size-3" />{usage} {usage === 1 ? 'uso' : 'usos'}</span>
+                          </div>
+                          {references.length > 0 && <p className="mt-1 line-clamp-2 text-xs wrap-anywhere text-ink-muted">{references.join(', ')}</p>}
+
+                          <div className="mt-auto flex items-center justify-between gap-1 pt-2">
+                            {asset.deletedAt ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                isLoading={acting}
+                                onClick={() => void run(() => mediaAdminApi.restore(asset.id), 'Imagen restaurada', asset.id)}
+                                sx={{ minWidth: 0, minHeight: 44, px: 1 }}
+                              >
+                                Restaurar
+                              </Button>
+                            ) : (
+                              <>
+                                <Tooltip title="Editar metadatos">
+                                  <span className="inline-flex">
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      disabled={acting}
+                                      aria-label="Editar metadatos"
+                                      onClick={() => {
+                                        setEditing(asset);
+                                        setEditAlt(asset.altText ?? '');
+                                        setEditCategory(asset.category);
+                                        setEditStatus(asset.reviewStatus);
+                                      }}
+                                      sx={{ minWidth: 44, minHeight: 44, px: 1, gap: 0.75 }}
+                                    >
+                                      <Pencil aria-hidden="true" className="size-4" />
+                                      <span className="hidden @min-[500px]:inline">Editar</span>
+                                    </Button>
+                                  </span>
+                                </Tooltip>
+                                <Tooltip title="Más acciones">
+                                  <span className="inline-flex">
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      disabled={acting}
+                                      aria-label={`Más acciones para ${name}`}
+                                      aria-haspopup="menu"
+                                      aria-expanded={assetMenu?.asset.id === asset.id}
+                                      onClick={(event) => setAssetMenu({ asset, anchor: event.currentTarget })}
+                                      sx={{ minWidth: 44, minHeight: 44, p: 0 }}
+                                    >
+                                      <MoreHorizontal aria-hidden="true" className="size-5" />
+                                    </Button>
+                                  </span>
+                                </Tooltip>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </section>
+              ) : isLoading ? (
+                <p role="status" className="py-3 text-sm text-ink-muted">Cargando imágenes…</p>
+              ) : (
+                <EmptyState
+                  variant="inset"
+                  icon={FileImage}
+                  title="No encontramos imágenes"
+                  description={hasFilters ? 'Ajusta los filtros para ver otros recursos.' : 'Agrega una imagen para empezar la biblioteca.'}
+                  action={hasFilters ? <Button size="sm" variant="outline" onClick={clearFilters}>Quitar filtros</Button> : undefined}
+                />
+              )}
+
+              {!loadError && totalPages > 1 && (
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+                  <p className="text-xs text-ink-muted">Página {page} de {totalPages}</p>
+                  <Pagination page={page} totalPages={totalPages} onChange={(next) => {
+                    setPage(next);
+                    document.getElementById('media-library-images')?.scrollIntoView({ block: 'start' });
+                  }} />
+                </div>
+              )}
+            </FormSection>
           )}
-          <div className="grid min-w-0 content-start gap-4">
-            <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_190px]">
-              <Input label="Texto alternativo" value={uploadAlt} onChange={(event) => setUploadAlt(event.target.value)} placeholder="Ej. Bowl de pollo con palta" hint="Describe la imagen para accesibilidad y búsquedas." />
-              <Select id="upload-category" label="Categoría" value={uploadCategory} onChange={(event) => setUploadCategory(event.target.value)}>{CATEGORIES.map((value) => <SelectOption key={value} value={value}>{value}</SelectOption>)}</Select>
-            </div>
-            <div className="flex flex-col gap-2 rounded-field border border-line bg-surface-muted/55 p-3 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-xs leading-5 text-ink-muted">Se optimiza a WebP, máximo 1200 px. Podrás reemplazarla sin romper los productos que la usan.</p>
-              <Button
-                className="shrink-0 sm:min-w-32"
-                disabled={sourceMode === 'file' ? !file || !uploadAlt.trim() : !sourceUrl.trim() || !uploadAlt.trim()}
-                isLoading={busy}
-                leftIcon={sourceMode === 'file' ? <Upload className="size-4" /> : <Link2 className="size-4" />}
-                onClick={() => void (sourceMode === 'file' ? upload() : importFromUrl())}
-              >
-                {sourceMode === 'file' ? 'Subir imagen' : 'Importar imagen'}
-              </Button>
-            </div>
+
+          <div hidden={section !== 'add'}>
+            <FormSection title="Agregar una imagen" icon={ImagePlus} density="compact" headingLevel={2} className="min-w-0">
+              <div className="flex flex-wrap gap-2 border-b border-line pb-3">
+                <Button size="sm" variant={sourceMode === 'file' ? 'primary' : 'outline'} aria-pressed={sourceMode === 'file'} leftIcon={<Upload className="size-4" />} onClick={() => setSourceMode('file')}>Desde archivo</Button>
+                <Button size="sm" variant={sourceMode === 'url' ? 'primary' : 'outline'} aria-pressed={sourceMode === 'url'} leftIcon={<Link2 className="size-4" />} onClick={() => setSourceMode('url')}>Desde URL</Button>
+                <Button size="sm" variant={sourceMode === 'ai' ? 'primary' : 'outline'} aria-pressed={sourceMode === 'ai'} leftIcon={<Sparkles className="size-4" />} onClick={() => setSourceMode('ai')}>Generar con IA</Button>
+              </div>
+              {sourceMode === 'ai' ? (
+                <div className="mt-4 grid min-w-0 gap-4">
+                  <div className="max-w-xs">
+                    <Select id="ai-upload-category" label="Carpeta de la biblioteca" value={uploadCategory} onChange={(event) => setUploadCategory(event.target.value)}>
+                      {UPLOAD_CATEGORIES.map((value) => <SelectOption key={value} value={value}>{MEDIA_CATEGORY_LABELS[value]}</SelectOption>)}
+                    </Select>
+                  </div>
+                  <AiImageGenerator category={uploadCategory} onSaved={showSavedImage} />
+                </div>
+              ) : <div className="mt-4 grid min-w-0 gap-4 @min-[680px]:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
+                {sourceMode === 'file' ? <Dropzone
+                  className="min-w-0"
+                  accept={['image/jpeg', 'image/png', 'image/webp']}
+                  maxSizeMb={12}
+                  label="Arrastra o elige una imagen"
+                  hint="JPG, PNG o WebP · se convierte a WebP al subir"
+                  onSelect={(next) => {
+                    setFile(next);
+                    if (!uploadAlt) setUploadAlt(next.name.replace(/\.[^.]+$/, '').replace(/[-_]/g, ' '));
+                  }}
+                /> : (
+                  <div className="grid content-center gap-3 rounded-card border border-dashed border-brand-300 bg-brand-50/45 p-5">
+                    <div className="flex size-11 items-center justify-center rounded-field bg-white text-brand-700 shadow-e1"><Link2 className="size-5" /></div>
+                    <Input label="URL pública de la imagen" type="url" value={sourceUrl} onChange={(event) => setSourceUrl(event.target.value)} placeholder="https://sitio.com/imagen.jpg" hint="HTTPS · JPG, PNG o WebP · máximo 5 MB" />
+                    <p className="text-xs leading-5 text-ink-muted">La descargamos y validamos antes de guardarla. Tus productos no dependerán de que el sitio externo siga disponible.</p>
+                  </div>
+                )}
+                <div className="grid min-w-0 content-start gap-4">
+                  <div className="grid min-w-0 gap-4">
+                    <Input label="Texto alternativo" value={uploadAlt} onChange={(event) => setUploadAlt(event.target.value)} placeholder="Ej. Bowl de pollo con palta" hint="Describe la imagen para accesibilidad y búsquedas." />
+                    <Select id="upload-category" label="Categoría" value={uploadCategory} onChange={(event) => setUploadCategory(event.target.value)}>{UPLOAD_CATEGORIES.map((value) => <SelectOption key={value} value={value}>{MEDIA_CATEGORY_LABELS[value]}</SelectOption>)}</Select>
+                  </div>
+                  <div className="flex flex-col gap-2 rounded-field border border-line bg-surface-muted/55 p-3 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-xs leading-5 text-ink-muted">Se optimiza a WebP, máximo 1200 px. Podrás reemplazarla sin romper los productos que la usan.</p>
+                    <Button
+                      className="shrink-0 sm:min-w-32"
+                      disabled={sourceMode === 'file' ? !file || !uploadAlt.trim() : !sourceUrl.trim() || !uploadAlt.trim()}
+                      isLoading={busy}
+                      leftIcon={sourceMode === 'file' ? <Upload className="size-4" /> : <Link2 className="size-4" />}
+                      onClick={() => void (sourceMode === 'file' ? upload() : importFromUrl())}
+                    >
+                      {sourceMode === 'file' ? 'Subir imagen' : 'Importar imagen'}
+                    </Button>
+                  </div>
+                </div>
+              </div>}
+              {sourceMode === 'file' && previewUrl && (
+                <div className="mt-4 grid min-w-0 gap-4 rounded-card border border-line bg-surface-muted/35 p-3.5 @min-[560px]:grid-cols-[minmax(0,240px)_minmax(0,1fr)]">
+                  <div className="overflow-hidden rounded-card bg-surface-muted shadow-inner" style={{ aspectRatio: uploadAspect }}>
+                    <img src={previewUrl} alt="Vista previa del recorte" className="size-full object-cover" style={{ objectPosition: `${focusX}% ${focusY}%` }} />
+                  </div>
+                  <div className="grid gap-4">
+                    <p className="flex items-center gap-2 text-sm font-black text-ink"><Crop className="size-4 text-brand-700" /> Ajusta el recorte antes de subir</p>
+                    <Select id="upload-aspect" label="Formato" value={uploadAspect} onChange={(event) => setUploadAspect(event.target.value)}>
+                      <SelectOption value="1">Cuadrada · ingredientes</SelectOption><SelectOption value="1.333333">4:3 · productos</SelectOption><SelectOption value="1.777778">16:9 · banners</SelectOption>
+                    </Select>
+                    <label className="block text-xs font-semibold text-ink-muted">Enfoque horizontal<input aria-label="Enfoque horizontal" className="mt-2 w-full accent-brand-600" type="range" min="0" max="100" value={focusX} onChange={(event) => setFocusX(Number(event.target.value))} /></label>
+                    <label className="block text-xs font-semibold text-ink-muted">Enfoque vertical<input aria-label="Enfoque vertical" className="mt-2 w-full accent-brand-600" type="range" min="0" max="100" value={focusY} onChange={(event) => setFocusY(Number(event.target.value))} /></label>
+                    <p className="text-xs text-ink-muted">Se convertirá a WebP y se optimizará localmente antes de enviarse al servidor.</p>
+                  </div>
+                </div>
+              )}
+            </FormSection>
           </div>
-        </div>}
-        {sourceMode === 'file' && previewUrl && (
-          <div className="grid gap-5 border-t border-line bg-surface-muted/35 p-5 md:grid-cols-[240px_1fr]">
-            <div className="overflow-hidden rounded-card bg-surface-muted shadow-inner" style={{ aspectRatio: uploadAspect }}>
-              <img src={previewUrl} alt="Vista previa del recorte" className="size-full object-cover" style={{ objectPosition: `${focusX}% ${focusY}%` }} />
-            </div>
-            <div className="grid gap-4">
-              <p className="flex items-center gap-2 text-sm font-black text-ink"><Crop className="size-4 text-brand-700" /> Ajusta el recorte antes de subir</p>
-              <Select id="upload-aspect" label="Formato" value={uploadAspect} onChange={(event) => setUploadAspect(event.target.value)}>
-                <SelectOption value="1">Cuadrada · ingredientes</SelectOption><SelectOption value="1.333333">4:3 · productos</SelectOption><SelectOption value="1.777778">16:9 · banners</SelectOption>
-              </Select>
-              <label className="block text-xs font-semibold text-ink-muted">Enfoque horizontal<input aria-label="Enfoque horizontal" className="mt-2 w-full accent-brand-600" type="range" min="0" max="100" value={focusX} onChange={(event) => setFocusX(Number(event.target.value))} /></label>
-              <label className="block text-xs font-semibold text-ink-muted">Enfoque vertical<input aria-label="Enfoque vertical" className="mt-2 w-full accent-brand-600" type="range" min="0" max="100" value={focusY} onChange={(event) => setFocusY(Number(event.target.value))} /></label>
-              <p className="text-xs text-ink-muted">Se convertirá a WebP y se optimizará localmente antes de enviarse al servidor.</p>
-            </div>
-          </div>
-        )}
-      </Card>
 
-      <div className="mb-4 grid gap-3 rounded-card border border-line bg-white p-3 shadow-e1 sm:grid-cols-2 xl:grid-cols-[minmax(260px,1fr)_220px_220px_auto]">
-        <div className="flex min-w-60 flex-1 items-center gap-2 rounded-field border border-line bg-white px-3"><Search className="size-4 text-ink-muted" /><input className="h-11 min-w-0 flex-1 bg-transparent text-sm outline-none" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar por nombre o descripción" aria-label="Buscar imagen" /></div>
-        <Select id="media-category" label="Categoría" value={category} onChange={(event) => { setCategory(event.target.value); setPage(1); }} aria-label="Filtrar por categoría"><SelectOption value="all">Todas las categorías</SelectOption>{CATEGORIES.map((value) => <SelectOption key={value} value={value}>{value}</SelectOption>)}</Select>
-        <Select id="media-sort" value={sort} onChange={(event) => { setSort(event.target.value as SortValue); setPage(1); }} aria-label="Ordenar imágenes">{SORTS.map((option) => <SelectOption key={option.value} value={option.value}>{option.label}</SelectOption>)}</Select>
-        <label className="flex min-h-11 items-center gap-2 rounded-field border border-line bg-white px-3 text-sm"><input type="checkbox" checked={includeDeleted} onChange={(event) => { setIncludeDeleted(event.target.checked); setPage(1); }} className="size-4 accent-brand-600" /> Mostrar papelera</label>
-      </div>
+          {section === 'health' && (
+            <FormSection title="Salud de la biblioteca" icon={ShieldCheck} density="compact" headingLevel={2} className="min-w-0">
+              {healthError ? (
+                <LoadError title="No pudimos revisar la biblioteca" message={healthError} onRetry={() => void loadHealth()} />
+              ) : health ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-ink-muted">Última revisión {formatRelative(health.checkedAt)}</p>
+                    <Badge variant="neutral">{health.totals.active} activas · {health.totals.drafts} en borrador</Badge>
+                  </div>
+                  <dl className="mt-3 grid grid-cols-2 gap-2 @min-[680px]:grid-cols-3 @min-[920px]:grid-cols-5">
+                    {[
+                      { label: 'Sin texto alternativo', value: health.withoutAlt.count },
+                      { label: 'Sin uso', value: health.unused.count },
+                      { label: 'Duplicados', value: health.duplicateGroups.length },
+                      { label: 'Archivos faltantes', value: health.missingFiles.length },
+                      { label: 'Huérfanos en disco', value: health.orphanFiles.length },
+                    ].map(({ label, value }) => (
+                      <div key={label} className="rounded-card border border-line bg-surface p-3">
+                        <dt className="text-xs font-semibold text-ink-muted">{label}</dt>
+                        <dd className="mt-1 text-xl font-extrabold tabular-nums text-ink">{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  {(health.withoutAlt.count || health.missingFiles.length || health.orphanFiles.length) ? (
+                    <p className="mt-3 flex items-center gap-2 text-sm text-amber-800">
+                      <AlertTriangle aria-hidden="true" className="size-4 shrink-0" /> Hay incidencias que requieren revisión del superadmin.
+                    </p>
+                  ) : (
+                    <p className="mt-3 flex items-center gap-2 text-sm text-brand-800">
+                      <CheckCircle2 aria-hidden="true" className="size-4 shrink-0" /> Sin incidencias críticas.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p role="status" className="text-sm text-ink-muted">Revisando la biblioteca…</p>
+              )}
+            </FormSection>
+          )}
+        </div>
+      </ResponsiveSectionNav>
 
-      {/* Contador REAL: antes decia "{assets.length} recursos" sobre un listado
-          cortado en 250, asi que a partir de ahi siempre mostraba el mismo 250. */}
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 text-sm text-ink-muted">
-        <p>
-          {isLoading ? 'Cargando…' : `${total} ${total === 1 ? 'recurso' : 'recursos'}`}
-          {!isLoading && search && ' que coinciden con la búsqueda'}
-          {!isLoading && includeDeleted && ', papelera incluida'}
-          {!isLoading && totalPages > 1 && ` · página ${page} de ${totalPages}`}
-        </p>
-        <Pagination page={page} totalPages={totalPages} onChange={setPage} />
-      </div>
-
-      {loadError ? <LoadError message={loadError} onRetry={() => void load()} /> : visible.length ? <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-        {visible.map((asset) => {
-          const usage = usageCount(asset);
-          const acting = busyId === asset.id;
-          return <article key={asset.id} className={cn('group overflow-hidden rounded-card border bg-white shadow-e1', asset.deletedAt ? 'border-dashed border-red-200 opacity-65' : 'border-line')}>
-            <div className="relative aspect-square overflow-hidden bg-surface-muted"><img src={asset.url} alt={asset.altText ?? ''} loading="lazy" width={700} height={700} className="size-full object-cover transition duration-300 group-hover:scale-[1.02]" />{asset.deletedAt ? <span className="absolute left-2 top-2 rounded-pill bg-red-600 px-2 py-1 text-[10px] font-bold text-white">Papelera</span> : asset.originalName.startsWith('flux-') ? <span className="absolute left-2 top-2 rounded-pill bg-brand-700 px-2 py-1 text-[10px] font-bold text-white">Generada con IA</span> : null}</div>
-            <div className="p-3"><p className="truncate font-bold text-ink">{asset.altText || asset.originalName}</p><div className="mt-1 flex items-center justify-between text-xs text-ink-muted"><span className="truncate">{asset.category} · {formatRelative(asset.createdAt)}</span><span className="inline-flex shrink-0 items-center gap-1"><Link2 className="size-3" /> {usage} usos</span></div>
-              {usage > 0 && <p className="mt-2 line-clamp-2 text-[11px] text-ink-muted">{[...asset.usage.products, ...asset.usage.options, ...asset.usage.presets, ...asset.usage.categories, ...(asset.usage.inventoryItems ?? []), ...(asset.usage.themes ?? [])].map((item) => item.name).join(', ')}</p>}
-              {/* `flex-wrap`: en la columna xl las tres acciones suman ~281 px sobre
-                  ~198 utiles, y la etiqueta "Reemplazar" acababa encima de la papelera. */}
-              <div className="mt-3 flex flex-wrap gap-1">{asset.deletedAt
-                ? <Button size="sm" variant="outline" isLoading={acting} leftIcon={<ArchiveRestore className="size-4" />} onClick={() => void run(() => mediaAdminApi.restore(asset.id), 'Imagen restaurada', asset.id)}>Restaurar</Button>
-                : <>
-                    <Tooltip title="Editar texto alternativo y categoría"><span className="inline-flex"><Button size="sm" variant="ghost" disabled={acting} onClick={() => { setEditing(asset); setEditAlt(asset.altText ?? ''); setEditCategory(asset.category); setEditStatus(asset.reviewStatus); }} aria-label="Editar metadatos"><Pencil className="size-4" /></Button></span></Tooltip>
-                    <Button size="sm" variant="ghost" disabled={acting} leftIcon={<ShieldCheck className="size-4" />} onClick={() => void run(() => mediaAdminApi.setStatus(asset.id, asset.reviewStatus === 'APPROVED' ? 'DRAFT' : 'APPROVED'), asset.reviewStatus === 'APPROVED' ? 'Imagen pasada a borrador' : 'Imagen aprobada', asset.id)}>{asset.reviewStatus === 'APPROVED' ? 'Revisar' : 'Aprobar'}</Button>
-                    <Button size="sm" variant="ghost" disabled={acting || usage === 0} leftIcon={<Link2 className="size-4" />} onClick={() => { setReplacing(asset); setReplacementId(''); setCandidateQuery(''); setCandidates([]); }}>Reemplazar</Button>
-                    <Tooltip title="Enviar a la papelera"><span className="inline-flex"><Button size="sm" variant="ghost" isLoading={acting} onClick={() => void sendToTrash(asset)} aria-label="Enviar a la papelera"><Trash2 className="size-4" /></Button></span></Tooltip>
-                  </>}</div>
-            </div>
-          </article>;
-        })}
-      </div> : <div className="rounded-card border border-dashed border-line bg-white p-12 text-center"><ImagePlus className="mx-auto size-10 text-brand-400" /><p className="mt-3 font-bold text-ink">{isLoading ? 'Buscando imágenes…' : 'No encontramos imágenes'}</p><p className="text-sm text-ink-muted">Cambia los filtros o sube un recurso nuevo.</p></div>}
-
-      {!loadError && totalPages > 1 && <div className="mt-6 flex justify-center"><Pagination page={page} totalPages={totalPages} onChange={setPage} /></div>}
+      <Menu
+        anchorEl={assetMenu?.anchor ?? null}
+        open={Boolean(assetMenu)}
+        onClose={() => setAssetMenu(null)}
+        slotProps={{ list: { 'aria-label': 'Acciones de la imagen' } }}
+      >
+        {assetMenu && [
+          <MenuItem key="status" sx={{ minHeight: 44, gap: 1.5 }} onClick={() => {
+            const { asset } = assetMenu;
+            const approved = asset.reviewStatus === 'APPROVED';
+            setAssetMenu(null);
+            void run(() => mediaAdminApi.setStatus(asset.id, approved ? 'DRAFT' : 'APPROVED'), approved ? 'Imagen pasada a borrador' : 'Imagen aprobada', asset.id);
+          }}>
+            <ShieldCheck aria-hidden="true" className="size-4" />
+            {assetMenu.asset.reviewStatus === 'APPROVED' ? 'Revisar' : 'Aprobar'}
+          </MenuItem>,
+          <MenuItem key="replace" disabled={!replaceableUsageCount(assetMenu.asset)} sx={{ minHeight: 44, gap: 1.5 }} onClick={() => {
+            setReplacing(assetMenu.asset);
+            setAssetMenu(null);
+            setReplacementId('');
+            setCandidateQuery('');
+            setCandidates([]);
+          }}>
+            <Link2 aria-hidden="true" className="size-4" /> Reemplazar
+          </MenuItem>,
+          <MenuItem key="trash" sx={{ minHeight: 44, gap: 1.5, color: 'error.dark' }} onClick={() => {
+            const { asset } = assetMenu;
+            setAssetMenu(null);
+            void sendToTrash(asset);
+          }}>
+            <Trash2 aria-hidden="true" className="size-4" /> Enviar a la papelera
+          </MenuItem>,
+        ]}
+      </Menu>
 
       <Modal
         isOpen={editing !== null}
@@ -336,7 +606,7 @@ const MediaLibraryPage = () => {
         actions={<><Button variant="outline" disabled={busy} onClick={() => setEditing(null)}>Cancelar</Button><Button isLoading={busy} disabled={!editAlt.trim()} onClick={() => editing && void run(() => mediaAdminApi.update(editing.id, { altText: editAlt.trim(), category: editCategory, reviewStatus: editStatus }).then(() => setEditing(null)), 'Imagen actualizada')}>Guardar cambios</Button></>}
       >
         <div className="grid gap-5 sm:grid-cols-[130px_1fr]">
-          <div className="overflow-hidden rounded-card border border-line bg-surface-muted shadow-e1"><div className="aspect-square">{editing && <img src={editing.url} alt={editAlt} className="size-full object-cover" />}</div><p className="truncate border-t border-line px-2 py-2 text-[10px] text-ink-muted">{editing?.originalName}</p></div>
+          <div className="min-w-0 overflow-hidden rounded-card border border-line bg-surface-muted shadow-e1"><div className="aspect-square">{editing && <img src={editing.url} alt={editAlt} className="size-full object-cover" />}</div><p className="border-t border-line px-2 py-2 text-label-xs wrap-anywhere text-ink-muted">{editing?.originalName}</p></div>
           <div className="grid content-start gap-4"><Input label="Texto alternativo" value={editAlt} onChange={(event) => setEditAlt(event.target.value)} hint="Describe lo importante de la foto, sin comenzar con “imagen de”." /><Select id="edit-media-category" label="Categoría" value={editCategory} onChange={(event) => setEditCategory(event.target.value)}>{CATEGORIES.map((value) => <SelectOption key={value} value={value}>{value}</SelectOption>)}</Select></div>
         </div>
       </Modal>
@@ -344,23 +614,23 @@ const MediaLibraryPage = () => {
         isOpen={replacing !== null}
         onClose={() => setReplacing(null)}
         title="Reemplazar referencias"
-        description="Revisa visualmente el cambio antes de actualizar todos sus usos."
+        description="Revisa el cambio antes de actualizar los usos de catálogo e inventario."
         icon={Link2}
-        eyebrow={`${replacing ? usageCount(replacing) : 0} usos vinculados`}
+        eyebrow={`${replacing ? replaceableUsageCount(replacing) : 0} usos vinculados`}
         maxWidth="md"
         disableBackdropClose
-        actions={<><Button variant="outline" disabled={busy} onClick={() => setReplacing(null)}>Cancelar</Button><Button disabled={!replacementId} isLoading={busy} onClick={() => replacing && replacementId && void run(() => mediaAdminApi.replace(replacing.id, Number(replacementId)).then(() => setReplacing(null)), 'Referencias reemplazadas')}>Reemplazar en todos los usos</Button></>}
+        actions={<><Button variant="outline" disabled={busy} onClick={() => setReplacing(null)}>Cancelar</Button><Button disabled={!replacementId} isLoading={busy} onClick={() => replacing && replacementId && void run(() => mediaAdminApi.replace(replacing.id, Number(replacementId)).then(() => setReplacing(null)), 'Referencias reemplazadas')}>Reemplazar referencias</Button></>}
       >
         <div className="grid gap-4">
           <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 rounded-card border border-line bg-surface-muted/50 p-3">
-            <div className="min-w-0"><p className="mb-2 text-[10px] font-bold uppercase tracking-[.08em] text-ink-muted">Imagen actual</p><div className="aspect-[4/3] overflow-hidden rounded-field bg-white">{replacing && <img src={replacing.url} alt={replacing.altText ?? ''} className="size-full object-cover" />}</div><p className="mt-2 truncate text-xs font-semibold text-ink">{replacing?.altText || replacing?.originalName}</p></div>
+            <div className="min-w-0"><p className="mb-2 text-label-xs font-bold uppercase tracking-[.08em] text-ink-muted">Imagen actual</p><div className="aspect-[4/3] overflow-hidden rounded-field bg-white">{replacing && <img src={replacing.url} alt={replacing.altText ?? ''} className="size-full object-cover" />}</div><p className="mt-2 text-xs font-semibold wrap-anywhere text-ink">{replacing?.altText || replacing?.originalName}</p></div>
             <div className="grid size-9 place-items-center rounded-full bg-white text-brand-700 shadow-e1"><ArchiveRestore className="size-4" /></div>
-            <div className="min-w-0"><p className="mb-2 text-[10px] font-bold uppercase tracking-[.08em] text-ink-muted">Imagen nueva</p><div className="aspect-[4/3] overflow-hidden rounded-field border border-dashed border-line bg-white">{replacementAsset ? <img src={replacementAsset.url} alt={replacementAsset.altText ?? ''} className="size-full object-cover" /> : <span className="grid size-full place-items-center text-center text-xs text-ink-muted">Selecciona<br />un recurso</span>}</div><p className="mt-2 truncate text-xs font-semibold text-ink">{replacementAsset?.altText || replacementAsset?.originalName || 'Sin seleccionar'}</p></div>
+            <div className="min-w-0"><p className="mb-2 text-label-xs font-bold uppercase tracking-[.08em] text-ink-muted">Imagen nueva</p><div className="aspect-[4/3] overflow-hidden rounded-field border border-dashed border-line bg-white">{replacementAsset ? <img src={replacementAsset.url} alt={replacementAsset.altText ?? ''} className="size-full object-cover" /> : <span className="grid size-full place-items-center text-center text-xs text-ink-muted">Selecciona<br />un recurso</span>}</div><p className="mt-2 text-xs font-semibold wrap-anywhere text-ink">{replacementAsset?.altText || replacementAsset?.originalName || 'Sin seleccionar'}</p></div>
           </div>
           {/* El sustituto se busca en el servidor: casi nunca esta en la misma
               pagina que la imagen que se quiere jubilar. */}
           <Input label="Buscar el recurso nuevo" value={candidateQuery} onChange={(event) => { setCandidateQuery(event.target.value); setReplacementId(''); }} placeholder="Nombre o descripción" hint="Se listan las 50 coincidencias más recientes." />
-          <Select id="replacement" label="Imagen nueva" value={replacementId} onChange={(event) => setReplacementId(Number(event.target.value))}>
+          <Select id="replacement" label="Imagen nueva" wrapValue value={replacementId} onChange={(event) => setReplacementId(Number(event.target.value))}>
             <SelectOption value="">{candidates.length ? 'Selecciona un recurso' : 'Sin coincidencias'}</SelectOption>
             {candidates.map((asset) => <SelectOption key={asset.id} value={asset.id}>{asset.altText ?? asset.originalName}</SelectOption>)}
           </Select>

@@ -1,7 +1,7 @@
 import { logger } from '@config/logger';
 import { PRODUCT_TYPE } from '@config/constants';
 import {
-  Allergen,
+
   BuilderPreset,
   BuilderPresetItem,
   Category,
@@ -10,7 +10,7 @@ import {
   DietaryTag,
   OptionIncompatibility,
   Product,
-  ProductAllergen,
+
   ProductCustomizationGroup,
   ProductDietaryTag,
   ProductNutrition,
@@ -33,17 +33,6 @@ const CATEGORIES = [
   { slug: 'entrantes', name: 'Entrantes', sortOrder: 3 },
   { slug: 'postres', name: 'Postres', sortOrder: 4 },
   { slug: 'bebidas', name: 'Bebidas', sortOrder: 5 },
-];
-
-const ALLERGENS = [
-  { code: 'gluten', name: 'Gluten' },
-  { code: 'lacteos', name: 'Lacteos' },
-  { code: 'pescado', name: 'Pescado' },
-  { code: 'mariscos', name: 'Mariscos' },
-  { code: 'frutos-secos', name: 'Frutos secos' },
-  { code: 'soya', name: 'Soya' },
-  { code: 'huevo', name: 'Huevo' },
-  { code: 'sesamo', name: 'Sesamo' },
 ];
 
 const DIETARY_TAGS = [
@@ -79,7 +68,7 @@ interface SeedProduct {
   description: string;
   isFeatured?: boolean;
   tags: string[];
-  allergens: string[];
+
   variants: SeedVariant[];
 }
 
@@ -93,7 +82,7 @@ const PRODUCTS: SeedProduct[] = [
       'Elige base, proteina, salsa y toppings. El precio y las calorias se actualizan mientras construyes.',
     isFeatured: true,
     tags: [],
-    allergens: [],
+
     variants: [
       {
         name: 'Regular',
@@ -118,7 +107,7 @@ const PRODUCTS: SeedProduct[] = [
     description: 'Arroz de sushi, salmon fresco, palta, edamame, algas wakame y salsa ponzu.',
     isFeatured: true,
     tags: ['alto-en-proteina'],
-    allergens: ['pescado', 'soya', 'sesamo'],
+
     variants: [
       {
         name: 'Regular',
@@ -137,7 +126,7 @@ const PRODUCTS: SeedProduct[] = [
     description: 'Arroz integral, pollo grillado en teriyaki, brocoli, zanahoria y ajonjoli.',
     isFeatured: true,
     tags: ['alto-en-proteina'],
-    allergens: ['soya', 'sesamo', 'gluten'],
+
     variants: [
       {
         name: 'Regular',
@@ -155,7 +144,7 @@ const PRODUCTS: SeedProduct[] = [
     type: 'FIXED',
     description: 'Quinoa, garbanzos especiados, camote al horno, kale, palta y hummus.',
     tags: ['vegano', 'vegetariano', 'sin-gluten'],
-    allergens: ['sesamo'],
+
     variants: [
       {
         name: 'Regular',
@@ -173,7 +162,7 @@ const PRODUCTS: SeedProduct[] = [
     type: 'FIXED',
     description: 'Cuscus integral, pollo, tomate cherry, pepino, aceitunas y yogurt griego.',
     tags: ['alto-en-proteina'],
-    allergens: ['gluten', 'lacteos'],
+
     variants: [
       {
         name: 'Regular',
@@ -191,7 +180,7 @@ const PRODUCTS: SeedProduct[] = [
     type: 'FIXED',
     description: 'Tortilla integral, pollo grillado, palta, lechuga y salsa de yogurt.',
     tags: ['alto-en-proteina'],
-    allergens: ['gluten', 'lacteos'],
+
     variants: [
       {
         name: 'Unico',
@@ -209,7 +198,7 @@ const PRODUCTS: SeedProduct[] = [
     type: 'FIXED',
     description: 'Tortilla integral, hummus, falafel, pepino, tomate y hojas verdes.',
     tags: ['vegetariano', 'vegano'],
-    allergens: ['gluten', 'sesamo'],
+
     variants: [
       {
         name: 'Unico',
@@ -227,7 +216,7 @@ const PRODUCTS: SeedProduct[] = [
     type: 'FIXED',
     description: 'Vainas de soya al vapor con sal marina.',
     tags: ['vegano', 'vegetariano', 'bajo-en-calorias', 'sin-gluten'],
-    allergens: ['soya'],
+
     variants: [
       {
         name: 'Porcion',
@@ -245,7 +234,7 @@ const PRODUCTS: SeedProduct[] = [
     type: 'FIXED',
     description: 'Camote al horno con romero y un toque de sal.',
     tags: ['vegano', 'vegetariano', 'sin-gluten'],
-    allergens: [],
+
     variants: [
       {
         name: 'Porcion',
@@ -263,7 +252,7 @@ const PRODUCTS: SeedProduct[] = [
     type: 'FIXED',
     description: 'Mousse ligero de maracuya endulzado con panela.',
     tags: ['vegetariano', 'bajo-en-calorias'],
-    allergens: ['lacteos', 'huevo'],
+
     variants: [
       {
         name: 'Unico',
@@ -281,7 +270,7 @@ const PRODUCTS: SeedProduct[] = [
     type: 'FIXED',
     description: 'Limon fresco, hierbabuena y poca azucar.',
     tags: ['vegano', 'bajo-en-calorias', 'sin-gluten'],
-    allergens: [],
+
     variants: [
       {
         name: '500 ml',
@@ -299,7 +288,7 @@ const PRODUCTS: SeedProduct[] = [
     type: 'FIXED',
     description: 'Agua mineral sin gas, 600 ml.',
     tags: ['vegano', 'bajo-en-calorias', 'sin-gluten'],
-    allergens: [],
+
     variants: [
       {
         name: '600 ml',
@@ -334,7 +323,7 @@ interface SeedGroup {
     maxPerItem?: number;
     description?: string;
     dietaryTags?: string[];
-    allergens?: string[];
+
     spiceLevel?: number;
   }>;
 }
@@ -505,39 +494,39 @@ const INGREDIENT_SLUGS: Record<string, string> = {
   'Cebolla crispy': 'cebolla-crispy', 'Chips de wonton': 'chips-wonton', Furikake: 'furikake',
 };
 
-const INGREDIENT_META: Record<string, { description: string; tags?: string[]; allergens?: string[]; spice?: number }> = {
+const INGREDIENT_META: Record<string, { description: string; tags?: string[];  spice?: number }> = {
   'Arroz blanco': { description: 'Suave, esponjoso y de sabor neutro.', tags: ['vegano', 'sin gluten'] },
   'Arroz integral': { description: 'Grano entero, textura firme y más fibra.', tags: ['vegano', 'sin gluten'] },
   Quinoa: { description: 'Ligera, nutritiva y con un delicado sabor a nuez.', tags: ['vegano', 'sin gluten', 'alto en proteina'] },
   'Hojas verdes': { description: 'Mezcla fresca y crujiente de hojas de temporada.', tags: ['vegano', 'sin gluten', 'ligero'] },
   'Mitad arroz / mitad hojas': { description: 'Equilibrio entre saciedad y frescura.', tags: ['vegano', 'sin gluten'] },
   'Pollo grillado': { description: 'Pechuga marinada y dorada a la plancha.', tags: ['sin gluten', 'alto en proteina'] },
-  'Tofu marinado': { description: 'Tofu dorado con marinada de soya y cítricos.', tags: ['vegano', 'alto en proteina'], allergens: ['soya'] },
+  'Tofu marinado': { description: 'Tofu dorado con marinada de soya y cítricos.', tags: ['vegano', 'alto en proteina'] },
   'Garbanzos especiados': { description: 'Garbanzos tiernos con especias cálidas.', tags: ['vegano', 'sin gluten'], spice: 1 },
-  'Salmon fresco': { description: 'Salmón fresco, corte suave y sabor delicado.', tags: ['sin gluten', 'alto en proteina'], allergens: ['pescado'] },
-  'Atun fresco': { description: 'Atún fresco magro, de textura firme.', tags: ['sin gluten', 'alto en proteina'], allergens: ['pescado'] },
-  Langostinos: { description: 'Langostinos jugosos, salteados al momento.', tags: ['sin gluten', 'alto en proteina'], allergens: ['mariscos'] },
-  Ponzu: { description: 'Salsa cítrica japonesa, ligera y umami.', tags: ['vegano'], allergens: ['soya'] },
-  'Sriracha mayo': { description: 'Cremosa, ligeramente dulce y picante.', allergens: ['huevo'], spice: 2 },
-  Teriyaki: { description: 'Salsa dulce y umami con notas de jengibre.', tags: ['vegano'], allergens: ['soya'] },
-  Hummus: { description: 'Crema de garbanzos y tahini, suave y sabrosa.', tags: ['vegano', 'sin gluten'], allergens: ['sesamo'] },
-  'Yogurt y limon': { description: 'Cremosa, fresca y de acidez delicada.', tags: ['vegetariano'], allergens: ['lacteos'] },
+  'Salmon fresco': { description: 'Salmón fresco, corte suave y sabor delicado.', tags: ['sin gluten', 'alto en proteina'] },
+  'Atun fresco': { description: 'Atún fresco magro, de textura firme.', tags: ['sin gluten', 'alto en proteina'] },
+  Langostinos: { description: 'Langostinos jugosos, salteados al momento.', tags: ['sin gluten', 'alto en proteina'] },
+  Ponzu: { description: 'Salsa cítrica japonesa, ligera y umami.', tags: ['vegano'] },
+  'Sriracha mayo': { description: 'Cremosa, ligeramente dulce y picante.',  spice: 2 },
+  Teriyaki: { description: 'Salsa dulce y umami con notas de jengibre.', tags: ['vegano'] },
+  Hummus: { description: 'Crema de garbanzos y tahini, suave y sabrosa.', tags: ['vegano', 'sin gluten'] },
+  'Yogurt y limon': { description: 'Cremosa, fresca y de acidez delicada.', tags: ['vegetariano'] },
   'Aceite de oliva y limon': { description: 'Aliño limpio, cítrico y muy ligero.', tags: ['vegano', 'sin gluten'] },
   Palta: { description: 'Palta madura y cremosa, cortada al momento.', tags: ['vegano', 'sin gluten'] },
-  Edamame: { description: 'Edamame tierno con un toque de sal.', tags: ['vegano', 'alto en proteina'], allergens: ['soya'] },
+  Edamame: { description: 'Edamame tierno con un toque de sal.', tags: ['vegano', 'alto en proteina'] },
   Mango: { description: 'Mango fresco, dulce y jugoso.', tags: ['vegano', 'sin gluten'] },
   Pepino: { description: 'Pepino fresco de textura crujiente.', tags: ['vegano', 'sin gluten', 'ligero'] },
   'Zanahoria rallada': { description: 'Zanahoria fresca, dulce y crocante.', tags: ['vegano', 'sin gluten'] },
   'Tomate cherry': { description: 'Tomates dulces y jugosos, partidos a la mitad.', tags: ['vegano', 'sin gluten'] },
   Choclo: { description: 'Granos de choclo dulce y tierno.', tags: ['vegano', 'sin gluten'] },
-  'Algas wakame': { description: 'Algas suaves con sabor marino y umami.', tags: ['vegano', 'ligero'], allergens: ['sesamo'] },
+  'Algas wakame': { description: 'Algas suaves con sabor marino y umami.', tags: ['vegano', 'ligero'] },
   Kale: { description: 'Kale fresco, masajeado para una textura suave.', tags: ['vegano', 'sin gluten', 'ligero'] },
   'Camote al horno': { description: 'Camote asado, caramelizado y reconfortante.', tags: ['vegano', 'sin gluten'] },
-  'Ajonjoli tostado': { description: 'Semillas tostadas con aroma a nuez.', tags: ['vegano', 'sin gluten'], allergens: ['sesamo'] },
-  'Mani crocante': { description: 'Maní tostado para un final extra crujiente.', tags: ['vegano', 'sin gluten'], allergens: ['frutos-secos'] },
-  'Cebolla crispy': { description: 'Cebolla dorada, fina y crujiente.', tags: ['vegano'], allergens: ['gluten'] },
-  'Chips de wonton': { description: 'Láminas de wonton doradas y crocantes.', tags: ['vegano'], allergens: ['gluten'] },
-  Furikake: { description: 'Condimento japonés de sésamo y algas.', allergens: ['sesamo', 'pescado'] },
+  'Ajonjoli tostado': { description: 'Semillas tostadas con aroma a nuez.', tags: ['vegano', 'sin gluten'] },
+  'Mani crocante': { description: 'Maní tostado para un final extra crujiente.', tags: ['vegano', 'sin gluten'] },
+  'Cebolla crispy': { description: 'Cebolla dorada, fina y crujiente.', tags: ['vegano'] },
+  'Chips de wonton': { description: 'Láminas de wonton doradas y crocantes.', tags: ['vegano'] },
+  Furikake: { description: 'Condimento japonés de sésamo y algas.' },
 };
 
 const BUILDER_PRESETS = [
@@ -568,7 +557,7 @@ const BUILDER_PRESETS = [
 ];
 
 export const seedCatalog = async (): Promise<void> => {
-  // 1) Categorias, alergenos y etiquetas
+  // 1) Categorías y etiquetas
   const categoryByslug = new Map<string, number>();
   for (const category of CATEGORIES) {
     const [row] = await Category.findOrCreate({
@@ -576,18 +565,6 @@ export const seedCatalog = async (): Promise<void> => {
       defaults: { ...category, isActive: true },
     });
     categoryByslug.set(category.slug, row.id);
-  }
-
-  const allergenByCode = new Map<string, number>();
-  for (const allergen of ALLERGENS) {
-    const [row] = await Allergen.findOrCreate({
-      where: { code: allergen.code },
-      defaults: {
-        ...allergen,
-        warning: 'Elaborado en una cocina donde se manipulan otros alergenos.',
-      },
-    });
-    allergenByCode.set(allergen.code, row.id);
   }
 
   const tagByCode = new Map<string, number>();
@@ -665,14 +642,6 @@ export const seedCatalog = async (): Promise<void> => {
       });
     }
 
-    for (const code of seed.allergens) {
-      const allergenId = allergenByCode.get(code);
-      if (!allergenId) continue;
-      await ProductAllergen.findOrCreate({
-        where: { productId: product.id, allergenId },
-        defaults: { productId: product.id, allergenId, level: 'CONTAINS' },
-      });
-    }
   }
 
   // 3) Grupos y opciones del constructor
@@ -719,7 +688,7 @@ export const seedCatalog = async (): Promise<void> => {
           imageAlt: `${option.name} servido como ingrediente para bowl`,
           imagePosition: '50% 50%',
           dietaryTags: option.dietaryTags ?? meta?.tags ?? [],
-          allergens: option.allergens ?? meta?.allergens ?? [],
+
           spiceLevel: option.spiceLevel ?? meta?.spice ?? 0,
           sortOrder: optionIndex,
           ingredientId: null,
@@ -745,7 +714,7 @@ export const seedCatalog = async (): Promise<void> => {
           ...(missingMeta ? {
             description: meta.description,
             dietaryTags: meta.tags ?? [],
-            allergens: meta.allergens ?? [],
+
             spiceLevel: meta.spice ?? 0,
           } : {}),
           ...(shouldSeedOptionOrder ? { sortOrder: optionIndex } : {}),

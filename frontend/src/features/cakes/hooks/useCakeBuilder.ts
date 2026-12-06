@@ -107,11 +107,18 @@ export const useCakeBuilder = ({ productId, branchId, enabled = true, initialVar
         if (initializedKey.current === key) return;
         initializedKey.current = key;
         let stored: StoredCakeState | null = null;
-        try {
-          const raw = localStorage.getItem(storageKey);
-          stored = raw ? JSON.parse(raw) as StoredCakeState : null;
-        } catch {
+        // `default` identifica una torta nueva. No debe heredar la última
+        // configuración guardada del mismo producto; las ediciones y enlaces
+        // compartidos llegan con una clave explícita y sí pueden restaurarse.
+        if (initialConfigurationKey === 'default') {
           localStorage.removeItem(storageKey);
+        } else {
+          try {
+            const raw = localStorage.getItem(storageKey);
+            stored = raw ? JSON.parse(raw) as StoredCakeState : null;
+          } catch {
+            localStorage.removeItem(storageKey);
+          }
         }
         const fromDraft = initialConfigurationKey !== 'default' && stored?.configurationKey === initialConfigurationKey;
         const initialId = fromDraft ? stored?.variantId : initialVariantId;
@@ -140,6 +147,10 @@ export const useCakeBuilder = ({ productId, branchId, enabled = true, initialVar
   }, [branchId, enabled, initialConfigurationKey, initialRequestedServings, initialSelections, initialVariantId, productId, retryLoadNonce, storageKey, theme]);
 
   useEffect(() => {
+    if (initialConfigurationKey === 'default') {
+      localStorage.removeItem(storageKey);
+      return;
+    }
     if (!config || !variantId || initializedKey.current !== `${storageKey}:${initialConfigurationKey}`) return;
     localStorage.setItem(storageKey, JSON.stringify({ variantId, selections, requestedServings, configurationKey: initialConfigurationKey, savedAt: new Date().toISOString() }));
   }, [config, initialConfigurationKey, requestedServings, selections, storageKey, variantId]);
@@ -241,11 +252,15 @@ export const useCakeBuilder = ({ productId, branchId, enabled = true, initialVar
   }, [config, theme, variantId]);
 
   const reset = useCallback(() => {
-    setSelections([]);
+    const nextVariantId = config?.variants.find((variant) => variant.isDefault)?.id ?? config?.variants[0]?.id ?? null;
+    const nextConfig = config && nextVariantId ? configForVariant(config, nextVariantId, theme) : null;
+    // Los productos sin configurador siguen usando su variante propia.
+    if (nextVariantId) setVariantId(nextVariantId);
+    setSelections(nextConfig ? defaultSelectionsFor(nextConfig) : []);
     setQuote(null);
     setValidationMessage(null);
     localStorage.removeItem(storageKey);
-  }, [storageKey]);
+  }, [config, storageKey, theme]);
 
   const variant = useMemo(() => visibleConfig?.variants.find((entry) => entry.id === variantId) ?? null, [visibleConfig, variantId]);
   const missingGroups = useMemo(() => (visibleConfig?.groups ?? []).filter((group) => unitsInGroup(group) < group.minSelection).map((group) => group.name), [visibleConfig, unitsInGroup]);

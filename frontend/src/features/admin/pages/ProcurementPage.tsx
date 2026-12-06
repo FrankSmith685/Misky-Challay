@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Ban,
   CalendarClock,
+  ChevronDown,
   ClipboardList,
   Download,
   ExternalLink,
@@ -12,9 +13,8 @@ import {
   PackageCheck,
   Pencil,
   Plus,
-  RefreshCw,
   RotateCcw,
-  Search,
+  SlidersHorizontal,
   Trash2,
   Truck,
   WalletCards,
@@ -22,15 +22,20 @@ import {
 import toast from '@components/mui/MuiToast';
 import { Badge } from '@components/ui/Badge';
 import { Button } from '@components/ui/Button';
-import { Card, CardDescription, CardHeader, CardTitle } from '@components/ui/Card';
+import { Card } from '@components/ui/Card';
 import { useConfirm } from '@components/ui/ConfirmDialog';
+import { FormSection } from '@components/ui/FormSection';
 import { Input } from '@components/ui/Input';
 import { Modal } from '@components/ui/Modal';
 import { Pagination } from '@components/ui/Pagination';
+import { ListToolbar, ListToolbarSelect } from '@components/ui/ListToolbar';
+import { ResponsiveSectionNav } from '@components/ui/ResponsiveSectionNav';
 import { Select, SelectOption } from '@components/ui/Select';
 import { Textarea } from '@components/ui/Textarea';
-import { PageHeader } from '@components/common/PageHeader';
-import { PageLoader } from '@components/common/PageLoader';
+import { Tooltip } from '@components/ui/Tooltip';
+import { AdminHeaderRefreshButton } from '@features/admin/components/AdminHeaderControls';
+import { AdminPageHeader } from '@features/admin/components/AdminPageHeader';
+import { ModuleLoader } from '@components/common/PageLoader';
 import { LoadError } from '@components/common/LoadError';
 import { PERM } from '@constants/permissions';
 import { ROUTES } from '@constants/routes';
@@ -128,6 +133,8 @@ const orderBadge = (status: PurchaseOrderRow['status']) =>
   status === 'RECEIVED' ? 'success' : status === 'CANCELLED' ? 'neutral' : status === 'DRAFT' ? 'danger' : 'warning';
 const canReceive = (order: PurchaseOrderRow) =>
   order.status === 'ORDERED' || order.status === 'PARTIALLY_RECEIVED';
+const orderPriority = (order: PurchaseOrderRow) =>
+  canReceive(order) ? 0 : order.status === 'DRAFT' ? 1 : 2;
 const canEditOrder = (order: PurchaseOrderRow) =>
   (order.status === 'ORDERED' || order.status === 'DRAFT') && order.items.every((line) => line.quantityReceived <= 0);
 const orderMailto = (order: PurchaseOrderRow) => {
@@ -157,6 +164,7 @@ const ProcurementPage = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [orderFilter, setOrderFilter] = useState('all');
   const [supplierFilter, setSupplierFilter] = useState('active');
   const [lotFilter, setLotFilter] = useState('available');
@@ -166,6 +174,7 @@ const ProcurementPage = () => {
   const [lotsPage, setLotsPage] = useState(1);
   const [saving, setSaving] = useState(false);
   const loadRequestId = useRef(0);
+  const [loadedScope, setLoadedScope] = useState<{ branchId: number | null; requestId: number } | null>(null);
   const displayedBranchId = useRef<number | null>(null);
   const supplierInitial = useRef('');
   const orderInitial = useRef('');
@@ -221,6 +230,7 @@ const ProcurementPage = () => {
       setLots(lotRows);
       setSummary(costRows);
       setItems(itemRows);
+      setLoadedScope({ branchId, requestId });
       setSelectedOrder((current) =>
         current ? (orderRows.find((order) => order.id === current.id) ?? null) : null,
       );
@@ -237,7 +247,12 @@ const ProcurementPage = () => {
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const itemId = Number(params.get('item'));
-    if (!itemId || loading || !branchId || !canManage) return;
+    const requestedBranchId = Number(params.get('branchId'));
+    // Una lista vacía mientras cambia la sucursal aún no confirma que falte el insumo.
+    // load() se ejecuta antes de este efecto e invalida también las recargas de la misma sede.
+    if (!itemId || loading || isLoadingBranches || branchesError || error || !branchId || !canManage
+      || loadedScope?.branchId !== branchId || loadedScope.requestId !== loadRequestId.current
+      || (requestedBranchId > 0 && requestedBranchId !== branchId)) return;
     const item = items.find((entry) => entry.id === itemId);
     if (item) {
       const suggested = Number(params.get('qty'));
@@ -260,12 +275,23 @@ const ProcurementPage = () => {
       setOrderSupplier(supplier);
       orderInitial.current = JSON.stringify({ supplier, expected: '', tax: '', notes: '', lines });
       setOrderOpen(true);
-    } else toast.error('El insumo no está disponible en esta sucursal');
-    navigate(location.pathname, { replace: true });
+    } else {
+      const branchName = branches.find((branch) => branch.id === branchId)?.name ?? 'la sucursal seleccionada';
+      toast.error(`El insumo no está habilitado en «${branchName}». Revísalo en Inventario.`);
+    }
+    params.delete('item');
+    params.delete('qty');
+    params.set('branchId', String(branchId));
+    navigate({ pathname: location.pathname, search: params.toString() }, { replace: true });
   }, [
     branchId,
+    branches,
+    branchesError,
     canManage,
+    error,
+    isLoadingBranches,
     items,
+    loadedScope,
     loading,
     location.pathname,
     location.search,
@@ -289,7 +315,7 @@ const ProcurementPage = () => {
           orderFilter === 'all' ||
           (orderFilter === 'pending' ? canReceive(order) : order.status === orderFilter);
         return matches && statusMatches;
-      }),
+      }).sort((first, second) => orderPriority(first) - orderPriority(second)),
     [orders, search, orderFilter],
   );
   const filteredSuppliers = useMemo(
@@ -782,7 +808,7 @@ const ProcurementPage = () => {
     setCancelling(null);
   };
 
-  if (isLoadingBranches || (loading && !summary)) return <PageLoader />;
+  if (isLoadingBranches || (loading && !summary)) return <ModuleLoader />;
   if (branchesError && !branchId)
     return <LoadError message={branchesError} onRetry={reloadBranches} />;
   if (error && !summary) return <LoadError message={error} onRetry={load} />;
@@ -819,32 +845,44 @@ const ProcurementPage = () => {
             ['BLOCKED', 'Bloqueados'],
             ['all', 'Todos'],
           ];
+  const section = {
+    orders: { label: 'Órdenes de compra', icon: ClipboardList, searchLabel: 'Buscar orden', placeholder: 'Orden, proveedor o insumo' },
+    suppliers: { label: 'Proveedores', icon: Truck, searchLabel: 'Buscar proveedor', placeholder: 'Nombre, código o contacto' },
+    lots: { label: 'Lotes y costos', icon: Package, searchLabel: 'Buscar lote', placeholder: 'Lote, insumo o proveedor' },
+  }[tab];
+  const selectedStatus = tab === 'orders' ? orderFilter : tab === 'suppliers' ? supplierFilter : lotFilter;
+  const defaultStatus = tab === 'orders' ? 'all' : tab === 'suppliers' ? 'active' : 'available';
+  const filtersApplied = search.trim() !== '' || selectedStatus !== defaultStatus;
+  const primaryAction = canManage && tab === 'suppliers'
+    ? { label: 'Nuevo proveedor', onClick: () => openSupplier() }
+    : canManage && branchId && tab === 'orders'
+      ? { label: startPurchaseLabel, onClick: startPurchase }
+      : null;
+
   return (
-    <div className="grid gap-6">
-      <PageHeader
-        eyebrow="Compras y abastecimiento"
+    <div className="grid min-w-0 gap-4">
+      <AdminPageHeader
+        className="mb-0 max-[359px]:[&_[data-ui-page-summary]>h1]:text-[20px]!"
+        eyebrow="Abastecimiento"
         title="Compras, proveedores y lotes"
-        description="Planifica pedidos, registra cada entrega y sigue el costo real de tus insumos."
+        icon={ClipboardList}
+        scope={
+          <BranchSelector
+            fullWidth
+            value={branchId}
+            branches={branches}
+            onChange={setBranchId}
+            allowAll={isSuperAdmin}
+            onSelectAll={setGlobalScope}
+            hasError={Boolean(branchesError)}
+          />
+        }
         action={
-          <div className="flex flex-wrap gap-2">
-            <BranchSelector
-              value={branchId}
-              branches={branches}
-              onChange={setBranchId}
-              allowAll={isSuperAdmin}
-              onSelectAll={setGlobalScope}
-              hasError={Boolean(branchesError)}
-            />
-            <Button variant="outline" size="sm" onClick={exportCurrent} leftIcon={<Download size={16} />}>Exportar CSV</Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void load()}
-              leftIcon={<RefreshCw size={16} />}
-            >
-              Actualizar
-            </Button>
-          </div>
+          <AdminHeaderRefreshButton
+            label="Actualizar compras"
+            disabled={loading}
+            onClick={() => void load()}
+          />
         }
       />
 
@@ -865,593 +903,532 @@ const ProcurementPage = () => {
           </Button>
         </div>
       )}
-      <Card className="border-brand-100 bg-gradient-to-r from-brand-50 via-white to-accent-50 p-4 shadow-e1 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-700 text-white">
-              <PackageCheck className="size-5" />
-            </span>
-            <div>
-              <h2 className="font-extrabold text-ink">Cómo funcionan las compras</h2>
-              <p className="mt-1 max-w-2xl text-sm text-ink-muted">
-                Aquí planificas el abastecimiento, registras lo que realmente llegó y conservas
-                el proveedor, el lote y el costo de cada insumo. Los proveedores se comparten en
-                el negocio; las órdenes y los lotes pertenecen a la cocina seleccionada.
-              </p>
-            </div>
-          </div>
-          {canManage && (
-            <Button size="sm" disabled={!branchId} onClick={startPurchase} leftIcon={<Plus className="size-4" />}>
-              {startPurchaseLabel}
-            </Button>
-          )}
-        </div>
-        <ol className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <li className="rounded-lg border border-brand-100 bg-white/85 p-3">
-            <strong className="block text-sm text-ink">1. Prepara</strong>
-            <p className="mt-1 text-xs leading-5 text-ink-muted">Necesitas un proveedor activo y un insumo habilitado en esta cocina. Desde Inventario puedes abrir una compra con la cantidad sugerida.</p>
-          </li>
-          <li className="rounded-lg border border-brand-100 bg-white/85 p-3">
-            <strong className="block text-sm text-ink">2. Registra la orden</strong>
-            <p className="mt-1 text-xs leading-5 text-ink-muted">Elige cantidades, costo previsto y fecha estimada. La orden queda registrada aquí; no envía un correo al proveedor ni aumenta el stock. Puedes editarla antes de la primera recepción.</p>
-          </li>
-          <li className="rounded-lg border border-brand-100 bg-white/85 p-3">
-            <strong className="block text-sm text-ink">3. Recibe lo entregado</strong>
-            <p className="mt-1 text-xs leading-5 text-ink-muted">Anota la cantidad real, el código de lote, el costo y el vencimiento si existe. La recepción aumenta Inventario; puedes recibir una parte y dejar el resto pendiente.</p>
-          </li>
-          <li className="rounded-lg border border-brand-100 bg-white/85 p-3">
-            <strong className="block text-sm text-ink">4. Sigue lotes y costos</strong>
-            <p className="mt-1 text-xs leading-5 text-ink-muted">Revisa qué lote sigue disponible o vence pronto y cuánto costó. Cancelar una orden solo cierra lo pendiente; lo recibido y su stock se conservan.</p>
-          </li>
-        </ol>
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs leading-5 text-ink-muted">
-          <p>«Stock en lotes» valora solo lotes activos recibidos; las entradas manuales se consultan en Inventario.</p>
-          {canViewInventory && <Link to={ROUTES.adminInventory} className="font-bold text-brand-700 hover:underline">Ver Inventario</Link>}
-        </div>
-      </Card>
-
-      <OperationsMetricStrip
-        metrics={[
-          {
-            label: 'Por recibir',
-            value: pending.length,
-            icon: ClipboardList,
-            tone: pending.length ? 'accent' : 'neutral',
-          },
-          {
-            label: 'Entregas atrasadas',
-            value: overdue,
-            icon: CalendarClock,
-            tone: overdue ? 'danger' : 'neutral',
-          },
-          {
-            label: 'Valor recibido',
-            value: money(summary?.purchasesTotal ?? 0),
-            icon: Truck,
-            tone: 'brand',
-          },
-          {
-            label: 'Variación vs previsto',
-            value: money(summary?.purchaseVariance ?? 0),
-            icon: WalletCards,
-            tone: (summary?.purchaseVariance ?? 0) > 0 ? 'danger' : 'neutral',
-          },
-          { label: 'Stock en lotes', value: money(summary?.stockValue ?? 0), icon: WalletCards },
+      <ResponsiveSectionNav
+        variant="sidebar"
+        label="Sección de compras"
+        navigationLabel="Secciones de compras"
+        value={tab}
+        groups={[
+          { label: 'Abastecimiento', items: [
+            { value: 'orders', label: 'Órdenes de compra', icon: ClipboardList },
+            { value: 'suppliers', label: 'Proveedores', icon: Truck },
+          ] },
+          { label: 'Seguimiento', items: [{ value: 'lots', label: 'Lotes y costos', icon: Package }] },
         ]}
-      />
-
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
-        <div
-          className="flex max-w-full gap-2 overflow-x-auto"
-          role="tablist"
-          aria-label="Gestión de compras"
-        >
-          {(
-            [
-              ['orders', 'Órdenes', orders.length],
-              ['suppliers', 'Proveedores', suppliers.length],
-              ['lots', 'Lotes y costos', lots.length],
-            ] as Array<[Tab, string, number]>
-          ).map(([value, label, count]) => (
-            <button
-              key={value}
-              type="button"
-              role="tab"
-              aria-selected={tab === value}
-              onClick={() => {
-                setTab(value);
-                setSearch('');
-              }}
-              className={cn(
-                'shrink-0 rounded-lg px-4 py-2.5 text-sm font-bold transition',
-                tab === value
-                  ? 'bg-brand-700 text-white shadow-e1'
-                  : 'text-ink-muted hover:bg-brand-50 hover:text-brand-800',
-              )}
-            >
-              {label}{' '}
-              <span
-                className={cn(
-                  'ml-1 rounded-full px-1.5 py-0.5 text-xs',
-                  tab === value ? 'bg-white/20' : 'bg-surface-muted',
-                )}
-              >
-                {count}
-              </span>
-            </button>
-          ))}
-        </div>
-        {canManage && tab === 'suppliers' && (
-          <Button size="sm" leftIcon={<Plus size={16} />} onClick={() => openSupplier()}>
-            Nuevo proveedor
-          </Button>
-        )}
-      </div>
-
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-        <div className="min-w-0 flex-1">
-          <Input
-            label={`Buscar ${tab === 'orders' ? 'orden' : tab === 'suppliers' ? 'proveedor' : 'lote'}`}
-            startAdornment={<Search className="size-4" />}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder={
-              tab === 'orders'
-                ? 'Buscar orden, proveedor o insumo'
-                : tab === 'suppliers'
-                  ? 'Buscar nombre, código o contacto'
-                  : 'Buscar lote, insumo o proveedor'
-            }
-          />
-        </div>
-        <div className="w-full sm:w-52">
-          <Select
-            label="Estado"
-            value={
-              tab === 'orders' ? orderFilter : tab === 'suppliers' ? supplierFilter : lotFilter
-            }
-            onChange={(event) =>
-              tab === 'orders'
-                ? setOrderFilter(String(event.target.value))
-                : tab === 'suppliers'
-                  ? setSupplierFilter(String(event.target.value))
-                  : setLotFilter(String(event.target.value))
-            }
+        onChange={(value) => {
+          if (value === tab) return;
+          setTab(value as Tab);
+          setSearch('');
+          setFiltersOpen(false);
+        }}
+      >
+        <div className="@container grid min-w-0 gap-4">
+          <FormSection
+            title={section.label}
+            icon={section.icon}
+            density="compact"
+            headingLevel={2}
+            className="min-w-0 p-3.5 [&>[data-ui-form-section-header]]:mb-3"
           >
-            {filterOptions.map(([value, label]) => (
-              <SelectOption key={value} value={value}>
-                {label}
-              </SelectOption>
-            ))}
-          </Select>
-        </div>
-        <div className="flex flex-wrap items-center gap-3 text-xs font-bold text-ink-muted sm:pb-1">
-          <label className="flex items-center gap-2">
-            <span>Mostrar</span>
-            <select
-              aria-label="Resultados por página"
-              value={pageSize}
-              onChange={(event) => setPageSize(Number(event.target.value))}
-              className="rounded-lg border border-line bg-white px-2 py-2 text-ink"
-            >
-              {PROCUREMENT_PAGE_SIZES.map((size) => <option key={size} value={size}>{size}</option>)}
-            </select>
-          </label>
-          <span className="whitespace-nowrap">
-            {currentFilteredCount > 0 ? `${currentPageStart}–${currentPageEnd} de ${currentFilteredCount}` : '0 resultados'}
-          </span>
-        </div>
-      </div>
-
-      {tab === 'orders' &&
-        (filteredOrders.length ? (
-          <>
-          <div className="grid gap-3">
-            {pagedOrders.map((order) => {
-              const receivedLines = order.items.filter((line) => line.quantityReceived > 0).length;
-              const percent = order.items.length
-                ? Math.round(
-                    (order.items.reduce(
-                      (sum, line) =>
-                        sum + Math.min(1, line.quantityReceived / line.quantityOrdered),
-                      0,
-                    ) /
-                      order.items.length) *
-                      100,
-                  )
-                : 0;
-              const late =
-                canReceive(order) &&
-                order.expectedAt &&
-                order.expectedAt.slice(0, 10) < peruToday();
-              return (
-                <Card key={order.id} className="p-0 shadow-e1">
-                  <div className="flex flex-wrap items-start justify-between gap-4 p-4 sm:p-5">
-                    <div className="flex min-w-0 items-start gap-3">
-                      <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-700">
-                        <ClipboardList className="size-5" />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="font-extrabold text-ink">{order.orderNumber}</h2>
-                          <Badge variant={orderBadge(order.status)}>
-                            {statusLabel[order.status]}
-                          </Badge>
-                          {late && <Badge variant="danger">Entrega atrasada</Badge>}
-                        </div>
-                        <p className="mt-1 text-sm text-ink-muted">
-                          {order.supplier?.name ?? 'Proveedor'} · {order.items.length}{' '}
-                          {order.items.length === 1 ? 'insumo' : 'insumos'}
-                        </p>
-                        {branchId === null && order.branch && <p className="mt-1 text-xs font-bold text-brand-700">Sucursal: {order.branch.name}</p>}
-                        <p className="mt-1 text-xs text-ink-muted">
-                          Solicitada {formatDate(order.orderedAt)} · Entrega{' '}
-                          {formatBusinessDate(order.expectedAt)}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="text-left sm:text-right">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
-                        Total previsto
-                      </p>
-                      <p className="text-lg font-black tabular-nums text-ink">
-                        {money(order.total)}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="px-4 pb-4 sm:px-5">
-                    <div className="mb-2 flex justify-between text-xs text-ink-muted">
-                      <span>Recepción</span>
-                      <span>
-                        {percent}% · {receivedLines}/{order.items.length} líneas con recepción
-                      </span>
-                    </div>
-                    <div className="h-2 overflow-hidden rounded-full bg-surface-muted">
-                      <div
-                        className="h-full rounded-full bg-brand-600"
-                        style={{ width: `${percent}%` }}
-                      />
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 sm:px-5">
-                    <Button size="sm" variant="ghost" onClick={() => setSelectedOrder(order)}>
-                      Ver detalle <ArrowRight className="ml-1 size-4" />
-                    </Button>
-                    {canManage && branchId && order.status === 'DRAFT' && (
-                      <Button size="sm" onClick={() => void approveOrder(order)} isLoading={saving}>Aprobar y ordenar</Button>
-                    )}
-                    {canManage && branchId && canReceive(order) && (
-                      <div className="flex flex-wrap gap-2">
-                        {canEditOrder(order) && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => openEditOrder(order)}
-                            leftIcon={<Pencil className="size-4" />}
-                          >
-                            Editar
-                          </Button>
-                        )}
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            setCancelling(order);
-                            setCancelReason('');
-                          }}
-                        >
-                          Cancelar pendiente
-                        </Button>
-                        <Button
-                          size="sm"
-                          onClick={() => openReceive(order)}
-                          leftIcon={<PackageCheck className="size-4" />}
-                        >
-                          Registrar recepción
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                </Card>
-              );
-            })}
-          </div>
-          {ordersTotalPages > 1 && (
-            <div className="mt-5 flex flex-col items-center justify-between gap-3 rounded-card border border-line bg-white p-4 shadow-e1 sm:flex-row">
-              <p className="text-xs text-ink-muted">Mostrando {currentPageStart}–{currentPageEnd} de {filteredOrders.length} órdenes</p>
-              <Pagination page={ordersPage} totalPages={ordersTotalPages} onChange={setOrdersPage} />
-            </div>
-          )}
-          </>
-        ) : (
-          <Card className="border-dashed py-12 text-center shadow-e1">
-            <ClipboardList className="mx-auto size-10 text-brand-600" />
-            <h2 className="mt-3 text-lg font-black">
-              {orders.length ? emptyMessage : 'Aún no hay órdenes de compra'}
-            </h2>
-            <p className="mx-auto mt-2 max-w-lg text-sm text-ink-muted">
-              {orders.length
-                ? 'Prueba otro estado o término de búsqueda.'
-                : 'Crea una orden para solicitar insumos. Cuando llegue la mercadería, registra el lote y su costo real.'}
-            </p>
-            {orders.length > 0 && <Button className="mt-4" size="sm" variant="outline" onClick={clearFilters}>Mostrar todas las órdenes</Button>}
-            {canManage && branchId && !orders.length && (
-              <Button
-                className="mt-5"
-                onClick={startPurchase}
-                leftIcon={<Plus className="size-4" />}
+            <div className="mb-3 flex min-w-0 items-center gap-2">
+              <button
+                type="button"
+                aria-expanded={filtersOpen}
+                aria-controls="procurement-filters"
+                className="flex min-h-11 min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-field border border-line bg-surface px-2.5 py-2 text-left hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-brand-600"
+                onClick={() => setFiltersOpen((open) => !open)}
               >
-                {startPurchaseLabel}
-              </Button>
-            )}
-          </Card>
-        ))}
-
-      {tab === 'suppliers' &&
-        (filteredSuppliers.length ? (
-          <>
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {pagedSuppliers.map((supplier) => (
-              <Card key={supplier.id} className="flex flex-col gap-4 shadow-e1">
-                <div className="flex items-start justify-between gap-2">
-                  <span className="grid size-11 place-items-center rounded-xl bg-brand-50 text-brand-700">
-                    <Truck className="size-5" />
-                  </span>
-                  <Badge variant={supplier.isActive ? 'success' : 'neutral'}>
-                    {supplier.isActive ? 'Activo' : 'Inactivo'}
-                  </Badge>
-                </div>
-                <div className="min-w-0">
-                  <h2 className="truncate text-lg font-black text-ink">{supplier.name}</h2>
-                  <p className="mt-1 font-mono text-xs text-ink-muted">
-                    {supplier.code}
-                    {supplier.taxId ? ` · ${supplier.taxId}` : ''}
-                  </p>
-                </div>
-                <div className="grid gap-1.5 text-sm text-ink-muted">
-                  <p>{supplier.contactName || 'Sin contacto asignado'}</p>
-                  {supplier.phone && <a href={`tel:${supplier.phone.replace(/[^\d+]/g, '')}`} className="font-semibold text-brand-700 hover:underline">Llamar: {supplier.phone}</a>}
-                  {supplier.email && (
-                    <a
-                      href={`mailto:${supplier.email}`}
-                      className="inline-flex items-center gap-1 break-all text-brand-700 hover:underline"
-                    >
-                      <Mail className="size-4 shrink-0" />
-                      {supplier.email}
-                    </a>
+                <span className="flex items-center gap-1.5 text-sm font-semibold">
+                  <SlidersHorizontal aria-hidden="true" className="size-4 shrink-0 text-brand-700" />
+                  <span className="max-[359px]:sr-only">Buscar y filtrar</span>
+                  <span aria-hidden="true" className="min-[360px]:hidden">Filtros</span>
+                </span>
+                <span className="flex items-center gap-1">
+                  {filtersApplied ? (
+                    <Badge variant="brand">{currentFilteredCount} resultados</Badge>
+                  ) : tab === 'orders' && pending.length > 0 && (
+                    <Badge variant="warning">{pending.length} por recibir</Badge>
                   )}
-                  <p>
-                    {supplier.paymentTermsDays
-                      ? `${supplier.paymentTermsDays} días de crédito`
-                      : 'Pago al contado'}
-                  </p>
-                  {supplier.address && <p className="text-xs">Dirección: {supplier.address}</p>}
-                  {supplier.notes && (
-                    <details className="text-xs">
-                      <summary className="cursor-pointer font-bold text-brand-700">Ver acuerdos y notas</summary>
-                      <p className="mt-2 whitespace-pre-wrap text-ink-muted">{supplier.notes}</p>
-                    </details>
-                  )}
-                </div>
-                <div className="mt-auto flex flex-wrap gap-2 border-t border-line pt-3">
-                  {canManage && (
-                    <>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => openSupplier(supplier)}
-                        leftIcon={<Pencil className="size-4" />}
-                      >
-                        Editar
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={saving}
-                        onClick={() => void toggleSupplier(supplier)}
-                        leftIcon={
-                          supplier.isActive ? (
-                            <Ban className="size-4" />
-                          ) : (
-                            <RotateCcw className="size-4" />
-                          )
-                        }
-                      >
-                        {supplier.isActive ? 'Desactivar' : 'Reactivar'}
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </Card>
-            ))}
-          </div>
-          {suppliersTotalPages > 1 && (
-            <div className="mt-5 flex flex-col items-center justify-between gap-3 rounded-card border border-line bg-white p-4 shadow-e1 sm:flex-row">
-              <p className="text-xs text-ink-muted">Mostrando {currentPageStart}–{currentPageEnd} de {filteredSuppliers.length} proveedores</p>
-              <Pagination page={suppliersPage} totalPages={suppliersTotalPages} onChange={setSuppliersPage} />
+                  <ChevronDown aria-hidden="true" className={cn('size-4 shrink-0 text-ink-muted', filtersOpen && 'rotate-180')} />
+                </span>
+              </button>
+              {primaryAction && (
+                <Tooltip content={primaryAction.label}>
+                  <Button
+                    size="sm"
+                    aria-label={primaryAction.label}
+                    onClick={primaryAction.onClick}
+                    sx={{ minWidth: 44, minHeight: 44, gap: 1 }}
+                  >
+                    <Plus aria-hidden="true" className="size-4" />
+                    <span className="hidden min-[420px]:inline">{primaryAction.label}</span>
+                  </Button>
+                </Tooltip>
+              )}
             </div>
-          )}
-          </>
-        ) : (
-          <Card className="border-dashed py-12 text-center shadow-e1">
-            <Truck className="mx-auto size-10 text-brand-600" />
-            <h2 className="mt-3 text-lg font-black">
-              {suppliers.length ? emptyMessage : 'Empieza con un proveedor'}
-            </h2>
-            <p className="mx-auto mt-2 max-w-lg text-sm text-ink-muted">
-              {suppliers.length
-                ? 'Prueba otro estado o término de búsqueda. Puede haber proveedores inactivos.'
-                : 'Guarda sus datos de contacto y condiciones. El código interno se asigna automáticamente.'}
-            </p>
-            {suppliers.length > 0 && <Button className="mt-4" size="sm" variant="outline" onClick={clearFilters}>Mostrar todos los proveedores</Button>}
-            {canManage && !suppliers.length && (
-              <Button
-                className="mt-5"
-                onClick={() => openSupplier()}
-                leftIcon={<Plus className="size-4" />}
+            <div id="procurement-filters" hidden={!filtersOpen} className="mb-3">
+              <ListToolbar
+                className="shadow-none"
+                ariaLabel="Buscar y filtrar compras"
+                search={{ label: section.searchLabel, placeholder: section.placeholder, value: search, onChange: setSearch, wrapPlaceholder: true }}
+                results={currentFilteredCount > 0
+                  ? `Mostrando ${currentPageStart}–${currentPageEnd} de ${currentFilteredCount} resultados`
+                  : 'No hay resultados con estos filtros'}
               >
-                Crear proveedor
-              </Button>
-            )}
-          </Card>
-        ))}
+                <ListToolbarSelect
+                  label="Estado"
+                  className="@max-[720px]:flex-[1_1_224px]"
+                  value={selectedStatus}
+                  onChange={tab === 'orders' ? setOrderFilter : tab === 'suppliers' ? setSupplierFilter : setLotFilter}
+                  options={filterOptions.map(([value, label]) => ({ value, label }))}
+                />
+                <ListToolbarSelect<number>
+                  label="Por página"
+                  ariaLabel="Resultados por página"
+                  className="sm:max-w-40 sm:flex-[1_1_8rem]"
+                  value={pageSize}
+                  onChange={(value) => setPageSize(Number(value))}
+                  options={PROCUREMENT_PAGE_SIZES.map((size) => ({ value: size, label: `${size} resultados` }))}
+                />
+                <Button variant="outline" size="sm" onClick={exportCurrent} leftIcon={<Download className="size-4" />}>
+                  Exportar CSV
+                </Button>
+              </ListToolbar>
+            </div>
 
-      {tab === 'lots' && (
-        <div className="grid gap-5">
-          <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_250px]">
-            <Card className="shadow-e1">
-              <CardHeader>
-                <CardTitle>Lotes y vencimientos</CardTitle>
-                <CardDescription>
-                  Consulta lo recibido, lo disponible y su origen. El consumo prioriza los lotes
-                  que vencen antes; si vencen el mismo día, usa primero el recibido más antiguo.
-                </CardDescription>
-              </CardHeader>
-              {filteredLots.length ? (
+            {tab === 'orders' &&
+              (filteredOrders.length ? (
                 <>
-                <div className="grid gap-2">
-                  {pagedLots.map((lot) => {
-                    const days = daysUntil(lot.expiresAt);
+                <div role="list" aria-label="Listado de órdenes de compra" className="grid gap-3">
+                  {pagedOrders.map((order) => {
+                    const receivedLines = order.items.filter((line) => line.quantityReceived > 0).length;
+                    const percent = order.items.length
+                      ? Math.round(
+                          (order.items.reduce(
+                            (sum, line) =>
+                              sum + Math.min(1, line.quantityReceived / line.quantityOrdered),
+                            0,
+                          ) /
+                            order.items.length) *
+                            100,
+                        )
+                      : 0;
+                    const late =
+                      canReceive(order) &&
+                      order.expectedAt &&
+                      order.expectedAt.slice(0, 10) < peruToday();
                     return (
-                      <div
-                        key={lot.id}
-                        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line p-3"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-brand-50 text-brand-700">
-                            <Package className="size-5" />
-                          </span>
-                          <div className="min-w-0">
-                            <p className="truncate font-bold text-ink">
-                              {lot.item?.name ?? `Insumo ${lot.inventoryItemId}`}
+                      <Card key={order.id} role="listitem" shadow="none" className="grid min-w-0 gap-3 p-3 @min-[600px]:p-4">
+                        <div className="flex flex-wrap justify-between gap-x-4 gap-y-2">
+                          <div className="min-w-0 flex-1 basis-52">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <h3 className="min-w-0 font-extrabold wrap-anywhere text-ink">{order.orderNumber}</h3>
+                              <Badge variant={orderBadge(order.status)}>{statusLabel[order.status]}</Badge>
+                              {late && <Badge variant="danger">Entrega atrasada</Badge>}
+                            </div>
+                            <p className="mt-1 text-sm wrap-anywhere text-ink-muted">
+                              {order.supplier?.name ?? 'Proveedor'} · {order.items.length}{' '}
+                              {order.items.length === 1 ? 'insumo' : 'insumos'}
                             </p>
-                            <p className="text-xs text-ink-muted">
-                              Lote {lot.lotCode} · {lot.supplier?.name ?? 'Sin proveedor'}
-                            </p>
-                            {lot.purchaseOrderId && (
-                              <button type="button" className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-brand-700 hover:underline" onClick={() => showOrderForLot(lot)}>
-                                Ver orden de compra <ArrowRight className="size-3" />
-                              </button>
+                            {branchId === null && order.branch && (
+                              <p className="mt-1 text-xs font-semibold wrap-anywhere text-brand-700">Sucursal {order.branch.name}</p>
                             )}
+                          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-ink-muted">
+                            <span>{order.expectedAt ? `Entrega ${formatBusinessDate(order.expectedAt)}` : 'Sin fecha de entrega'}</span>
+                            {order.orderedAt && <span>Solicitada {formatDate(order.orderedAt)}</span>}
+                            </div>
+                          </div>
+                          <div className="min-w-0 @min-[420px]:text-right">
+                            <p className="text-xs font-semibold text-ink-muted">Total previsto</p>
+                            <p className="text-base font-extrabold wrap-anywhere tabular-nums text-ink @min-[600px]:text-lg">
+                              {money(order.total)}
+                            </p>
                           </div>
                         </div>
-                        <div className="flex flex-wrap items-center gap-4">
-                          <div className="text-sm">
-                            <p className="font-bold tabular-nums">
-                              {quantity(lot.quantityAvailable)} {lot.item?.unit}
-                            </p>
+                        {receivedLines > 0 && (
+                          <div className="grid gap-1">
                             <p className="text-xs text-ink-muted">
-                              {money(lot.stockValue)} en stock
+                              Recepción {percent}% · {receivedLines}/{order.items.length} líneas con recepción
                             </p>
+                            <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-surface-muted">
+                              <div className="h-full rounded-full bg-brand-600" style={{ width: `${percent}%` }} />
+                            </div>
                           </div>
-                          <div className="text-sm">
-                            <p
-                              className={cn(
-                                days !== null && days <= 7 && lot.status === 'ACTIVE'
-                                  ? 'font-bold text-amber-700'
-                                  : 'text-ink',
-                              )}
-                            >
-                              {lot.expiresAt
-                                ? `Vence ${formatDate(lot.expiresAt)}`
-                                : 'Sin vencimiento'}
-                            </p>
-                            <p className="text-xs text-ink-muted">
-                              Costo {money(lot.unitCost)} / {lot.item?.unit}
-                            </p>
-                          </div>
-                          <Badge
-                            variant={
-                              lot.status === 'ACTIVE'
-                                ? days !== null && days <= 7
-                                  ? 'warning'
-                                  : 'success'
-                                : lot.status === 'EXPIRED'
-                                  ? 'danger'
-                                  : 'neutral'
-                            }
-                          >
-                            {statusLabel[lot.status] ?? lot.status}
-                          </Badge>
+                        )}
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-line pt-2">
+                          <Button size="sm" variant="ghost" sx={{ px: 1, minHeight: { xs: 44, sm: 40 } }} onClick={() => setSelectedOrder(order)}>
+                            Ver detalle
+                          </Button>
+                          {canManage && branchId && order.status === 'DRAFT' && (
+                            <Button size="sm" sx={{ px: 1.25, minHeight: { xs: 44, sm: 40 } }} onClick={() => void approveOrder(order)} isLoading={saving}>
+                              Aprobar y ordenar
+                            </Button>
+                          )}
+                          {canManage && branchId && canReceive(order) && (
+                            <Button size="sm" sx={{ px: 1.25, minHeight: { xs: 44, sm: 40 } }} onClick={() => openReceive(order)}>
+                              Registrar recepción
+                            </Button>
+                          )}
                         </div>
-                      </div>
+                      </Card>
                     );
                   })}
                 </div>
-                {lotsTotalPages > 1 && (
+                {ordersTotalPages > 1 && (
                   <div className="mt-5 flex flex-col items-center justify-between gap-3 rounded-card border border-line bg-white p-4 shadow-e1 sm:flex-row">
-                    <p className="text-xs text-ink-muted">Mostrando {currentPageStart}–{currentPageEnd} de {filteredLots.length} lotes</p>
-                    <Pagination page={lotsPage} totalPages={lotsTotalPages} onChange={setLotsPage} />
+                    <p className="text-xs text-ink-muted">Mostrando {currentPageStart}–{currentPageEnd} de {filteredOrders.length} órdenes</p>
+                    <Pagination page={ordersPage} totalPages={ordersTotalPages} onChange={setOrdersPage} />
                   </div>
                 )}
                 </>
               ) : (
-                <div className="py-10 text-center text-sm text-ink-muted">
-                  <p>{lots.length ? emptyMessage : 'Los lotes aparecerán cuando registres la primera recepción.'}</p>
-                  {lots.length > 0 && <Button className="mt-4" size="sm" variant="outline" onClick={clearFilters}>Mostrar todos los lotes</Button>}
+                <Card shadow="none" className="border-dashed py-7 text-center">
+                  <ClipboardList className="mx-auto size-10 text-brand-600" />
+                  <h3 className="mt-3 text-base font-extrabold">
+                    {orders.length ? emptyMessage : 'Aún no hay órdenes de compra'}
+                  </h3>
+                  <p className="mx-auto mt-2 max-w-lg text-sm text-ink-muted">
+                    {orders.length
+                      ? 'Prueba otro estado o término de búsqueda.'
+                      : 'Crea una orden para solicitar insumos. Cuando llegue la mercadería, registra el lote y su costo real.'}
+                  </p>
+                  {orders.length > 0 && <Button className="mt-4" size="sm" variant="outline" onClick={clearFilters}>Mostrar todas las órdenes</Button>}
+                </Card>
+              ))}
+
+            {tab === 'suppliers' &&
+              (filteredSuppliers.length ? (
+                <>
+                <div className="grid gap-3 @min-[560px]:grid-cols-2 @min-[880px]:grid-cols-3">
+                  {pagedSuppliers.map((supplier) => (
+                    <Card key={supplier.id} shadow="none" className="flex min-w-0 flex-col gap-3 p-3.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="grid size-9 shrink-0 place-items-center rounded-card bg-brand-50 text-brand-700">
+                          <Truck className="size-5" />
+                        </span>
+                        <Badge variant={supplier.isActive ? 'success' : 'neutral'}>
+                          {supplier.isActive ? 'Activo' : 'Inactivo'}
+                        </Badge>
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="font-extrabold wrap-anywhere text-ink">{supplier.name}</h3>
+                        <p className="mt-1 font-mono text-xs text-ink-muted">
+                          {supplier.code}
+                          {supplier.taxId ? ` · ${supplier.taxId}` : ''}
+                        </p>
+                      </div>
+                      <div className="grid gap-1.5 text-sm text-ink-muted">
+                        <p>{supplier.contactName || 'Sin contacto asignado'}</p>
+                        {supplier.phone && <a href={`tel:${supplier.phone.replace(/[^\d+]/g, '')}`} className="font-semibold text-brand-700 hover:underline">Llamar: {supplier.phone}</a>}
+                        {supplier.email && (
+                          <a
+                            href={`mailto:${supplier.email}`}
+                            className="inline-flex items-center gap-1 break-all text-brand-700 hover:underline"
+                          >
+                            <Mail className="size-4 shrink-0" />
+                            {supplier.email}
+                          </a>
+                        )}
+                        <p>
+                          {supplier.paymentTermsDays
+                            ? `${supplier.paymentTermsDays} días de crédito`
+                            : 'Pago al contado'}
+                        </p>
+                        {supplier.address && <p className="text-xs">Dirección: {supplier.address}</p>}
+                        {supplier.notes && (
+                          <details className="text-xs">
+                            <summary className="cursor-pointer font-bold text-brand-700">Ver acuerdos y notas</summary>
+                            <p className="mt-2 whitespace-pre-wrap text-ink-muted">{supplier.notes}</p>
+                          </details>
+                        )}
+                      </div>
+                      <div className="mt-auto flex flex-wrap gap-2 border-t border-line pt-3">
+                        {canManage && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openSupplier(supplier)}
+                              leftIcon={<Pencil className="size-4" />}
+                            >
+                              Editar
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={saving}
+                              onClick={() => void toggleSupplier(supplier)}
+                              leftIcon={
+                                supplier.isActive ? (
+                                  <Ban className="size-4" />
+                                ) : (
+                                  <RotateCcw className="size-4" />
+                                )
+                              }
+                            >
+                              {supplier.isActive ? 'Desactivar' : 'Reactivar'}
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </Card>
+                  ))}
                 </div>
-              )}
-            </Card>
-            <Card className="h-fit border-brand-100 bg-brand-50 shadow-e1">
-              <WalletCards className="size-7 text-brand-700" />
-              <h3 className="mt-3 text-base font-black">Costos de esta cocina</h3>
-              <p className="mt-2 text-sm text-ink-muted">
-                Insumos recibidos (sin impuesto):{' '}
-                <strong className="text-ink">{money(summary?.purchasesTotal ?? 0)}</strong>
-              </p>
-              <p className="mt-1 text-sm text-ink-muted">
-                En lotes activos:{' '}
-                <strong className="text-ink">{money(summary?.stockValue ?? 0)}</strong>
-              </p>
-              <p className="mt-1 text-sm text-ink-muted">
-                Consumido o perdido:{' '}
-                <strong className="text-ink">{money(summary?.consumedCost ?? 0)}</strong>
-              </p>
-              {canViewInventory && (
-                <Link
-                  to={ROUTES.adminInventory}
-                  className="mt-4 inline-flex items-center gap-1 text-sm font-bold text-brand-700 hover:underline"
-                >
-                  Ver inventario <ExternalLink className="size-4" />
-                </Link>
-              )}
-            </Card>
-          </div>
-          <Card className="shadow-e1">
-            <CardHeader>
-              <CardTitle>Costo por insumo</CardTitle>
-              <CardDescription>
-                Los importes comprados muestran lotes recibidos, no órdenes pendientes.
-              </CardDescription>
-            </CardHeader>
-            {(summary?.rows.length ?? 0) ? (
-              <div className="grid gap-2">
-                {summary?.rows.map((row) => (
-                  <div
-                    key={row.inventoryItemId}
-                    className="grid gap-2 rounded-lg border border-line px-3 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_repeat(3,130px)] sm:items-center"
-                  >
-                    <strong className="truncate">{row.name}</strong>
-                    <span>
-                      Comprado <b className="block tabular-nums">{money(row.purchased)}</b>
-                    </span>
-                    <span>
-                      Consumido <b className="block tabular-nums">{money(row.consumed)}</b>
-                    </span>
-                    <span>
-                      En stock <b className="block tabular-nums">{money(row.stockValue)}</b>
-                    </span>
+                {suppliersTotalPages > 1 && (
+                  <div className="mt-5 flex flex-col items-center justify-between gap-3 rounded-card border border-line bg-white p-4 shadow-e1 sm:flex-row">
+                    <p className="text-xs text-ink-muted">Mostrando {currentPageStart}–{currentPageEnd} de {filteredSuppliers.length} proveedores</p>
+                    <Pagination page={suppliersPage} totalPages={suppliersTotalPages} onChange={setSuppliersPage} />
                   </div>
-                ))}
+                )}
+                </>
+              ) : (
+                <Card shadow="none" className="border-dashed py-7 text-center">
+                  <Truck className="mx-auto size-10 text-brand-600" />
+                  <h3 className="mt-3 text-base font-extrabold">
+                    {suppliers.length ? emptyMessage : 'Empieza con un proveedor'}
+                  </h3>
+                  <p className="mx-auto mt-2 max-w-lg text-sm text-ink-muted">
+                    {suppliers.length
+                      ? 'Prueba otro estado o término de búsqueda. Puede haber proveedores inactivos.'
+                      : 'Guarda sus datos de contacto y condiciones. El código interno se asigna automáticamente.'}
+                  </p>
+                  {suppliers.length > 0 && <Button className="mt-4" size="sm" variant="outline" onClick={clearFilters}>Mostrar todos los proveedores</Button>}
+                </Card>
+              ))}
+
+            {tab === 'lots' && (
+              <div className="grid gap-5">
+                <div className="grid items-start gap-3 @min-[800px]:grid-cols-[minmax(0,1fr)_250px]">
+                  <FormSection
+                    title="Lotes y vencimientos"
+                    description="El consumo prioriza los lotes que vencen antes. Si vencen el mismo día, usa primero el recibido más antiguo."
+                    icon={Package}
+                    density="compact"
+                    className="min-w-0"
+                  >
+                    {filteredLots.length ? (
+                      <>
+                      <div className="grid gap-2">
+                        {pagedLots.map((lot) => {
+                          const days = daysUntil(lot.expiresAt);
+                          return (
+                            <div
+                              key={lot.id}
+                              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line p-3"
+                            >
+                              <div className="flex min-w-0 items-center gap-3">
+                                <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-brand-50 text-brand-700">
+                                  <Package className="size-5" />
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="font-bold wrap-anywhere text-ink">
+                                    {lot.item?.name ?? `Insumo ${lot.inventoryItemId}`}
+                                  </p>
+                                  <p className="text-xs wrap-anywhere text-ink-muted">
+                                    Lote {lot.lotCode} · {lot.supplier?.name ?? 'Sin proveedor'}
+                                  </p>
+                                  {lot.purchaseOrderId && (
+                                    <button type="button" className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-brand-700 hover:underline" onClick={() => showOrderForLot(lot)}>
+                                      Ver orden de compra <ArrowRight className="size-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-4">
+                                <div className="text-sm">
+                                  <p className="font-bold tabular-nums">
+                                    {quantity(lot.quantityAvailable)} {lot.item?.unit}
+                                  </p>
+                                  <p className="text-xs text-ink-muted">
+                                    {money(lot.stockValue)} en stock
+                                  </p>
+                                </div>
+                                <div className="text-sm">
+                                  <p
+                                    className={cn(
+                                      days !== null && days <= 7 && lot.status === 'ACTIVE'
+                                        ? 'font-bold text-amber-700'
+                                        : 'text-ink',
+                                    )}
+                                  >
+                                    {lot.expiresAt
+                                      ? `Vence ${formatDate(lot.expiresAt)}`
+                                      : 'Sin vencimiento'}
+                                  </p>
+                                  <p className="text-xs text-ink-muted">
+                                    Costo {money(lot.unitCost)} / {lot.item?.unit}
+                                  </p>
+                                </div>
+                                <Badge
+                                  variant={
+                                    lot.status === 'ACTIVE'
+                                      ? days !== null && days <= 7
+                                        ? 'warning'
+                                        : 'success'
+                                      : lot.status === 'EXPIRED'
+                                        ? 'danger'
+                                        : 'neutral'
+                                  }
+                                >
+                                  {statusLabel[lot.status] ?? lot.status}
+                                </Badge>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      {lotsTotalPages > 1 && (
+                        <div className="mt-5 flex flex-col items-center justify-between gap-3 rounded-card border border-line bg-white p-4 shadow-e1 sm:flex-row">
+                          <p className="text-xs text-ink-muted">Mostrando {currentPageStart}–{currentPageEnd} de {filteredLots.length} lotes</p>
+                          <Pagination page={lotsPage} totalPages={lotsTotalPages} onChange={setLotsPage} />
+                        </div>
+                      )}
+                      </>
+                    ) : (
+                      <div className="py-10 text-center text-sm text-ink-muted">
+                        <p>{lots.length ? emptyMessage : 'Los lotes aparecerán cuando registres la primera recepción.'}</p>
+                        {lots.length > 0 && <Button className="mt-4" size="sm" variant="outline" onClick={clearFilters}>Mostrar todos los lotes</Button>}
+                      </div>
+                    )}
+                  </FormSection>
+                  <FormSection
+                    title={branchId ? 'Costos de la sucursal' : 'Costos de las sucursales'}
+                    icon={WalletCards}
+                    density="compact"
+                    tone="brand"
+                    className="min-w-0 wrap-anywhere"
+                  >
+                    <p className="mt-2 text-sm text-ink-muted">
+                      Insumos recibidos (sin impuesto):{' '}
+                      <strong className="text-ink">{money(summary?.purchasesTotal ?? 0)}</strong>
+                    </p>
+                    <p className="mt-1 text-sm text-ink-muted">
+                      En lotes activos:{' '}
+                      <strong className="text-ink">{money(summary?.stockValue ?? 0)}</strong>
+                    </p>
+                    <p className="mt-1 text-sm text-ink-muted">
+                      Consumido o perdido:{' '}
+                      <strong className="text-ink">{money(summary?.consumedCost ?? 0)}</strong>
+                    </p>
+                    <p className="mt-1 text-xs leading-5 text-ink-muted">Incluye el costo de los insumos usados y de las pérdidas registradas como merma, como daños o vencimientos.</p>
+                    {canViewInventory && (
+                      <Link
+                        to={ROUTES.adminInventory}
+                        className="mt-4 inline-flex items-center gap-1 text-sm font-bold text-brand-700 hover:underline"
+                      >
+                        Ver inventario <ExternalLink className="size-4" />
+                      </Link>
+                    )}
+                  </FormSection>
+                </div>
+                <FormSection
+                  title="Costo por insumo"
+                  description="Importes correspondientes a los lotes recibidos."
+                  icon={WalletCards}
+                  density="compact"
+                  className="min-w-0"
+                >
+                  {(summary?.rows.length ?? 0) ? (
+                    <div className="grid gap-2">
+                      {summary?.rows.map((row) => (
+                        <div
+                          key={row.inventoryItemId}
+                          className="grid gap-2 rounded-card border border-line px-3 py-3 text-sm wrap-anywhere @min-[560px]:grid-cols-[minmax(0,1.25fr)_repeat(3,minmax(0,1fr))] @min-[560px]:items-center"
+                        >
+                          <strong>{row.name}</strong>
+                          <span>
+                            Comprado <b className="block tabular-nums">{money(row.purchased)}</b>
+                          </span>
+                          <span>
+                            Consumido <b className="block tabular-nums">{money(row.consumed)}</b>
+                          </span>
+                          <span>
+                            En stock <b className="block tabular-nums">{money(row.stockValue)}</b>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="py-6 text-sm text-ink-muted">
+                      Todavía no hay costos de recepción o consumo.
+                    </p>
+                  )}
+                </FormSection>
               </div>
-            ) : (
-              <p className="py-6 text-sm text-ink-muted">
-                Todavía no hay costos de recepción o consumo.
-              </p>
             )}
-          </Card>
+          </FormSection>
+
+          {tab === 'orders' && (
+            <>
+              <FormSection title="Resumen de compras" icon={WalletCards} density="compact" headingLevel={2} className="min-w-0">
+                <OperationsMetricStrip
+                  metrics={[
+                    {
+                      label: 'Por recibir',
+                      value: pending.length,
+                      icon: ClipboardList,
+                      tone: pending.length ? 'accent' : 'neutral',
+                    },
+                    {
+                      label: 'Entregas atrasadas',
+                      value: overdue,
+                      icon: CalendarClock,
+                      tone: overdue ? 'danger' : 'neutral',
+                    },
+                    {
+                      label: 'Valor recibido',
+                      value: money(summary?.purchasesTotal ?? 0),
+                      icon: Truck,
+                      tone: 'brand',
+                    },
+                    {
+                      label: 'Variación vs previsto',
+                      value: money(summary?.purchaseVariance ?? 0),
+                      icon: WalletCards,
+                      tone: (summary?.purchaseVariance ?? 0) > 0 ? 'danger' : 'neutral',
+                    },
+                    { label: 'Stock en lotes', value: money(summary?.stockValue ?? 0), icon: WalletCards },
+                  ]}
+                />
+              </FormSection>
+
+              <Card shadow="none" className="p-3.5">
+                <details className="group">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-field text-sm font-bold text-ink focus-visible:outline-2 focus-visible:outline-brand-600 [&::-webkit-details-marker]:hidden">
+                    <span className="flex items-center gap-2"><PackageCheck aria-hidden="true" className="size-4 text-brand-700" />Cómo funcionan las compras</span>
+                    <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-ink-muted group-open:rotate-180" />
+                  </summary>
+                  <p className="mt-3 text-sm text-ink-muted">
+                    Los proveedores se comparten en el negocio. Las órdenes y los lotes corresponden a la sucursal elegida.
+                  </p>
+                  <ol className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    <li className="rounded-lg border border-brand-100 bg-white/85 p-3">
+                      <strong className="block text-sm text-ink">1. Prepara</strong>
+                      <p className="mt-1 text-xs leading-5 text-ink-muted">Necesitas un proveedor activo y un insumo habilitado en esta cocina. Desde Inventario puedes abrir una compra con la cantidad sugerida.</p>
+                    </li>
+                    <li className="rounded-lg border border-brand-100 bg-white/85 p-3">
+                      <strong className="block text-sm text-ink">2. Registra la orden</strong>
+                      <p className="mt-1 text-xs leading-5 text-ink-muted">Elige cantidades, costo previsto y fecha estimada. La orden queda registrada aquí; no envía un correo al proveedor ni aumenta el stock. Puedes editarla antes de la primera recepción.</p>
+                    </li>
+                    <li className="rounded-lg border border-brand-100 bg-white/85 p-3">
+                      <strong className="block text-sm text-ink">3. Recibe lo entregado</strong>
+                      <p className="mt-1 text-xs leading-5 text-ink-muted">Anota la cantidad real, el código de lote, el costo y el vencimiento si existe. La recepción aumenta Inventario; puedes recibir una parte y dejar el resto pendiente.</p>
+                    </li>
+                    <li className="rounded-lg border border-brand-100 bg-white/85 p-3">
+                      <strong className="block text-sm text-ink">4. Sigue lotes y costos</strong>
+                      <p className="mt-1 text-xs leading-5 text-ink-muted">Revisa qué lote sigue disponible o vence pronto y cuánto costó. Cancelar una orden solo cierra lo pendiente; lo recibido y su stock se conservan.</p>
+                    </li>
+                  </ol>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs leading-5 text-ink-muted">
+                    <p>«Stock en lotes» valora solo lotes activos recibidos; las entradas manuales se consultan en Inventario.</p>
+                    {canViewInventory && <Link to={ROUTES.adminInventory} className="font-bold text-brand-700 hover:underline">Ver Inventario</Link>}
+                  </div>
+                </details>
+              </Card>
+            </>
+          )}
         </div>
-      )}
+      </ResponsiveSectionNav>
 
       <Modal
         isOpen={supplierOpen}
@@ -1504,7 +1481,7 @@ const ProcurementPage = () => {
               <p className="mt-1 text-xs text-ink-muted">Estos datos son opcionales. El correo permite preparar un mensaje con los insumos pendientes desde una orden; deberás enviarlo tú.</p>
             </div>
             <div className="grid min-w-0 gap-4 sm:grid-cols-2">
-              <Input label="Persona de contacto (opcional)" maxLength={120} value={supplierForm.contactName}
+              <Input label="Persona de contacto (opcional)" shrinkLabel maxLength={120} value={supplierForm.contactName}
                 hint="Nombre de quien atiende los pedidos."
                 onChange={(event) => setSupplierForm((form) => ({ ...form, contactName: event.target.value }))} />
               <Input label="Teléfono (opcional)" type="tel" maxLength={30} value={supplierForm.phone}

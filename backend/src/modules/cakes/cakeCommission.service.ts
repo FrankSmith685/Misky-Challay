@@ -1,5 +1,6 @@
 import { Op, type Transaction } from 'sequelize';
-import { Branch, BusinessSetting, CakeCommission, CakeCommissionSettlement, CakeProductProfile, Order, OrderItem, Payment, sequelize } from '@database/models';
+import { Branch, BusinessSetting, CakeCommission, CakeCommissionSettlement, CakeProductProfile, Order, OrderItem, Payment, PlatformBillingAccount, sequelize } from '@database/models';
+import { syncCommissionLedger } from './commissionLedger.service';
 import { PAYABLE_TYPE } from '@database/models/payment.model';
 import { CAKE_COMMISSION_STATUS } from '@database/models/cakeCommission.model';
 import { ApiError } from '@shared/errors/ApiError';
@@ -26,7 +27,8 @@ export const cakeCommissionService = {
   async ensureForOrder(order: Order, transaction: Transaction): Promise<CakeCommission | null> {
     const fullProductBase = await salesBaseForOrder(order.id, transaction);
     if (fullProductBase <= 0) return null;
-    const paid = Number(await Payment.sum('amount', { where: { payableType: PAYABLE_TYPE.ORDER, payableId: order.id, status: { [Op.in]: [PAYMENT_STATUS.SUCCEEDED, PAYMENT_STATUS.REFUNDED] } }, transaction }) ?? 0);
+    const receipts = await Payment.findAll({ where: { payableType: PAYABLE_TYPE.ORDER, payableId: order.id, status: { [Op.in]: [PAYMENT_STATUS.SUCCEEDED, PAYMENT_STATUS.REFUNDED] } }, attributes: ['amount', 'safeResponseJson'], transaction });
+    const paid = receipts.filter((payment) => payment.safeResponseJson?.directRefundRequired !== true).reduce((total, payment) => total + Number(payment.amount), 0);
     const collectible = Number(order.grandTotal) + Number(order.walletAmount);
     const paidValue = paid + Number(order.walletAmount);
     // Con anticipo se devenga solo la parte efectivamente cobrada.
@@ -42,10 +44,11 @@ export const cakeCommissionService = {
         if (existing.status === CAKE_COMMISSION_STATUS.PENDING) { existing.liquidatedAt = null; existing.liquidatedBy = null; }
         await existing.save({ transaction });
       }
+      await syncCommissionLedger(existing, transaction);
       return existing;
     }
     const rate = await getPlatformCommissionRate(transaction);
-    return CakeCommission.create({
+    const commission = await CakeCommission.create({
       orderId: order.id,
       baseAmount: base,
       rate,
@@ -54,6 +57,8 @@ export const cakeCommissionService = {
       commissionAmount: cakeCommissionAmount(base, 0, 0, rate),
       status: CAKE_COMMISSION_STATUS.PENDING,
     }, { transaction });
+    await syncCommissionLedger(commission, transaction);
+    return commission;
   },
 
   async applyRefund(paymentId: number, amount: number, transaction: Transaction) {
@@ -74,6 +79,7 @@ export const cakeCommissionService = {
     commission.status = settled >= Number(commission.commissionAmount) && settled > 0 ? CAKE_COMMISSION_STATUS.LIQUIDATED : CAKE_COMMISSION_STATUS.PENDING;
     if (commission.status === CAKE_COMMISSION_STATUS.PENDING) { commission.liquidatedAt = null; commission.liquidatedBy = null; }
     await commission.save({ transaction });
+    await syncCommissionLedger(commission, transaction);
     return commission;
   },
 
@@ -126,7 +132,8 @@ export const cakeCommissionService = {
     return sequelize.transaction(async (transaction: Transaction) => {
       const row = await CakeCommission.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
       if (!row) throw ApiError.notFound('Liquidacion de pedido no encontrada');
-      if (row.status === CAKE_COMMISSION_STATUS.LIQUIDATED) throw ApiError.conflict('La liquidacion ya fue cerrada');
+      if (row.status === CAKE_COMMISSION_STATUS.LIQUIDATED && !(await PlatformBillingAccount.findByPk(1, { transaction }))?.initializedAt) throw ApiError.conflict('La liquidacion ya fue cerrada');
+      if (!notes || notes.trim().length < 3) throw ApiError.unprocessable('Indica el motivo de la corrección de comisión.');
       row.adjustmentAmount = round2(adjustmentAmount);
       row.commissionAmount = cakeCommissionAmount(Number(row.baseAmount), Number(row.adjustmentAmount), Number(row.refundAmount), Number(row.rate));
       const settled = Number(await CakeCommissionSettlement.sum('amount', { where: { commissionId: id }, transaction }) ?? 0);
@@ -134,15 +141,23 @@ export const cakeCommissionService = {
         row.status = CAKE_COMMISSION_STATUS.LIQUIDATED;
         row.liquidatedAt = new Date();
         row.liquidatedBy = actorId;
+      } else {
+        row.status = CAKE_COMMISSION_STATUS.PENDING;
+        row.liquidatedAt = null;
+        row.liquidatedBy = null;
       }
       row.notes = `${notes?.trim() || ''}${notes?.trim() ? ' · ' : ''}Ajuste por usuario ${actorId}`.slice(0, 500);
       await row.save({ transaction });
+      await syncCommissionLedger(row, transaction);
       return row;
     });
   },
 
   async liquidate(id: number, actorId: number, reference: string, requestedAmount?: number, notes?: string) {
     return sequelize.transaction(async (transaction: Transaction) => {
+      if ((await PlatformBillingAccount.findByPk(1, { transaction }))?.initializedAt) {
+        throw ApiError.conflict('Registra un único pago desde la liquidación mensual. El historial anterior se conserva.');
+      }
       const row = await CakeCommission.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
       if (!row) throw ApiError.notFound('Liquidacion de pedido no encontrada');
       const prior = await CakeCommissionSettlement.findOne({ where: { reference }, transaction });
@@ -161,6 +176,7 @@ export const cakeCommissionService = {
       row.liquidatedBy = amount === due ? actorId : null;
       if (notes?.trim()) row.notes = notes.trim().slice(0, 500);
       await row.save({ transaction });
+      await syncCommissionLedger(row, transaction);
       return row;
     });
   },

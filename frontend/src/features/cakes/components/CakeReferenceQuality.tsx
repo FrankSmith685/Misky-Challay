@@ -12,5 +12,5 @@ export const CakeReferenceQuality = ({ source }: { source?: string | null }) => 
     return () => { active = false; image.onload = null; };
   }, [source]);
   if (!size || size.source !== source || Math.max(size.width, size.height) >= 512) return null;
-  return <p className="rounded-card border border-line bg-surface-muted p-2.5 text-[11px] leading-5 text-ink-muted"><strong className="font-semibold text-ink">Foto pequeña: {size.width} × {size.height} píxeles.</strong> Puedes continuar. Una versión más nítida permite distinguir mejor las letras y los adornos; la reconstrucción seguirá siendo aproximada.</p>;
+  return <p className="px-1 text-label leading-5 text-ink-muted"><strong className="font-semibold text-ink">Foto pequeña: {size.width} × {size.height} píxeles.</strong> Puedes continuar. Una versión más nítida permite distinguir mejor las letras y los adornos; la reconstrucción seguirá siendo aproximada.</p>;
 };

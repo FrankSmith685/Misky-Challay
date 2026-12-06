@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, mock, test } from 'node:test';
-import { Branch, BranchSchedule, CakeProductProfile, CakeTheme, DeliverySlot, Order, Product } from '@database/models';
+import { Branch, BranchSchedule, CakeProductProfile, CakeTheme, DeliverySlot, Order, Payment, Product } from '@database/models';
 import { geoService } from '../modules/geo/geo.service';
 import { pricingService } from '../modules/pricing/pricing.service';
 import { inventoryService } from '../modules/operations/inventory.service';
@@ -8,6 +8,34 @@ import { cakeProductionService } from '../modules/cakes/cakeProduction.service';
 import { checkoutService, type CheckoutInput } from '../modules/checkout/checkout.service';
 
 afterEach(() => mock.restoreAll());
+
+test('si el precio cambió entre cotizar y confirmar no crea pedido ni pago', async () => {
+  const { createOrder } = prepare({ open: true, cake: false });
+  mock.method(Order, 'findOne', async () => null);
+  const createPayment = mock.method(Payment, 'create', async () => { throw new Error('No debe cobrar'); });
+  await assert.rejects(checkoutService.place({ ...input, serviceMode: 'ASAP', priceConfirmation: {
+    items: [], subtotal: 18, deliveryFee: 44.16, discountTotal: 0, walletAmount: 0,
+    grandTotal: 60, paymentPlan: 'FULL', amountDueNow: 60,
+  } }), { code: 'PRICE_CHANGED', statusCode: 409 });
+  assert.equal(createOrder.mock.callCount(), 0);
+  assert.equal(createPayment.mock.callCount(), 0);
+});
+
+test('recuperar una compra ya creada conserva su precio y no vuelve a cotizar ni cobrar', async () => {
+  const { price, createOrder } = prepare({ open: true, cake: false });
+  const existing = { id: 10, grandTotal: 62.16 } as Order;
+  mock.method(Order, 'findOne', async () => existing);
+  mock.method(Payment, 'findOne', async () => ({ id: 20, amount: 62.16, checkoutUrl: 'https://payments.example.test/existing' }) as Payment);
+  const result = await checkoutService.place({ ...input, priceConfirmation: {
+    items: [], subtotal: 1, deliveryFee: 0, discountTotal: 0, walletAmount: 0,
+    grandTotal: 1, paymentPlan: 'FULL', amountDueNow: 1,
+  } });
+  assert.equal(result.reused, true);
+  assert.equal(result.order.grandTotal, 62.16);
+  assert.equal(result.payment?.amount, 62.16);
+  assert.equal(price.mock.callCount(), 0);
+  assert.equal(createOrder.mock.callCount(), 0);
+});
 
 const input: CheckoutInput = {
   items: [{ productId: 1, variantId: 1, quantity: 1 }],
@@ -28,7 +56,7 @@ function prepare({ open = false, cake = true } = {}) {
   mock.method(inventoryService, 'assertCartAvailability', async () => undefined);
   mock.method(CakeProductProfile, 'count', async () => cake ? 1 : 0);
   mock.method(CakeProductProfile, 'findAll', async () => cake ? [{ productId: 1, minLeadHours: 72 }] : []);
-  mock.method(Product, 'findAll', async () => [{ id: 1, preparationMode: cake ? 'MADE_TO_ORDER' : 'READY_STOCK' }] as Product[]);
+  mock.method(Product, 'findAll', async () => [{ id: 1, name: 'Torta de celebración', preparationMode: cake ? 'MADE_TO_ORDER' : 'READY_STOCK' }] as Product[]);
   const price = mock.method(pricingService, 'quoteOrder', async () => ({
     items: [], subtotal: 18, deliveryFee: 44.16, grandTotal: 62.16, discountTotal: 0,
     walletAmount: 0, walletBalance: 0, taxRate: 0.18, taxableBase: 52.68, taxTotal: 9.48,
@@ -70,9 +98,12 @@ test('una franja sin capacidad sigue bloqueando la cotización definitiva', asyn
     startsAt: new Date(Date.now() + 72 * 3600000), orderCutoffAt: new Date(Date.now() + 48 * 3600000),
   }));
   mock.method(cakeProductionService, 'availability', async () => ({
-    available: false, stations: [{ station: 'BAKING', workDate: '2026-11-03', available: false }],
+    available: false, stations: [{ station: 'BAKING', workDate: '2026-11-03', available: false, productIds: [1] }],
   }));
-  await assert.rejects(checkoutService.quote({ ...input, deliverySlotId: 1 }), /No hay capacidad/);
+  await assert.rejects(checkoutService.quote({ ...input, deliverySlotId: 1 }), {
+    statusCode: 422,
+    message: 'No hay cupo de preparación para esa fecha. Productos afectados: «Torta de celebración».',
+  });
   assert.equal(price.mock.callCount(), 0);
 });
 
@@ -132,6 +163,18 @@ test('un producto inmediato sigue disponible mientras la sede está abierta', as
   assert.equal(result.isOpenNow, true);
 });
 
+test('un preparado con un plazo antiguo se cotiza según existencias sin anticipación de producción', async () => {
+  const { capacity } = prepare({ open: true, cake: false });
+  mock.method(CakeProductProfile, 'findAll', async () => [{ productId: 1, saleMode: 'STANDARD', minLeadHours: 72 }]);
+
+  const result = await checkoutService.quote({ ...input, serviceMode: 'ASAP' });
+
+  assert.equal(result.minimumLeadHours, 0);
+  assert.equal(result.requiresScheduledDelivery, false);
+  assert.equal(result.schedulePending, false);
+  assert.equal(capacity.mock.callCount(), 0);
+});
+
 test('la confirmación mantiene el bloqueo de preparación inmediata fuera de horario', async () => {
   const { createOrder } = prepare({ cake: false });
   mock.method(Order, 'findOne', async () => null);
@@ -144,6 +187,9 @@ test('reservar fuera de horario llega a la validación de producción y conserva
   mock.method(Order, 'findOne', async () => null);
   mock.method(DeliverySlot, 'findOne', async () => ({ startsAt: new Date(Date.now() + 96 * 3600000), orderCutoffAt: new Date(Date.now() + 48 * 3600000) }));
   mock.method(cakeProductionService, 'availability', async () => ({ available: false, stations: [] }));
-  await assert.rejects(checkoutService.place({ ...input, deliverySlotId: 1 }), /No hay capacidad/);
+  await assert.rejects(checkoutService.place({ ...input, deliverySlotId: 1 }), {
+    statusCode: 422,
+    message: 'No hay cupo de preparación para esa fecha.',
+  });
   assert.equal(createOrder.mock.callCount(), 0);
 });

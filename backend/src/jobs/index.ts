@@ -7,6 +7,7 @@ import { paymentNotifications } from '@modules/communications/paymentNotificatio
 import { PAYMENT_HOLD_MINUTES, PAYMENT_EXPIRED_REASON } from '@modules/communications/paymentFollowup.logic';
 import { plansService } from '@modules/plans/plans.service';
 import { subscriptionsService } from '@modules/subscriptions/subscriptions.service';
+import { platformBillingService } from '@modules/cakes/platformBilling.service';
 import { Op } from 'sequelize';
 import { AdminDraft, AuditLog, Branch, CakeProductionTask, KitchenTicket, MobilePaymentClaim, MobilePaymentEvent, Order, Payment, Subscription, sequelize } from '@database/models';
 import { SUBSCRIPTION_STATUS } from '@database/models/subscription.model';
@@ -86,6 +87,16 @@ const releaseScheduledKitchenOrdersJob = async (): Promise<void> => {
   }
 };
 
+/** Promueve pedidos antiguos de productos preparados que quedaron en cola. */
+const autoReadyQueuedStockOrdersJob = async (): Promise<void> => {
+  try {
+    const promoted = await operationsService.autoReadyQueuedStockOrders();
+    if (promoted > 0) logger.info(`Pedidos preparados actualizados a listos: ${promoted}`);
+  } catch (error) {
+    logger.error('Fallo la actualizacion automatica de pedidos preparados', error);
+  }
+};
+
 /** Avisa una vez por día sobre etapas próximas sin asignar, vencidas o bloqueadas. */
 const notifyCakeProductionJob = async (): Promise<void> => {
   try {
@@ -144,7 +155,9 @@ const expirePendingPaymentsJob = async (): Promise<void> => {
       const latestPayment = await Payment.findOne({
         where: { payableType: PAYABLE_TYPE.ORDER, payableId: order.id }, order: [['id', 'DESC']],
       });
-      if (latestPayment?.provider === PAYMENT_PROVIDER.MERCADOPAGO) {
+      if (latestPayment && [PAYMENT_PROVIDER.MERCADOPAGO, PAYMENT_PROVIDER.CULQI].includes(
+        latestPayment?.provider as typeof PAYMENT_PROVIDER.MERCADOPAGO | typeof PAYMENT_PROVIDER.CULQI,
+      )) {
         const declared = latestPayment.safeResponseJson?.expiresAt;
         const checkoutExpiry = typeof declared === 'number' && Number.isFinite(declared)
           ? declared * 1000
@@ -219,11 +232,14 @@ const expirePendingPaymentsJob = async (): Promise<void> => {
 };
 
 /** Recupera pagos confirmados aunque el webhook no haya llegado. */
-const reconcileMercadoPagoPaymentsJob = async (): Promise<void> => {
-  if (!env.MERCADOPAGO_ACCESS_TOKEN) return;
+const reconcileOnlinePaymentsJob = async (): Promise<void> => {
+  if (!env.MERCADOPAGO_ACCESS_TOKEN && !env.CULQI_SECRET_KEY) return;
   try {
     const pending = await Payment.findAll({
-      where: { provider: PAYMENT_PROVIDER.MERCADOPAGO, status: PAYMENT_STATUS.PENDING },
+      where: {
+        provider: [PAYMENT_PROVIDER.MERCADOPAGO, PAYMENT_PROVIDER.CULQI],
+        status: PAYMENT_STATUS.PENDING,
+      },
       limit: 100,
       order: [['createdAt', 'ASC']],
     });
@@ -231,11 +247,11 @@ const reconcileMercadoPagoPaymentsJob = async (): Promise<void> => {
       try {
         await paymentsService.reconcilePayment(payment);
       } catch (error) {
-        logger.error(`No se pudo conciliar el pago ${payment.id} de Mercado Pago`, error);
+        logger.error(`No se pudo conciliar el pago online ${payment.id}`, error);
       }
     }
   } catch (error) {
-    logger.error('Fallo la conciliacion de Mercado Pago', error);
+    logger.error('Fallo la conciliacion de pagos online', error);
   }
 };
 
@@ -475,8 +491,18 @@ const escalateUnacceptedKitchenTicketsJob = async (): Promise<void> => {
 
 /** Temporizadores activos, para poder detenerlos en un apagado ordenado. */
 const timers: NodeJS.Timeout[] = [];
+let platformBillingRunning = false;
+const processPlatformBilling = async () => {
+  if (platformBillingRunning) return;
+  platformBillingRunning = true;
+  try { await platformBillingService.run(); }
+  catch (error) { logger.error('Fallo el cierre o la conciliación mensual de plataforma', error); }
+  finally { platformBillingRunning = false; }
+};
 
 export const startJobs = (): void => {
+  void processPlatformBilling();
+  timers.push(setInterval(() => void processPlatformBilling(), 15 * MINUTE));
   const processActivity = async () => {
     try { await processActivityOutbox(); }
     catch (error) { logger.error('No se pudo procesar la actividad pendiente', error); }
@@ -488,12 +514,13 @@ export const startJobs = (): void => {
   void processPaymentReminders();
   void expirePlansJob(); // una pasada al arrancar
   void expirePendingPaymentsJob();
-  void reconcileMercadoPagoPaymentsJob();
+  void reconcileOnlinePaymentsJob();
   void reconcileSubscriptionsJob();
   void publishAdminDraftsJob();
   void publishStorefrontDraftsJob();
   void generateDeliverySlotsJob();
   void releaseScheduledKitchenOrdersJob();
+  void autoReadyQueuedStockOrdersJob();
   void notifyCakeProductionJob();
   void escalateUnacceptedKitchenTicketsJob();
   void expireExperienceProjectsJob();
@@ -502,12 +529,13 @@ export const startJobs = (): void => {
     setInterval(() => void processPaymentReminders(), MINUTE),
     setInterval(() => void expirePlansJob(), HOUR),
     setInterval(() => void expirePendingPaymentsJob(), MINUTE),
-    setInterval(() => void reconcileMercadoPagoPaymentsJob(), 2 * MINUTE),
+    setInterval(() => void reconcileOnlinePaymentsJob(), 2 * MINUTE),
     setInterval(() => void reconcileSubscriptionsJob(), 30 * MINUTE),
     setInterval(() => void publishAdminDraftsJob(), MINUTE),
     setInterval(() => void publishStorefrontDraftsJob(), MINUTE),
     setInterval(() => void generateDeliverySlotsJob(), 6 * HOUR),
     setInterval(() => void releaseScheduledKitchenOrdersJob(), 30_000),
+    setInterval(() => void autoReadyQueuedStockOrdersJob(), 30_000),
     setInterval(() => void notifyCakeProductionJob(), HOUR),
     setInterval(() => void escalateUnacceptedKitchenTicketsJob(), 30_000),
     setInterval(() => void expireExperienceProjectsJob(), HOUR),

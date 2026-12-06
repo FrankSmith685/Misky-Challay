@@ -83,3 +83,7 @@ export const crossesMidnight = (schedule: AdminSchedule): boolean =>
 
 export const isEmptySchedule = (schedule: AdminSchedule): boolean =>
   !schedule.isClosed && schedule.closesAt === schedule.opensAt;
+
+/** Representación segura de una sucursal abierta durante todo el día. */
+export const isAllDaySchedule = (schedule: Pick<AdminSchedule, 'opensAt' | 'closesAt' | 'isClosed'>): boolean =>
+  !schedule.isClosed && schedule.opensAt === '00:00' && schedule.closesAt === '23:59';

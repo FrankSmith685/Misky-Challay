@@ -188,8 +188,7 @@ export interface BuilderOption {
   imageUrl: string | null;
   imageAlt: string | null;
   imagePosition: string;
-  dietaryTags: string[];
-  allergens: string[];
+
   spiceLevel: number;
   priceDelta: number;
   chargeAlways: boolean;
@@ -510,7 +509,19 @@ export const commercialApi = {
 
   async updateBranch(
     branchId: number,
-    input: { prepMinutes?: number; isActive?: boolean; acceptsPickup?: boolean; expectedVersion?: number },
+    input: {
+      name?: string;
+      addressLine?: string;
+      districtId?: number | null;
+      latitude?: number | null;
+      longitude?: number | null;
+      phone?: string | null;
+      prepMinutes?: number;
+      isActive?: boolean;
+      acceptsPickup?: boolean;
+      acceptsDelivery?: boolean;
+      expectedVersion?: number;
+    },
   ): Promise<void> {
     await api.patch(`${BASE}/coverage/branches/${branchId}`, input);
   },
@@ -672,8 +683,7 @@ export const commercialApi = {
       imageUrl?: string | null;
       imageAlt?: string | null;
       imagePosition?: string;
-      dietaryTags?: string[];
-      allergens?: string[];
+
       spiceLevel?: number;
       sortOrder?: number;
       priceDelta: number;
@@ -696,8 +706,7 @@ export const commercialApi = {
       imageUrl?: string | null;
       imageAlt?: string | null;
       imagePosition?: string;
-      dietaryTags?: string[];
-      allergens?: string[];
+
       spiceLevel?: number;
       sortOrder?: number;
       priceDelta?: number;

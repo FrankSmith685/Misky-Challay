@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { AlertTriangle, CakeSlice, Check, LockKeyhole } from 'lucide-react';
+import { CakeSlice, Check, LockKeyhole } from 'lucide-react';
+import { ResponsiveImage } from '@components/common/ResponsiveImage';
 import { QuantityStepper } from '@components/ui/QuantityStepper';
 import { formatCurrency } from '@lib/format';
 import { cn } from '@lib/cn';
@@ -8,6 +9,8 @@ import type { BuilderGroup, BuilderOption } from '@features/builder/types';
 interface CakeOptionCardProps {
   group: BuilderGroup;
   option: BuilderOption;
+  sizeLabel?: string;
+  compact?: boolean;
   priceMultiplier?: number;
   quantity: number;
   used: number;
@@ -21,6 +24,8 @@ interface CakeOptionCardProps {
 export const CakeOptionCard = ({
   group,
   option,
+  sizeLabel,
+  compact = false,
   priceMultiplier = 1,
   quantity,
   used,
@@ -30,7 +35,7 @@ export const CakeOptionCard = ({
   onQuantityChange,
   onResolveConflict,
 }: CakeOptionCardProps) => {
-  const [imageFailed, setImageFailed] = useState(false);
+  const [failedImage, setFailedImage] = useState<string | null>(null);
   const selected = quantity > 0;
   const conflictOptionId = option.incompatibleWith.find((id) => selectedIds.includes(id));
   const conflict = !selected && conflictOptionId !== undefined;
@@ -63,13 +68,15 @@ export const CakeOptionCard = ({
         className="grid min-h-28 w-full grid-cols-[80px_minmax(0,1fr)] text-left sm:grid-cols-[88px_minmax(0,1fr)]"
       >
         <span className="relative block h-full min-h-28 overflow-hidden border-r border-line/60 bg-surface-muted">
-          {option.imageUrl && !imageFailed ? (
-            <img
+          {option.imageUrl && option.imageUrl !== failedImage ? (
+            <ResponsiveImage
               src={option.imageUrl}
               alt=""
+              sizes="88px"
+              variant="thumbnail"
               loading="lazy"
-              onError={() => setImageFailed(true)}
-              className="absolute inset-0 size-full object-cover"
+              onError={() => setFailedImage(option.imageUrl ?? null)}
+              className="absolute inset-0 size-full object-contain p-1"
               style={{ objectPosition: option.imagePosition || 'center' }}
             />
           ) : (
@@ -86,7 +93,7 @@ export const CakeOptionCard = ({
         <span className="flex min-w-0 flex-col p-3">
           <span className="text-sm font-semibold leading-5 text-ink">{option.name}</span>
           {option.description && (
-            <span className="mt-1 line-clamp-2 text-[11px] leading-4 text-ink-muted">
+            <span className="cake-option-card__description mt-1 line-clamp-2 text-label leading-4 text-ink-muted">
               {option.description}
             </span>
           )}
@@ -95,12 +102,11 @@ export const CakeOptionCard = ({
               {!option.isAvailable
                 ? 'No disponible'
                 : included
-                  ? 'Incluido'
+                  ? sizeLabel && !compact
+                    ? `Incluido en ${sizeLabel}`
+                    : 'Incluido'
                   : `+ ${formatCurrency(option.priceDelta * priceMultiplier)}`}
             </span>
-            {option.allergens.length > 0 && (
-              <AlertTriangle aria-label="Contiene alérgenos" className="size-3 text-amber-700" />
-            )}
           </span>
         </span>
       </button>

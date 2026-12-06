@@ -14,6 +14,7 @@ import { whatsappService } from '@integrations/whatsapp/whatsapp.service';
 import { whatsappRecipient } from '@shared/utils/whatsappPhone';
 import { logger } from '@config/logger';
 import { cakeVisualDesignSchema } from './cakeVisualDesign';
+import { allowsCakeManualQuote } from './cakeManualQuote';
 
 const publicRequest = (row: CakeDesignRequest) => {
   const value = { ...row.get({ plain: true }) } as Omit<CakeDesignRequest, 'referenceBytes' | 'briefJson'> & { referenceBytes?: Buffer | null; briefJson?: CakeDesignBrief };
@@ -77,7 +78,7 @@ export const cakeDesignService = {
     const requestKind = input.requestKind ?? 'ADVANCED';
     const themed = input.themeId ? await loadThemeForProduct(input.themeId, input.themeVersion, input.productId) : null;
     if (themed && requestKind !== 'FREEFORM') throw ApiError.badRequest('Solicita la adaptación del modelo con el formulario a medida');
-    if (!profile?.isActive || (requestKind === 'FREEFORM' ? profile.saleMode !== 'SEMI_CUSTOM' : profile.saleMode !== 'ADVANCED') || !product || product.status !== PRODUCT_STATUS.ACTIVE || !variant || !variant.isActive || variant.productId !== product.id) {
+    if (!profile?.isActive || (requestKind === 'FREEFORM' ? !allowsCakeManualQuote(product, profile) : profile.saleMode !== 'ADVANCED') || !product || product.status !== PRODUCT_STATUS.ACTIVE || !variant || !variant.isActive || variant.productId !== product.id) {
       throw ApiError.badRequest('La torta elegida no acepta esta solicitud');
     }
     const leadHours = Math.max(profile.minLeadHours, themed?.minLeadHours ?? 0);
@@ -184,8 +185,7 @@ export const cakeDesignService = {
       if (request.requestKind === 'FREEFORM' && !extraIds.length) throw ApiError.unprocessable('Registra todos los insumos y cantidades de la torta a medida antes de cotizar');
       const materials = extraIds.length ? await InventoryItem.findAll({ where: { id: extraIds, isActive: true }, transaction }) : [];
       if (new Set(extraIds).size !== extraIds.length || materials.length !== extraIds.length) throw ApiError.unprocessable('Los materiales deben ser insumos activos sin repeticiones');
-      if (request.requestKind === 'FREEFORM' && materials.some((item) => item.allergens === null)) throw ApiError.unprocessable('Clasifica los alergenos de todos los insumos antes de cotizar esta torta');
-      const allergenCodesJson = request.requestKind === 'FREEFORM' ? [...new Set(materials.flatMap((item) => item.allergens ?? []))].sort() : null;
+
       const scope = buildDesignQuoteScope({ modelName: request.themeSnapshotJson?.name, brief: normalizeBrief(request.briefJson), specification: input.specification, conditions: input.terms });
       if (scope.length > 4000) throw ApiError.unprocessable('La especificación es demasiado extensa; resume los detalles antes de cotizar');
       const latest = await CakeDesignQuote.findOne({ where: { requestId: request.id }, order: [['version', 'DESC']], transaction, lock: transaction.LOCK.UPDATE });
@@ -193,7 +193,7 @@ export const cakeDesignService = {
       const quote = await CakeDesignQuote.create({
         requestId: request.id, version: (latest?.version ?? 0) + 1, price: input.price,
         effortJson: input.effort, proposedAt: input.proposedAt, expiresAt: input.expiresAt,
-        terms: scope, createdBy: input.actorId, materialExtrasJson: input.materialExtras, allergenCodesJson,
+        terms: scope, createdBy: input.actorId, materialExtrasJson: input.materialExtras,
         estimatedLaborCost: input.estimatedLaborCost, estimatedPackagingCost: input.estimatedPackagingCost,
       }, { transaction });
       request.status = 'QUOTED';

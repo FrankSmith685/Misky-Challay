@@ -55,8 +55,8 @@ Supplier.init({
   paymentTermsDays: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false, defaultValue: 0 },
   notes: { type: DataTypes.TEXT, allowNull: true },
   isActive: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
-  createdAt: DataTypes.DATE,
-  updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false },
+  updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'Supplier', tableName: 'suppliers', indexes: [
   { name: 'uq_suppliers_code', unique: true, fields: ['code'] },
   { name: 'idx_suppliers_active_name', fields: ['is_active', 'name'] },
@@ -108,13 +108,13 @@ PurchaseOrder.init({
   // La asociación usa ON DELETE SET NULL, por eso esta columna debe aceptar NULL.
   createdBy: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true },
   receivedBy: { type: DataTypes.BIGINT.UNSIGNED, allowNull: true },
-  createdAt: DataTypes.DATE,
-  updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false },
+  updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'PurchaseOrder', tableName: 'purchase_orders', indexes: [
-  { name: 'uq_purchase_orders_number', unique: true, fields: ['order_number'] },
-  { name: 'idx_purchase_orders_branch_status', fields: ['branch_id', 'status', 'created_at'] },
-  { name: 'uq_purchase_orders_idempotency', unique: true, fields: ['idempotency_key'] },
-] });
+      { name: 'uq_purchase_orders_number', unique: true, fields: ['order_number'] },
+      { name: 'idx_purchase_orders_branch_status', fields: ['branch_id', 'status', 'created_at'] },
+      { name: 'uq_purchase_orders_idempotency', unique: true, fields: ['idempotency_key'] },
+    ] });
 
 export class PurchaseOrderItem extends Model<InferAttributes<PurchaseOrderItem>, InferCreationAttributes<PurchaseOrderItem>> {
   declare id: CreationOptional<number>;
@@ -140,8 +140,8 @@ PurchaseOrderItem.init({
   lotCode: { type: DataTypes.STRING(80), allowNull: true },
   expiresAt: { type: DataTypes.DATEONLY, allowNull: true },
   notes: { type: DataTypes.STRING(255), allowNull: true },
-  createdAt: DataTypes.DATE,
-  updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false },
+  updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'PurchaseOrderItem', tableName: 'purchase_order_items', indexes: [
   { name: 'idx_purchase_order_items_order', fields: ['purchase_order_id'] },
   { name: 'idx_purchase_order_items_item', fields: ['inventory_item_id'] },
@@ -183,11 +183,11 @@ InventoryLot.init({
   quantityAvailable: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
   unitCost: { type: DataTypes.DECIMAL(12, 4), allowNull: false },
   status: { type: DataTypes.ENUM(...Object.values(INVENTORY_LOT_STATUS)), allowNull: false, defaultValue: INVENTORY_LOT_STATUS.ACTIVE },
-  createdAt: DataTypes.DATE,
-  updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false },
+  updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, { sequelize, modelName: 'InventoryLot', tableName: 'inventory_lots', indexes: [
-  { name: 'idx_inventory_lots_fifo', fields: ['branch_id', 'inventory_item_id', 'status', 'received_at'] },
-  { name: 'idx_inventory_lots_expiry', fields: ['branch_id', 'expires_at', 'status'] },
-  { name: 'uq_inventory_lots_code', unique: true, fields: ['branch_id', 'inventory_item_id', 'lot_code'] },
-] });
+      { name: 'idx_inventory_lots_fifo', fields: ['branch_id', 'inventory_item_id', 'status', 'received_at'] },
+      { name: 'idx_inventory_lots_expiry', fields: ['branch_id', 'expires_at', 'status'] },
+      { name: 'uq_inventory_lots_code', unique: true, fields: ['branch_id', 'inventory_item_id', 'lot_code'] },
+    ] });
 

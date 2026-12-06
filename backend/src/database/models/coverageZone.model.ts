@@ -69,7 +69,8 @@ CoverageZone.init(
     createdAt: DataTypes.DATE,
     updatedAt: DataTypes.DATE,
   },
-  { sequelize, modelName: 'CoverageZone', tableName: 'coverage_zones' },
+  { sequelize, modelName: 'CoverageZone', tableName: 'coverage_zones',
+    indexes: [{ name: 'idx_coverage_zones_publication', fields: ['is_active', 'effective_from', 'archived_at'] }] },
 );
 
 export default CoverageZone;

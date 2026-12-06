@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
-import { AlertCircle, CheckCircle2, MapPin, Store } from 'lucide-react';
+import { AlertCircle, CheckCircle2, MapPin, Navigation, Store } from 'lucide-react';
 import { Button } from '@components/ui/Button';
 import { Input } from '@components/ui/Input';
 import { formatCurrency } from '@lib/format';
-import type { DeliveryType, SelectedAddress, SelectedPickupBranch } from '@context/AppStateContext';
+import type { DeliveryType, LocationModalIntent, SelectedAddress, SelectedPickupBranch } from '@context/AppStateContext';
 import { AddressAutocomplete } from '@features/geo/components/AddressAutocomplete';
 import { geoApi } from '@features/geo/services/geo.service';
 import { DELIVERY_REFERENCE_MAX_LENGTH, getDeliveryReferenceError } from '@features/geo/utils/deliveryAddress';
@@ -27,7 +27,7 @@ interface Props {
   onCoverageInvalid?: () => void;
   onChangePickup: () => void;
   onChangeAddress: () => void;
-  onOpenMap: () => void;
+  onOpenMap: (intent?: LocationModalIntent) => void;
 }
 
 export const CheckoutDestinationPicker = ({
@@ -210,6 +210,25 @@ export const CheckoutDestinationPicker = ({
         </div>
       ) : (
         <>
+          <div className="rounded-card border border-brand-200 bg-brand-50/70 p-4">
+            <div className="flex items-start gap-3">
+              <span className="grid size-9 shrink-0 place-items-center rounded-card bg-brand-700 text-white">
+                <Navigation className="size-4" />
+              </span>
+              <div>
+                <p className="text-sm font-extrabold text-ink">¿Quieres encontrar tu zona más rápido?</p>
+                <p className="mt-1 text-xs leading-5 text-ink-muted">
+                  Usaremos tu ubicación solo para encontrar tu zona. Podrás ajustar el pin antes de continuar.
+                </p>
+              </div>
+            </div>
+            <Button type="button" className="mt-3 w-full" leftIcon={<Navigation className="size-4" />} onClick={() => onOpenMap('current')}>
+              Usar mi ubicación actual
+            </Button>
+            <Button type="button" variant="outline" className="mt-2 w-full" onClick={() => onOpenMap('manual')}>
+              Elegir zona manualmente
+            </Button>
+          </div>
           <p className="text-sm font-semibold text-ink">Escribe tu dirección y selecciona una coincidencia.</p>
           <AddressAutocomplete
             value={query}
@@ -237,7 +256,7 @@ export const CheckoutDestinationPicker = ({
               Reintentar cálculo
             </Button>
           )}
-          <Button type="button" size="sm" variant="ghost" className="w-fit" leftIcon={<MapPin className="size-4" />} onClick={onOpenMap}>
+          <Button type="button" size="sm" variant="ghost" className="w-fit" leftIcon={<MapPin className="size-4" />} onClick={() => onOpenMap('manual')}>
             Ajustar ubicación en el mapa
           </Button>
         </>

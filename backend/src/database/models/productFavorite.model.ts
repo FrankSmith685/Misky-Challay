@@ -14,8 +14,8 @@ ProductFavorite.init({
   id: { type: DataTypes.BIGINT.UNSIGNED, autoIncrement: true, primaryKey: true },
   userId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false },
   productId: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false },
-  createdAt: DataTypes.DATE,
-  updatedAt: DataTypes.DATE,
+  createdAt: { type: DataTypes.DATE, allowNull: false },
+  updatedAt: { type: DataTypes.DATE, allowNull: false },
 }, {
   sequelize,
   modelName: 'ProductFavorite',

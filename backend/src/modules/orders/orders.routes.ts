@@ -21,7 +21,9 @@ const router = Router();
 
 router.get('/', authenticate, validate(listOrdersSchema), ordersController.list);
 router.get('/:orderNumber', optionalAuth, validate(orderNumberSchema), ordersController.detail);
-router.post('/:orderNumber/whatsapp/stop', authenticate, validate(orderNumberSchema), ordersController.stopWhatsapp);
+router.delete('/history', authenticate, ordersController.removeHistory);
+router.delete('/:orderNumber', authenticate, validate(orderNumberSchema), ordersController.remove);
+router.post('/:orderNumber/whatsapp/stop', optionalAuth, validate(orderNumberSchema), ordersController.stopWhatsapp);
 
 /*
  * Reintento del cobro. Exige sesion y solo lo puede pedir el dueno del pedido: el
@@ -33,23 +35,23 @@ router.post('/:orderNumber/whatsapp/stop', authenticate, validate(orderNumberSch
  */
 router.post(
   '/:orderNumber/payment/retry',
-  authenticate,
+  optionalAuth,
   validate(retryPaymentSchema),
   ordersController.retryPayment,
 );
 
-router.post('/:orderNumber/payment/reconcile', authenticate, validate(orderNumberSchema), ordersController.reconcilePayment);
+router.post('/:orderNumber/payment/reconcile', optionalAuth, validate(orderNumberSchema), ordersController.reconcilePayment);
 
 router.post(
   '/:orderNumber/payment/balance',
-  authenticate,
+  optionalAuth,
   validate(balancePaymentSchema),
   ordersController.balancePayment,
 );
 
 router.post(
   '/:orderNumber/cancel',
-  authenticate,
+  optionalAuth,
   validate(cancelOrderSchema),
   ordersController.cancel,
 );
