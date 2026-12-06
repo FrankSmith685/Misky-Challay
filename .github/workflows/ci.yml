@@ -37,13 +37,6 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Tests del backend
-        env:
-          NODE_ENV: test
-          JWT_ACCESS_SECRET: ci-only-placeholder-access
-          JWT_REFRESH_SECRET: ci-only-placeholder-refresh
-        run: npm test --workspace backend
-
       # Compila de verdad: detecta lo que el typecheck no ve (alias sin resolver,
       # imports que solo existen en desarrollo, fallos de la build de Vite).
       - name: Build
@@ -95,3 +88,6 @@ jobs:
 
       - name: Comprobar que no hay deriva entre migraciones y modelos
         run: npm run db:check-drift --workspace backend
+
+      - name: Tests del backend
+        run: npm test --workspace backend
