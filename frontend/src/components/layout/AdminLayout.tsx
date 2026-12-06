@@ -24,7 +24,7 @@ import { cn } from '@lib/cn';
 import { AppLogo } from '@components/common/AppLogo';
 import { Breadcrumbs } from '@components/ui/Breadcrumbs';
 import { RouteEffects } from './RouteEffects';
-import { AdminOrderNotifications } from '@features/admin/components/AdminOrderNotifications';
+import { NotificationBell } from './NotificationBell';
 
 /**
  * MENU DEL PANEL
@@ -118,6 +118,7 @@ export const AdminLayout = () => {
   const roleText = isSuperAdmin ? 'Superadmin' : (user?.roles.length ? rolesLabel(user.roles) : 'Sin rol');
   const scopeText = isSuperAdmin || branchIds.length === 0 ? 'Alcance global' : `Sucursal #${branchIds.join(', #')}`;
   const activeLink = accessibleLinks.find((link) => location.pathname.startsWith(link.to));
+  const activePageLabel = activeLink?.label;
   const initials = [user?.firstName, user?.lastName].filter(Boolean).map((part) => part?.[0]).join('').slice(0, 2).toUpperCase() || 'VB';
 
   const toggleSidebar = () => {
@@ -150,7 +151,7 @@ export const AdminLayout = () => {
       {compact ? (
         <Tooltip title={`${fullName} · ${roleText} · ${scopeText}`} placement="right">
           <div className="my-5 flex justify-center">
-            <Avatar src={user?.avatarUrl ?? undefined} alt={[user?.firstName, user?.lastName].filter(Boolean).join(' ') || 'Usuario'} sx={{ width: 40, height: 40, bgcolor: 'primary.light', color: 'primary.dark', fontSize: 12, fontWeight: 800, border: '2px solid white', boxShadow: 2 }}>
+            <Avatar src={user?.avatarUrl ?? undefined} alt={[user?.firstName, user?.lastName].filter(Boolean).join(' ') || 'Usuario'} sx={{ width: 40, height: 40, bgcolor: 'primary.light', color: 'primary.dark', fontSize: 'var(--type-body-xs)', fontWeight: 800, border: '2px solid white', boxShadow: 2 }}>
               {initials}
             </Avatar>
           </div>
@@ -164,13 +165,13 @@ export const AdminLayout = () => {
           <p className="mt-0.5 text-xs text-ink-muted">
             <span className="font-semibold text-brand-700">{roleText}</span>
           </p>
-          <p className="mt-1 flex items-center gap-1 text-[11px] text-ink-muted">
+          <p className="mt-1 flex items-center gap-1 text-label text-ink-muted">
             <Store className="size-3" /> {scopeText}
           </p>
         </div>
       )}
 
-      <nav className={cn('admin-scrollbar min-w-0 min-h-0 flex-1 overflow-x-hidden overflow-y-auto', compact ? 'px-1' : 'pr-1')} aria-label="Navegación administrativa">
+      <nav className={cn('admin-scrollbar min-w-0 min-h-0 flex-1 overscroll-contain overflow-x-hidden overflow-y-auto', compact ? 'px-1' : 'pr-1')} aria-label="Navegación administrativa">
         {visibleGroups(links).map(({ id, label: sectionLabel, entries }, visibleIndex) => {
           return (
             /* El separador se cuenta sobre los bloques VISIBLES: al cocinero, que
@@ -178,7 +179,7 @@ export const AdminLayout = () => {
              * encima de la primera entrada del menu. */
             <div key={id} className={cn(visibleIndex > 0 && (compact ? 'mt-3 border-t border-line pt-3' : 'mt-5'))}>
               {!compact && sectionLabel && (
-                <p className="mb-1.5 px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-ink-muted/65">
+                <p className="mb-1.5 px-3 text-label-xs font-bold uppercase tracking-[0.16em] text-ink-muted/65">
                   {sectionLabel}
                 </p>
               )}
@@ -262,29 +263,26 @@ export const AdminLayout = () => {
     </div>
   );
 
+  const catalogParams = new URLSearchParams(location.search);
+  const catalogWorkspace = location.pathname === ROUTES.adminCatalog && (catalogParams.get('nuevo') === '1' || Number(catalogParams.get('producto')) > 0);
+  const workspaceLabel = catalogParams.get('nuevo') === '1' ? 'Nuevo producto' : 'Ficha del producto';
   return (
-    <div className="admin-shell flex min-h-screen bg-surface-muted">
+    <div className="admin-shell flex min-h-screen bg-surface-muted [--admin-content-gutter:1rem] [--admin-header-height:4rem] sm:[--admin-content-gutter:1.5rem] min-[900px]:[--admin-header-height:76px] lg:[--admin-content-gutter:2rem]">
       <RouteEffects />
       <a href="#admin-content" className="skip-link">Saltar al contenido</a>
       {/* Barra lateral: desde 900 px (tablet horizontal), en iconos hasta 1024. */}
       <aside
         className={cn(
-          'sticky top-0 hidden h-screen shrink-0 overflow-x-hidden border-r border-line/80 bg-surface transition-[width,padding] duration-300 min-[900px]:block',
+          'fixed inset-y-0 left-0 z-40 hidden h-screen overflow-x-hidden border-r border-line/80 bg-surface transition-[width,padding] duration-300 min-[900px]:block',
           sidebarCompact ? 'w-[88px] px-3 py-5' : 'w-[280px] p-5',
         )}
       >
         <SidebarContent compact={sidebarCompact} />
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/*
-          Barra superior por debajo de 900 px: abre el drawer y, sobre todo, dice
-          DONDE esta y SOBRE QUE opera. Antes ponia "Panel" fijo y una campana con
-          punto permanente que no llevaba a ningun sitio, asi que un despachador
-          con varias sucursales pasaba el turno entero sin saber en cual estaba.
-          La campana abre ahora la bandeja operativa de pedidos y solo aparece a
-          quien tiene `order.read`.
-        */}
+      <div className={cn('flex min-w-0 flex-1 flex-col min-[900px]:transition-[margin] min-[900px]:duration-300', sidebarCompact ? 'min-[900px]:ml-[88px]' : 'min-[900px]:ml-[280px]')}>
+        {/* La barra superior movil identifica siempre la pantalla y la sucursal
+            activa, sin añadir accesos secundarios que distraigan del trabajo. */}
         <div className="sticky top-0 z-30 flex min-h-16 items-center gap-2 border-b border-line bg-surface/95 px-3 py-2 backdrop-blur min-[900px]:hidden">
           <MuiButton
             onClick={() => setDrawerOpen(true)}
@@ -296,26 +294,27 @@ export const AdminLayout = () => {
             Menú
           </MuiButton>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-bold leading-tight text-ink">{activeLink?.label ?? 'Panel'}</p>
-            <p className="mt-0.5 flex items-center gap-1 text-[11px] leading-tight text-ink-muted">
+            <p className="truncate text-sm font-bold leading-tight text-ink">{catalogWorkspace ? workspaceLabel : activePageLabel ?? 'Panel'}</p>
+            <p className="mt-0.5 flex items-center gap-1 text-label leading-tight text-ink-muted">
               <Store className="size-3 shrink-0" />
               <span className="truncate">{scopeText}</span>
             </p>
           </div>
-          {!sidebarVisible && user && <AdminOrderNotifications userId={user.id} />}
-          <Tooltip title={`${fullName} · ${roleText}`}>
-            <Avatar src={user?.avatarUrl ?? undefined} alt={[user?.firstName, user?.lastName].filter(Boolean).join(' ') || 'Usuario'} sx={{ width: 34, height: 34, flexShrink: 0, bgcolor: 'primary.light', color: 'primary.dark', fontSize: 12, fontWeight: 800 }}>{initials}</Avatar>
+          <NotificationBell audience="STAFF" />
+            <Tooltip title={`${fullName} · ${roleText}`}>
+            <Avatar src={user?.avatarUrl ?? undefined} alt={[user?.firstName, user?.lastName].filter(Boolean).join(' ') || 'Usuario'} sx={{ width: 34, height: 34, flexShrink: 0, bgcolor: 'primary.light', color: 'primary.dark', fontSize: 'var(--type-body-xs)', fontWeight: 800 }}>{initials}</Avatar>
           </Tooltip>
         </div>
 
-        <header className="hidden h-[76px] border-b border-line/80 bg-surface/90 backdrop-blur min-[900px]:flex">
-          <div className="mx-auto flex h-full w-full max-w-8xl items-center justify-between gap-3 px-5 lg:px-8">
+        <header className="sticky top-0 z-30 hidden h-[76px] border-b border-line/80 bg-surface/95 backdrop-blur min-[900px]:flex">
+          <div data-admin-header-content className="mx-auto flex h-full w-full max-w-8xl items-center justify-between gap-3 px-[var(--admin-content-gutter)]">
           <div className="min-w-0">
             <Breadcrumbs
               className="text-xs"
               items={[
                 { label: 'Panel de administración', to: ROUTES.admin },
-                { label: activeLink?.label ?? 'Inicio' },
+                { label: activePageLabel ?? 'Inicio', ...(catalogWorkspace ? { to: ROUTES.adminCatalog } : {}) },
+                ...(catalogWorkspace ? [{ label: workspaceLabel }] : []),
               ]}
             />
             <p className="mt-0.5 flex items-center gap-1.5 text-sm font-semibold text-ink">
@@ -324,17 +323,17 @@ export const AdminLayout = () => {
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <MuiButton component={Link} to={ROUTES.home} variant="outlined" size="small" endIcon={<ExternalLink className="size-3.5" />} sx={{ mr: 1.5 }}>Ver web</MuiButton>
-            {sidebarVisible && user && <AdminOrderNotifications userId={user.id} />}
+            <MuiButton component={Link} to={ROUTES.home} variant="outlined" size="small" endIcon={<ExternalLink className="size-3.5" />} sx={{ mr: 1 }}>Ver web</MuiButton>
+            <NotificationBell audience="STAFF" />
             <Tooltip title={`${fullName} · ${roleText}`}>
-              <Avatar src={user?.avatarUrl ?? undefined} alt={[user?.firstName, user?.lastName].filter(Boolean).join(' ') || 'Usuario'} sx={{ ml: .5, width: 36, height: 36, bgcolor: 'primary.light', color: 'primary.dark', fontSize: 12, fontWeight: 800 }}>{initials}</Avatar>
+              <Avatar src={user?.avatarUrl ?? undefined} alt={[user?.firstName, user?.lastName].filter(Boolean).join(' ') || 'Usuario'} sx={{ ml: .5, width: 36, height: 36, bgcolor: 'primary.light', color: 'primary.dark', fontSize: 'var(--type-body-xs)', fontWeight: 800 }}>{initials}</Avatar>
             </Tooltip>
           </div>
           </div>
         </header>
 
-        <main id="admin-content" tabIndex={-1} className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
-          <div className="mx-auto w-full max-w-8xl animate-fade-in"><Outlet /></div>
+        <main id="admin-content" tabIndex={-1} className="min-w-0 flex-1 p-[var(--admin-content-gutter)]">
+          <div className="mx-auto w-full max-w-[calc(var(--container-8xl)-2*var(--admin-content-gutter))] animate-fade-in"><Outlet /></div>
         </main>
       </div>
 

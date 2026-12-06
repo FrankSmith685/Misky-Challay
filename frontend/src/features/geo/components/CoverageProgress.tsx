@@ -2,44 +2,54 @@ import { Check } from 'lucide-react';
 
 interface CoverageProgressProps {
   steps: Array<{ label: string; ready: boolean }>;
+  activeStep?: number;
+  onStepClick?: (step: number) => void;
 }
 
 /** Progreso compacto reutilizable para el verificador de dirección. */
-export const CoverageProgress = ({ steps }: CoverageProgressProps) => {
-  const completed = steps.filter((step) => step.ready).length;
-  const percentage = Math.round((completed / steps.length) * 100);
-
+export const CoverageProgress = ({ steps, activeStep = 1, onStepClick }: CoverageProgressProps) => {
   return (
-    <div className="overflow-hidden rounded-card border border-brand-100 bg-white shadow-e2">
-      <div className="flex items-center justify-between gap-3 px-4 pt-3.5 sm:px-5">
-        <p className="text-xs font-extrabold text-ink">Tu progreso</p>
-        <p className="text-xs font-bold text-brand-700">
-          {completed}/{steps.length} listo
-        </p>
-      </div>
-      <div className="mx-4 mt-2 h-1.5 overflow-hidden rounded-pill bg-neutral-100 sm:mx-5">
-        <div
-          className="h-full rounded-pill bg-gradient-to-r from-brand-600 to-brand-400 transition-[width] duration-500"
-          style={{ width: `${percentage}%` }}
-        />
-      </div>
-      <div className="grid grid-cols-3 gap-1 p-2.5 sm:gap-2 sm:p-3">
+    <div className="coverage-progress min-w-0">
+      <ol className="coverage-progress__desktop flex flex-wrap items-center gap-x-5 gap-y-2" aria-label="Pasos de ubicación">
         {steps.map((step, index) => (
-          <div
+          <li
             key={step.label}
-            className={`flex min-w-0 items-center gap-2 rounded-pill px-2 py-2 text-[11px] font-bold transition-colors sm:px-3 sm:text-xs ${
-              step.ready ? 'bg-brand-50 text-brand-800' : 'text-ink-muted'
-            }`}
+            className={`flex items-center gap-2 text-sm font-semibold ${step.ready ? 'text-brand-800' : 'text-ink-muted'}`}
           >
             <span
-              className={`grid size-6 shrink-0 place-items-center rounded-pill ${
-                step.ready ? 'bg-brand-700 text-white' : 'bg-neutral-100 text-ink-muted'
+              className={`grid size-7 shrink-0 place-items-center rounded-pill text-xs font-bold ${
+                step.ready ? 'bg-brand-100 text-brand-800' : 'border border-line bg-white'
               }`}
+              aria-hidden="true"
             >
               {step.ready ? <Check className="size-3.5" /> : index + 1}
             </span>
-            <span className="truncate">{step.label}</span>
-          </div>
+            {step.label}
+            {step.ready && <span className="sr-only">completado</span>}
+          </li>
+        ))}
+      </ol>
+      <div className="coverage-progress__mobile" aria-label="Pasos de ubicación">
+        {steps.map((step, index) => (
+          <span
+            key={step.label}
+            className={index + 1 === activeStep ? 'is-active' : step.ready && index + 1 < activeStep ? 'is-complete' : ''}
+            aria-current={index + 1 === activeStep ? 'step' : undefined}
+            role={onStepClick && index + 1 < activeStep ? 'button' : undefined}
+            tabIndex={onStepClick && index + 1 < activeStep ? 0 : undefined}
+            onClick={onStepClick && index + 1 < activeStep ? () => onStepClick(index + 1) : undefined}
+            onKeyDown={onStepClick && index + 1 < activeStep ? (event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                onStepClick(index + 1);
+              }
+            } : undefined}
+          >
+            <span className="coverage-progress__mobile-number">
+              {step.ready && index + 1 < activeStep ? <Check className="size-3" /> : index + 1}
+            </span>
+            <strong>{index === 2 ? 'Mapa' : step.label}</strong>
+          </span>
         ))}
       </div>
     </div>

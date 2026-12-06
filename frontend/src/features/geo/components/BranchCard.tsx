@@ -1,4 +1,5 @@
-import { Bike, Clock3, MapPin, Phone, ShoppingBag, Store } from 'lucide-react';
+import { Phone, Store } from 'lucide-react';
+import { Button } from '@components/ui/Button';
 import { Card } from '@components/ui/Card';
 import type { Branch } from '../types';
 
@@ -6,61 +7,36 @@ interface BranchCardProps {
   branch: Branch;
 }
 
-/** Tarjeta pública de local con servicios y tiempo de preparación. */
-export const BranchCard = ({ branch }: BranchCardProps) => (
-  <Card className="group h-full overflow-hidden rounded-card p-0 hover:-translate-y-0.5 hover:border-brand-200 hover:shadow-e3">
-    <div className="h-1 bg-gradient-to-r from-brand-500 via-brand-300 to-accent-400" />
-    <div className="p-5 sm:p-6">
-      <div className="flex items-start gap-3">
-        <span className="grid size-11 shrink-0 place-items-center rounded-card bg-brand-50 text-brand-700 ring-1 ring-brand-100 transition-colors group-hover:bg-brand-700 group-hover:text-white">
-          <Store className="size-5" />
+export const BranchCard = ({ branch }: BranchCardProps) => {
+  const services = [branch.acceptsDelivery && 'Delivery', branch.acceptsPickup && 'Recojo'].filter(Boolean).join(' · ');
+
+  return (
+    <Card shadow="none" className="flex h-full flex-wrap items-center justify-between gap-x-5 gap-y-3 p-4 sm:p-5">
+      <div className="flex min-w-0 items-start gap-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-card bg-brand-50 text-brand-700">
+          <Store className="size-5" aria-hidden="true" />
         </span>
         <div className="min-w-0">
-          <h3 className="text-base font-black text-ink">{branch.name}</h3>
-          <p className="mt-1 flex items-start gap-1.5 text-xs leading-5 text-ink-muted">
-            <MapPin className="mt-0.5 size-3.5 shrink-0 text-brand-600" />
-            {branch.addressLine}
+          <h3 className="text-base font-extrabold text-ink">{branch.name}</h3>
+          <p className="mt-0.5 text-sm leading-5 text-ink-muted">{branch.addressLine}</p>
+          <p className="mt-1.5 text-xs leading-5 text-ink-muted">
+            {services && <><span className="font-semibold text-ink">{services}</span> · </>}
+            Preparación aprox. {branch.prepMinutes} min
           </p>
         </div>
       </div>
-
-      <div className="mt-5 grid grid-cols-2 gap-2">
-        <div className="rounded-card bg-surface-muted p-3">
-          <p className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wide text-ink-muted">
-            <Clock3 className="size-3.5 text-brand-700" />
-            Preparación
-          </p>
-          <p className="mt-1 text-sm font-black text-ink">~{branch.prepMinutes} min</p>
-        </div>
-        <div className="rounded-card bg-surface-muted p-3">
-          <p className="text-[10px] font-extrabold uppercase tracking-wide text-ink-muted">
-            Modalidades
-          </p>
-          <div className="mt-1 flex items-center gap-2 text-ink">
-            {branch.acceptsDelivery && <Bike className="size-4" aria-label="Delivery" />}
-            {branch.acceptsPickup && <ShoppingBag className="size-4" aria-label="Recojo" />}
-            <span className="text-xs font-bold">
-              {branch.acceptsDelivery && branch.acceptsPickup
-                ? 'Delivery y recojo'
-                : branch.acceptsPickup
-                  ? 'Recojo'
-                  : 'Delivery'}
-            </span>
-          </div>
-        </div>
-      </div>
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4 text-xs">
-        <span className="text-ink-muted">Horario disponible al programar tu pedido</span>
-        {branch.phone && (
-          <a
-            href={`tel:${branch.phone.replace(/[^\d+]/g, '')}`}
-            className="inline-flex items-center gap-1.5 font-bold text-brand-700 hover:text-brand-900"
-          >
-            <Phone className="size-3.5" aria-hidden="true" />
-            Llamar al local
-          </a>
-        )}
-      </div>
-    </div>
-  </Card>
-);
+      {branch.phone && (
+        <Button
+          component="a"
+          href={`tel:${branch.phone.replace(/[^\d+]/g, '')}`}
+          variant="outline"
+          className="w-full sm:w-auto"
+          leftIcon={<Phone className="size-4" aria-hidden="true" />}
+          aria-label={`Llamar a ${branch.name}`}
+        >
+          Llamar al local
+        </Button>
+      )}
+    </Card>
+  );
+};

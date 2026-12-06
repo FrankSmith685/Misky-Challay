@@ -89,6 +89,11 @@ export interface DeliverySlot {
   orderCutoffAt: string;
 }
 
+export interface DeliverySlotsMeta {
+  slots: DeliverySlot[];
+  reason?: { code: 'NO_CAR_FLEET' | 'NO_SLOTS'; message: string };
+}
+
 export interface AddressSuggestion {
   id: string;
   label: string;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -9,6 +9,7 @@ import {
   Store,
 } from 'lucide-react';
 import axios from 'axios';
+import useMediaQuery from '@mui/material/useMediaQuery';
 import toast from '@components/mui/MuiToast';
 import { Button } from '@components/ui/Button';
 import { FormSection } from '@components/ui/FormSection';
@@ -25,6 +26,7 @@ import { AddressAutocomplete } from './AddressAutocomplete';
 import { AddressMapPicker, type MapPosition } from './AddressMapPicker';
 import { CoverageProgress } from './CoverageProgress';
 import { CoverageResultCard } from './CoverageResultCard';
+import './coverage-checker.css';
 import {
   PeruLocationSelector,
   type PeruLocationSelection,
@@ -36,14 +38,18 @@ interface CoverageCheckerProps {
   onConfirmed?: () => void;
   /** Acción posterior para llevar al cliente al siguiente paso de compra. */
   onContinue?: () => void;
+  /** Solicita la ubicación al abrirse desde el CTA de checkout. */
+  autoLocateOnOpen?: boolean;
 }
+
+type MobileCoverageStep = 1 | 2 | 3;
 
 /**
  * Verificador guiado de cobertura. El backend sigue siendo la fuente de verdad;
  * este componente organiza la captura, representa el resultado y guarda el
  * contexto de compra confirmado.
  */
-export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProps) => {
+export const CoverageChecker = ({ onConfirmed, onContinue, autoLocateOnOpen = false }: CoverageCheckerProps) => {
   const {
     cityId,
     deliveryType,
@@ -54,6 +60,7 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
     selectPickup,
   } = useAppState();
   const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
+  const isMobileViewport = useMediaQuery('(max-width: 767px)', { noSsr: true });
 
   const [operationalDistricts, setOperationalDistricts] = useState<District[]>([]);
   const [location, setLocation] = useState<PeruLocationValue>({
@@ -76,8 +83,13 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
   const [isChecking, setIsChecking] = useState(false);
   const [isConfirming, setIsConfirming] = useState(false);
   const [isResolvingPin, setIsResolvingPin] = useState(false);
+  const [isLocating, setIsLocating] = useState(false);
   const [locationError, setLocationError] = useState('');
+  const [locationActionError, setLocationActionError] = useState('');
   const [checkError, setCheckError] = useState('');
+  const [mobileStep, setMobileStep] = useState<MobileCoverageStep>(1);
+  const [showZoneFields, setShowZoneFields] = useState(false);
+  const zoneFieldsId = useId();
 
   const formRef = useRef<HTMLDivElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
@@ -105,6 +117,11 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
     { label: 'Punto exacto', ready: isAddressSynchronized },
   ];
   const isReady = progressSteps.every((step) => step.ready) && !isResolvingPin;
+  const mobileStepReady = mobileStep === 1
+    ? Boolean(location.districtCode)
+    : mobileStep === 2
+      ? line1.trim().length >= 5 && houseNumberIsValid && referenceIsValid
+      : isReady;
 
   const operationalDistrict = operationalDistricts.find(
     (item) => item.ubigeoCode === location.districtCode,
@@ -130,13 +147,18 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
   const addressLabel = [deliveryLine1, activeDistrictName, activeProvinceName]
     .filter(Boolean)
     .join(', ');
+  const zoneSummary = activeDistrictName && activeProvinceName && activeDepartmentName
+    ? [...new Set([activeDistrictName, activeProvinceName, activeDepartmentName])].join(' · ')
+    : location.departmentCode === '15' && location.provinceCode === '1501' && location.districtCode === '150101'
+      ? 'Lima'
+      : 'Selecciona tu zona';
 
   const nextRequirement = (() => {
     if (!location.districtCode) return 'Selecciona departamento, provincia y distrito de entrega.';
     if (line1.trim().length < 5) return 'Ahora escribe y selecciona la dirección.';
     if (!houseNumberIsValid) return 'Escribe un número de puerta válido, por ejemplo 123 o 123A.';
     if (!referenceIsValid) return 'El departamento/piso y la referencia juntos admiten hasta 200 caracteres.';
-    if (!position) return 'Marca la entrada exacta en el mapa.';
+    if (!position) return 'Toca el mapa para marcar la entrada exacta.';
     if (isResolvingPin) return 'Estamos sincronizando la dirección con el pin.';
     if (!isAddressSynchronized) return 'Ajusta el pin para confirmar la zona administrativa correcta.';
     return 'Todo listo para comprobar si llegamos a tu dirección.';
@@ -156,6 +178,8 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
   const selectLocation = (next: PeruLocationValue) => {
     setLocation(next);
     resetAddressFields();
+    setMobileStep(1);
+    setShowZoneFields(true);
   };
 
   const applyResolvedAddress = (address: AddressSuggestion) => {
@@ -189,6 +213,48 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
     }
   };
 
+  const requestCurrentLocation = () => {
+    if (!navigator.geolocation) {
+      setLocationActionError('Tu navegador no permite obtener la ubicación. Puedes continuar escribiendo la dirección o marcarla en el mapa.');
+      return;
+    }
+
+    setIsLocating(true);
+    setLocationActionError('');
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        void geoApi.reverseAddress({ latitude: coords.latitude, longitude: coords.longitude })
+          .then((resolved) => {
+            if (!resolved || !resolved.ubigeoCode) {
+              setLocationActionError('No pudimos identificar tu zona desde las coordenadas. Elige la zona manualmente para continuar.');
+              setPosition({ latitude: coords.latitude, longitude: coords.longitude });
+              setMobileStep(1);
+              return;
+            }
+            applyResolvedAddress(resolved);
+            setShowZoneFields(false);
+            setMobileStep(3);
+          })
+          .catch(() => {
+            setLocationActionError('No pudimos convertir tu ubicación en una dirección. Puedes continuar con la búsqueda manual.');
+          })
+          .finally(() => setIsLocating(false));
+      },
+      () => {
+        setLocationActionError('No pudimos acceder a tu ubicación. Puedes continuar con la búsqueda manual o marcar el punto en el mapa.');
+        setIsLocating(false);
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
+    );
+  };
+
+  useEffect(() => {
+    if (!autoLocateOnOpen) return;
+    requestCurrentLocation();
+    // La solicitud solo se dispara al abrir el modal desde el CTA explícito.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoLocateOnOpen]);
+
   useEffect(() => {
     setLocationError('');
     geoApi
@@ -219,6 +285,7 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
       return;
     }
 
+    setMobileStep(3);
     setIsChecking(true);
     setCheckError('');
     try {
@@ -249,6 +316,33 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
     } finally {
       setIsChecking(false);
     }
+  };
+
+  const advanceMobileStep = () => {
+    if (mobileStep === 1) {
+      if (!location.districtCode) {
+        toast.error('Selecciona departamento, provincia y distrito para continuar.');
+        return;
+      }
+      setMobileStep(2);
+      setShowZoneFields(false);
+      return;
+    }
+
+    if (mobileStep === 2) {
+      if (line1.trim().length < 5) {
+        toast.error('Escribe y selecciona tu dirección para continuar.');
+        return;
+      }
+      if (!houseNumberIsValid || !referenceIsValid) {
+        toast.error(nextRequirement);
+        return;
+      }
+      setMobileStep(3);
+      return;
+    }
+
+    void handleCheck();
   };
 
   /**
@@ -335,6 +429,7 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
 
   const handleEdit = () => {
     setResult(null);
+    setMobileStep(3);
     window.setTimeout(
       () => formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
       40,
@@ -353,7 +448,7 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
             <Store className="size-5" />
           </span>
           <div>
-            <p className="text-[11px] font-extrabold uppercase tracking-[.14em] text-brand-700">
+            <p className="text-label font-extrabold uppercase tracking-[.14em] text-brand-700">
               Recojo confirmado
             </p>
             <h3 className="mt-1 text-lg font-black text-ink">{pickupBranch.name}</h3>
@@ -386,11 +481,37 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
   }
 
   return (
-    <div ref={formRef} className="grid min-w-0 grid-cols-1 gap-6">
-      <CoverageProgress steps={progressSteps} />
-      <p className="-mt-2 text-center text-xs leading-5 text-ink-muted">
-        Completa los tres pasos en orden. El botón se habilita cuando la dirección y el pin están sincronizados.
-      </p>
+    <div
+      ref={formRef}
+      className="coverage-checker grid min-w-0 grid-cols-1 gap-4 sm:gap-5"
+      data-mobile-step={mobileStep}
+      data-zone-expanded={showZoneFields || isAddressSynchronized ? 'true' : 'false'}
+    >
+      <div>
+        <div className="flex flex-col gap-2.5 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-4">
+          <CoverageProgress
+            steps={progressSteps}
+            activeStep={mobileStep}
+            onStepClick={(step) => {
+              setMobileStep(step as MobileCoverageStep);
+              if (step === 1) setShowZoneFields(false);
+            }}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full md:w-auto"
+            leftIcon={<Navigation className="size-4" aria-hidden="true" />}
+            isLoading={isLocating}
+            onClick={requestCurrentLocation}
+          >
+            Usar mi ubicación actual
+          </Button>
+        </div>
+        {locationActionError && (
+          <p role="alert" className="mt-2 text-xs leading-5 text-amber-900">{locationActionError}</p>
+        )}
+      </div>
 
       {locationError && (
         <div
@@ -405,18 +526,35 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
         </div>
       )}
 
-      <div className="grid min-w-0 grid-cols-1 items-stretch gap-5 lg:grid-cols-[minmax(0,1.02fr)_minmax(380px,.98fr)]">
-        <div className="grid min-w-0 grid-cols-1 content-start gap-5">
+      <div className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-2 lg:gap-5">
+        <div className="coverage-checker__address-fields grid min-w-0 grid-cols-1 content-start gap-4 lg:gap-5">
+          <div data-mobile-step-panel="1">
           <FormSection
-            title={isAddressSynchronized ? '1. Ubicación confirmada' : '1. Elige tu zona'}
+            title={isAddressSynchronized ? 'Ubicación confirmada' : 'Elige tu zona'}
             description={
               isAddressSynchronized
-                ? 'La zona oficial se obtuvo desde el pin. El mapa es ahora la fuente de verdad.'
-                : 'Esta selección ayuda a buscar; al mover el pin la reemplazaremos por la ubicación detectada.'
+                ? 'Distrito identificado en el mapa.'
+                : 'Selecciona el distrito donde recibirás tu pedido.'
             }
             icon={Navigation}
-            className="rounded-card"
           >
+            {!isAddressSynchronized && (
+              <div className="coverage-zone-summary">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-ink">{zoneSummary}</p>
+                </div>
+                <button
+                  type="button"
+                  className="coverage-zone-summary__edit"
+                  aria-expanded={showZoneFields}
+                  aria-controls={zoneFieldsId}
+                  onClick={() => setShowZoneFields((expanded) => !expanded)}
+                >
+                  {showZoneFields ? 'Ocultar' : 'Cambiar zona'}
+                </button>
+              </div>
+            )}
+            <div id={zoneFieldsId} className="coverage-zone-fields">
             {isResolvingPin ? (
               <div
                 role="status"
@@ -436,7 +574,7 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
                   <p className="flex items-center gap-2 text-xs font-extrabold text-brand-900">
                     <CheckCircle2 className="size-4" /> Zona obtenida desde las coordenadas
                   </p>
-                  <span className="rounded-pill bg-white px-2.5 py-1 text-[10px] font-extrabold tracking-wide text-brand-800 ring-1 ring-brand-100">
+                  <span className="rounded-pill bg-white px-2.5 py-1 text-label-xs font-extrabold tracking-wide text-brand-800 ring-1 ring-brand-100">
                     UBIGEO {location.districtCode}
                   </span>
                 </div>
@@ -447,7 +585,7 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
                     ['Distrito', activeDistrictName ?? '—'],
                   ].map(([label, value]) => (
                     <div key={label} className="rounded-card bg-white px-3 py-2.5 ring-1 ring-brand-100">
-                      <p className="text-[10px] font-extrabold uppercase tracking-[.12em] text-ink-muted">
+                      <p className="text-label-xs font-extrabold uppercase tracking-[.12em] text-ink-muted">
                         {label}
                       </p>
                       <p className="mt-0.5 truncate text-sm font-extrabold text-ink">{value}</p>
@@ -461,28 +599,21 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
                 </div>
               </div>
             ) : (
-              <>
-                <PeruLocationSelector
-                  value={location}
-                  onChange={selectLocation}
-                  onSelectionChange={setGeography}
-                />
-                <p className="mt-3 flex items-start gap-2 rounded-card bg-surface-muted px-3 py-2.5 text-xs leading-5 text-ink-muted">
-                  <MapPin className="mt-0.5 size-3.5 shrink-0 text-brand-700" />
-                  La selección es un contexto de búsqueda. La zona final siempre será la que corresponda al pin.
-                </p>
-                <p className="mt-2 text-[11px] leading-5 text-ink-muted">
-                  Comenzamos en Lima como referencia. Si estás en otra zona, cambia el departamento y la provincia.
-                </p>
-              </>
+              <PeruLocationSelector
+                value={location}
+                onChange={selectLocation}
+                onSelectionChange={setGeography}
+              />
             )}
+            </div>
           </FormSection>
 
+          </div>
+          <div data-mobile-step-panel="2">
           <FormSection
-            title="2. Busca tu dirección"
-            description="Selecciona tu dirección y confirma la entrada en el mapa. Los detalles adicionales son opcionales."
+            title="Busca tu dirección"
+            description="Selecciona una sugerencia o escribe tu dirección."
             icon={Search}
-            className="rounded-card"
           >
             <AddressAutocomplete
               value={line1}
@@ -495,6 +626,7 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
                 setCheckError('');
               }}
               onSelect={applyResolvedAddress}
+              size="small"
               cityId={cityId}
               cityName={activeProvinceName}
               districtId={operationalDistrict?.id}
@@ -507,7 +639,7 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
 
             {!hasGeocodedHouseNumber && (
               <Input
-                className="mt-5"
+                className="mt-3 sm:mt-5"
                 label="Número de puerta (si tiene)"
                 placeholder="Ej. 123 o 123A"
                 value={houseNumber}
@@ -518,7 +650,7 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
               />
             )}
 
-            <div className="mt-5 grid gap-4 sm:grid-cols-2">
+            <div className="mt-3 grid gap-3 sm:mt-5 sm:gap-4 sm:grid-cols-2">
               <Input
                 label="Dpto. / interior / piso"
                 placeholder="Ej. 502, interior B"
@@ -534,22 +666,26 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
                 onChange={(event) => setReference(event.target.value)}
                 maxLength={DELIVERY_REFERENCE_MAX_LENGTH}
                 error={!referenceIsValid ? 'El departamento/piso y la referencia juntos admiten hasta 200 caracteres.' : undefined}
-                hint="Puedes añadir una referencia si ayuda a encontrar la entrada."
               />
             </div>
 
           </FormSection>
+          </div>
         </div>
 
-        <div className="flex min-w-0 flex-col">
+        <div className="min-w-0" data-mobile-step-panel="3">
           <FormSection
-            title="3. Confirma el punto exacto"
+            title="Confirma el punto exacto"
             description="Mueve el pin hasta la puerta o entrada por donde recibirás el pedido."
             icon={MapPin}
-            tone="brand"
-            className="flex flex-1 flex-col rounded-card"
           >
-            <AddressMapPicker
+            <p className="coverage-map-mobile-instruction">
+              {position ? 'Arrastra el pin si necesitas ajustar la entrada.' : 'Toca el mapa para marcar la entrada.'}
+            </p>
+            {(!isMobileViewport || mobileStep === 3) && (
+              <AddressMapPicker
+              layout="embedded"
+              compactControls={isMobileViewport}
               value={position}
               cityId={cityId}
               cityName={activeProvinceName}
@@ -557,6 +693,8 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
               provinceName={activeProvinceName}
               districtId={operationalDistrict?.id}
               districtName={activeDistrictName}
+              ubigeoCode={location.districtCode}
+              addressLine1={line1}
               districtCenter={
                 !isAddressSynchronized && geography.district?.code === location.districtCode
                   ? {
@@ -586,9 +724,10 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
                 setResult(null);
               }}
               onResolvingChange={setIsResolvingPin}
-              fillAvailableSpace
+              visible
               coveragePolygon={result?.zone?.polygon}
-            />
+              />
+            )}
           </FormSection>
         </div>
       </div>
@@ -607,7 +746,7 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
           />
         </div>
       ) : (
-        <div className="grid gap-4 rounded-card border border-line bg-white p-4 shadow-e2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-6 sm:p-5">
+        <div className="coverage-checker__desktop-action grid gap-4 rounded-card border border-line bg-white p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:p-5">
           <div className="flex items-start gap-3 px-1 py-1">
             <span
               className={`grid size-9 shrink-0 place-items-center rounded-card ${
@@ -634,6 +773,35 @@ export const CoverageChecker = ({ onConfirmed, onContinue }: CoverageCheckerProp
             onClick={() => void handleCheck()}
           >
             {checkError ? 'Reintentar comprobación' : 'Comprobar zona de entrega'}
+          </Button>
+        </div>
+      )}
+
+      {!result && (
+        <div className="coverage-checker__mobile-action" role="region" aria-label="Continuar configuración">
+          {mobileStep === 3 && (checkError || (position && !isReady)) && (
+            <p role={checkError ? 'alert' : 'status'} className={`text-xs leading-5 ${checkError ? 'text-red-700' : 'text-ink-muted'}`}>
+              {checkError || nextRequirement}
+            </p>
+          )}
+          <Button
+            size="lg"
+            className="w-full"
+            disabled={!mobileStepReady || (mobileStep === 3 && isChecking)}
+            isLoading={mobileStep === 3 && isChecking}
+            onClick={advanceMobileStep}
+          >
+            {mobileStep === 1
+              ? 'Continuar a dirección'
+              : mobileStep === 2
+                ? 'Continuar al mapa'
+                : checkError
+                  ? 'Reintentar comprobación'
+                  : isResolvingPin
+                    ? 'Validando ubicación…'
+                    : isReady
+                      ? 'Comprobar zona de entrega'
+                      : 'Selecciona la entrada'}
           </Button>
         </div>
       )}

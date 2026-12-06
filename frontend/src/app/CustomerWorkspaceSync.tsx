@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Cloud, Laptop, RefreshCw, ShieldAlert } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { store } from './store';
 import { useAppSelector } from './hooks';
 import { replaceCartItems } from '@features/cart/cartSlice';
@@ -7,7 +7,6 @@ import { replaceFavorites } from '@features/favorites/favoritesSlice';
 import { api, getApiErrorMessage } from '@services/api/client';
 import { useLiveRefresh } from '@services/realtime';
 import { Button } from '@components/ui/Button';
-import { Modal } from '@components/ui/Modal';
 import type { CartItem } from '@/types/domain';
 import type { FavoriteItem } from '@features/favorites/favoritesSlice';
 
@@ -18,21 +17,15 @@ interface Workspace {
   drafts: Record<string, unknown>;
   updatedAt?: string | null;
 }
-interface WorkspaceSummary {
-  cartItems: number;
-  cartUnits: number;
-  cartNames: string[];
-  favorites: number;
-  drafts: number;
-  updatedAt?: string | null;
-}
-type WorkspaceData = Pick<Workspace, 'cart' | 'favorites' | 'drafts'> & { updatedAt?: string | null };
-type ConflictChoice = 'restore' | 'keep';
-
-const CONFLICT_MESSAGE = 'Hay dos versiones de tu espacio de compra. Elige cuál conservar.';
 const markerKey = 'dulceflow:customer-workspace:v1';
 const draftKey = (key: string) =>
   key.startsWith('cake-visual:v1:') || key.startsWith('dulceflow:cake-builder:');
+let activeWorkspaceFlush: (() => Promise<void>) | null = null;
+
+/** Espera a que el carrito local se refleje en la cuenta antes de cambiar de página. */
+export const flushCustomerWorkspace = async (): Promise<void> => {
+  await activeWorkspaceFlush?.();
+};
 function localData() {
   const drafts: Record<string, unknown> = {};
   try {
@@ -43,57 +36,6 @@ function localData() {
   }
   return { cart: store.getState().cart.items, favorites: store.getState().favorites.items, drafts };
 }
-function summarizeWorkspace(value: WorkspaceData): WorkspaceSummary {
-  const cart = Array.isArray(value.cart) ? value.cart : [];
-  const favorites = Array.isArray(value.favorites) ? value.favorites : [];
-  const drafts = value.drafts && typeof value.drafts === 'object' ? Object.keys(value.drafts).length : 0;
-  return {
-    cartItems: cart.length,
-    cartUnits: cart.reduce((total, item) => total + (Number.isFinite(item.quantity) ? item.quantity : 0), 0),
-    cartNames: cart.slice(0, 3).map((item) => `${item.name}${item.quantity > 1 ? ` ×${item.quantity}` : ''}`),
-    favorites: favorites.length,
-    drafts,
-    updatedAt: value.updatedAt,
-  };
-}
-function formatWorkspaceDate(value?: string | null, fallback = 'Aún no sincronizada') {
-  if (!value) return fallback;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return fallback;
-  return new Intl.DateTimeFormat('es-PE', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
-}
-const WorkspaceSummaryCard = ({
-  title,
-  description,
-  summary,
-  icon: Icon,
-}: {
-  title: string;
-  description: string;
-  summary: WorkspaceSummary;
-  icon: typeof Cloud;
-}) => (
-  <div className="rounded-card border border-line bg-white p-3.5 shadow-e1">
-    <div className="flex items-start gap-2.5">
-      <span className="grid size-9 shrink-0 place-items-center rounded-card bg-brand-50 text-brand-700">
-        <Icon className="size-4" />
-      </span>
-      <div className="min-w-0">
-        <p className="font-extrabold text-ink">{title}</p>
-        <p className="mt-0.5 text-xs text-ink-muted">{description}</p>
-      </div>
-    </div>
-    <dl className="mt-3 grid gap-1.5 text-xs leading-5 text-ink-muted">
-      <div className="flex justify-between gap-3"><dt>Carrito</dt><dd className="font-semibold text-ink">{summary.cartUnits} {summary.cartUnits === 1 ? 'unidad' : 'unidades'} · {summary.cartItems} {summary.cartItems === 1 ? 'producto' : 'productos'}</dd></div>
-      <div className="flex justify-between gap-3"><dt>Favoritos</dt><dd className="font-semibold text-ink">{summary.favorites}</dd></div>
-      <div className="flex justify-between gap-3"><dt>Borradores</dt><dd className="font-semibold text-ink">{summary.drafts}</dd></div>
-    </dl>
-    <p className="mt-2 border-t border-line pt-2 text-[11px] leading-5 text-ink-muted">
-      {summary.cartNames.length > 0 ? summary.cartNames.join(' · ') : 'Sin productos en el carrito'}
-    </p>
-    <p className="mt-2 text-[11px] text-ink-muted">Última actualización: {formatWorkspaceDate(summary.updatedAt)}</p>
-  </div>
-);
 async function transform(
   value: unknown,
   upload: boolean,
@@ -144,33 +86,27 @@ async function transform(
   return value;
 }
 
-/** CAS revisions prevent another tab/device from silently replacing a customer's work. */
+/** Account data is authoritative; CAS revisions prevent stale writes from replacing it. */
 export function CustomerWorkspaceSync() {
   const userId = useAppSelector((state) => state.auth.user?.id);
   const controller = useRef<{
     refresh: () => void;
     retry: () => void;
-    restore: () => void;
-    keep: () => void;
+    flush: () => Promise<void>;
   }>();
   const [issue, setIssue] = useState('');
-  const [conflict, setConflict] = useState(false);
-  const [conflictDetails, setConflictDetails] = useState<{ account: WorkspaceSummary; device: WorkspaceSummary } | null>(null);
-  const [pendingChoice, setPendingChoice] = useState<ConflictChoice | null>(null);
   useLiveRefresh(['workspace'], () => controller.current?.refresh(), { enabled: Boolean(userId) });
   useEffect(() => {
     let active = true,
       busy = false,
       ready = false,
       timer: ReturnType<typeof setTimeout> | undefined;
+    let rateLimitTimer: ReturnType<typeof setTimeout> | undefined;
     let revision = 0,
       savedHash = '',
       remote: Workspace | null = null;
     const cache = new Map<string, Promise<unknown>>();
     setIssue('');
-    setConflict(false);
-    setConflictDetails(null);
-    setPendingChoice(null);
     if (!userId) return;
     const valid = () => active && store.getState().auth.user?.id === userId;
     const mark = () => {
@@ -196,8 +132,6 @@ export function CustomerWorkspaceSync() {
         savedHash = JSON.stringify(localData());
         mark();
         ready = true;
-        setConflict(false);
-        setConflictDetails(null);
         setIssue('');
         window.dispatchEvent(new Event('dulceflow:drafts-restored'));
       } catch (error) {
@@ -206,7 +140,7 @@ export function CustomerWorkspaceSync() {
         busy = false;
       }
     };
-    const save = async () => {
+    const save = async (preserveLocalOnConflict = false) => {
       if (!ready || busy || !valid()) return;
       const snapshot = localData();
       const hash = JSON.stringify(snapshot);
@@ -225,24 +159,35 @@ export function CustomerWorkspaceSync() {
         succeeded = true;
       } catch (error) {
         if (!valid()) return;
-        setIssue(getApiErrorMessage(error));
+        if ((error as { response?: { status?: number } }).response?.status === 429) {
+          clearTimeout(rateLimitTimer);
+          rateLimitTimer = setTimeout(() => void save(), 5000);
+          return;
+        }
         if ((error as { response?: { status: number } }).response?.status === 409) {
-          ready = false;
-          setConflict(true);
           try {
             const latest = await api.get('/customer/workspace');
             if (valid()) {
               remote = latest.data.data as Workspace;
-              setConflictDetails({
-                account: summarizeWorkspace(remote),
-                device: summarizeWorkspace(localData()),
-              });
-              setIssue(CONFLICT_MESSAGE);
+              if (preserveLocalOnConflict) {
+                // Al cerrar un checkout, el carrito vacío es una operación de
+                // consumo y debe ganar aunque otro guardado haya cambiado la revisión.
+                revision = remote.revision;
+                busy = false;
+                await save(true);
+              } else {
+                // The account version always wins when another device changed it.
+                ready = false;
+                busy = false;
+                await restore();
+              }
             }
           } catch (recoveryError) {
             if (valid()) setIssue(getApiErrorMessage(recoveryError));
           }
+          return;
         }
+        setIssue(getApiErrorMessage(error));
       } finally {
         busy = false;
         if (succeeded && valid() && ready && JSON.stringify(localData()) !== savedHash) schedule();
@@ -251,6 +196,15 @@ export function CustomerWorkspaceSync() {
     const schedule = () => {
       clearTimeout(timer);
       timer = setTimeout(() => void save(), 1200);
+    };
+    const flush = async () => {
+      clearTimeout(timer);
+      // La carga inicial o un guardado anterior deben terminar antes de enviar
+      // el carrito consumido; de lo contrario una versión remota antigua podría
+      // restaurar el producto al volver desde Culqi.
+      for (let attempt = 0; attempt < 120 && (!ready || busy) && valid(); attempt += 1)
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 25));
+      if (ready && !busy && valid()) await save(true);
     };
     const refresh = async () => {
       if (!valid() || busy) return;
@@ -262,58 +216,27 @@ export function CustomerWorkspaceSync() {
           schedule();
           return;
         }
-        const current = localData();
-        const currentHash = JSON.stringify(current);
-        let marker: { userId: number; hash: string; revision?: number } | null = null;
-        try {
-          marker = JSON.parse(localStorage.getItem(markerKey) ?? 'null');
-        } catch {
-          /* No marker means unsynced work. */
-        }
         const remoteEmpty =
           !remote!.cart.length && !remote!.favorites.length && !Object.keys(remote!.drafts).length;
-        if (
-          marker?.userId === userId &&
-          marker.revision === remote!.revision &&
-          marker.hash !== currentHash
-        ) {
-          revision = remote!.revision;
-          ready = true;
-          savedHash = marker.hash;
-          setConflict(false);
-          setConflictDetails(null);
-          setIssue('');
-          schedule();
-        } else if (remoteEmpty && !ready && remote!.revision === 1) {
+        if (remoteEmpty && !ready && remote!.revision === 1) {
           revision = 1;
           ready = true;
           savedHash = '';
-          setConflictDetails(null);
           setIssue('');
           schedule();
-        } else if (
-          (!current.cart.length &&
-            !current.favorites.length &&
-            !Object.keys(current.drafts).length) ||
-          (marker?.userId === userId && marker.hash === currentHash)
-        ) {
-          await restore();
         } else {
+          // A saved account workspace is authoritative over stale local data.
           ready = false;
-          setConflict(true);
-          setConflictDetails({
-            account: summarizeWorkspace(remote!),
-            device: summarizeWorkspace(current),
-          });
-          setIssue(
-            CONFLICT_MESSAGE,
-          );
+          await restore();
         }
       } catch (error) {
-        if (valid())
-          setIssue(
-            `No se pudo guardar o recuperar tu trabajo en la cuenta. ${getApiErrorMessage(error)}`,
-          );
+        if (!valid()) return;
+        if ((error as { response?: { status?: number } }).response?.status === 429) {
+          clearTimeout(rateLimitTimer);
+          rateLimitTimer = setTimeout(() => void refresh(), 5000);
+          return;
+        }
+        setIssue(`No se pudo guardar o recuperar tu trabajo en la cuenta. ${getApiErrorMessage(error)}`);
       }
     };
     controller.current = {
@@ -322,22 +245,9 @@ export function CustomerWorkspaceSync() {
         if (ready) void save();
         else void refresh();
       },
-      restore: () => void restore(),
-      keep: () => {
-        void (async () => {
-          const { data } = await api.get('/customer/workspace');
-          if (!valid()) return;
-          const latest = data.data as Workspace;
-          remote = latest;
-          revision = latest.revision;
-          savedHash = '';
-          ready = true;
-          setConflict(false);
-          setConflictDetails(null);
-          await save();
-        })().catch((error) => setIssue(getApiErrorMessage(error)));
-      },
+      flush,
     };
+    activeWorkspaceFlush = flush;
     const unsubscribe = store.subscribe(schedule);
     const warning = () =>
       setIssue(
@@ -349,96 +259,23 @@ export function CustomerWorkspaceSync() {
     return () => {
       active = false;
       clearTimeout(timer);
+      clearTimeout(rateLimitTimer);
       unsubscribe();
       window.removeEventListener('dulceflow:draft-changed', schedule);
       window.removeEventListener('dulceflow:storage-error', warning);
+      if (activeWorkspaceFlush === flush) activeWorkspaceFlush = null;
       controller.current = undefined;
     };
   }, [userId]);
-  const confirmChoice = () => {
-    const choice = pendingChoice;
-    setPendingChoice(null);
-    if (choice === 'restore') controller.current?.restore();
-    if (choice === 'keep') controller.current?.keep();
-  };
-
-  if (!issue && !conflict) return null;
+  if (!issue) return null;
   return (
-    <>
-      <aside role="status" className="border-b border-amber-200 bg-amber-50 px-4 py-4 text-sm">
-        {conflict ? (
-          <div className="mx-auto max-w-6xl">
-            <div className="flex items-start gap-3">
-              <span className="grid size-9 shrink-0 place-items-center rounded-card bg-amber-100 text-amber-800">
-                <ShieldAlert className="size-5" />
-              </span>
-              <div>
-                <p className="font-extrabold text-ink">Encontramos dos versiones de tu espacio de compra</p>
-                <p className="mt-1 max-w-3xl text-xs leading-5 text-ink-muted">
-                  Revisa el contenido de cada versión antes de reemplazarla. Solo se conservará la opción que elijas.
-                </p>
-              </div>
-            </div>
-
-            {conflictDetails && (
-              <div className="mt-3 grid gap-3 md:grid-cols-2">
-                <WorkspaceSummaryCard
-                  title="Versión de tu cuenta"
-                  description="Guardada y disponible en todos tus dispositivos."
-                  summary={conflictDetails.account}
-                  icon={Cloud}
-                />
-                <WorkspaceSummaryCard
-                  title="Cambios de este dispositivo"
-                  description="Contenido local que todavía no se ha sincronizado."
-                  summary={conflictDetails.device}
-                  icon={Laptop}
-                />
-              </div>
-            )}
-
-            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-              <Button size="sm" onClick={() => setPendingChoice('restore')} leftIcon={<Cloud className="size-4" />}>
-                Usar versión de mi cuenta
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => setPendingChoice('keep')} leftIcon={<Laptop className="size-4" />}>
-                Conservar cambios de este dispositivo
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
-            <p>{issue}</p>
-            <Button size="sm" variant="outline" onClick={() => controller.current?.retry()} leftIcon={<RefreshCw className="size-4" />}>
-              Reintentar guardado
-            </Button>
-          </div>
-        )}
-      </aside>
-
-      <Modal
-        isOpen={pendingChoice !== null}
-        onClose={() => setPendingChoice(null)}
-        title={pendingChoice === 'restore' ? 'Usar la versión de tu cuenta' : 'Conservar los cambios de este dispositivo'}
-        description="Esta decisión reemplazará la otra versión del espacio de compra."
-        icon={pendingChoice === 'restore' ? Cloud : Laptop}
-        eyebrow="Confirma la sincronización"
-        maxWidth="sm"
-        actions={(
-          <>
-            <Button variant="outline" onClick={() => setPendingChoice(null)}>Cancelar</Button>
-            <Button onClick={confirmChoice}>
-              {pendingChoice === 'restore' ? 'Usar versión de mi cuenta' : 'Conservar cambios'}
-            </Button>
-          </>
-        )}
-      >
-        <div className="rounded-card border border-line bg-surface-muted/60 p-4 text-sm leading-6 text-ink-muted">
-          {pendingChoice === 'restore'
-            ? 'Se reemplazarán el carrito, favoritos y borradores de este dispositivo por la versión guardada en tu cuenta.'
-            : 'Se subirán el carrito, favoritos y borradores de este dispositivo y reemplazarán la versión guardada en tu cuenta.'}
-        </div>
-      </Modal>
-    </>
+    <aside role="status" className="border-b border-amber-200 bg-amber-50 px-4 py-4 text-sm">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
+        <p>{issue}</p>
+        <Button size="sm" variant="outline" onClick={() => controller.current?.retry()} leftIcon={<RefreshCw className="size-4" />}>
+          Reintentar guardado
+        </Button>
+      </div>
+    </aside>
   );
 }

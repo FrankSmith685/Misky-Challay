@@ -177,7 +177,7 @@ const CartPage = () => {
         <Button
           size="sm"
           variant={hasDestination ? 'outline' : 'primary'}
-          onClick={openLocationModal}
+          onClick={() => openLocationModal()}
           className="shrink-0"
         >
           {hasDestination ? 'Cambiar' : 'Elegir destino'}
@@ -359,7 +359,7 @@ const CartPage = () => {
                         )}
                       </div>
                     </div>
-                    <Button type="button" size="sm" variant="outline" className="shrink-0" onClick={openLocationModal}>
+                    <Button type="button" size="sm" variant="outline" className="shrink-0" onClick={() => openLocationModal()}>
                       {hasDestination ? 'Cambiar' : 'Elegir'}
                     </Button>
                   </div>

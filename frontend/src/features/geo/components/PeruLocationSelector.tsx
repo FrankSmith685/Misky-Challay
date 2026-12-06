@@ -125,6 +125,7 @@ export const PeruLocationSelector = ({
   ) => (params: AutocompleteRenderInputParams) => (
     <TextField
       {...params}
+      className="coverage-zone-field"
       label={label}
       placeholder={placeholder}
       error={Boolean(error || loadError)}

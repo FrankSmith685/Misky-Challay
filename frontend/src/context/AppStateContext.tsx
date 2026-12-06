@@ -23,6 +23,7 @@ import {
 
 export type DeliveryType = 'DELIVERY' | 'PICKUP';
 export type ServiceMode = 'ASAP' | 'SCHEDULED';
+export type LocationModalIntent = 'manual' | 'current';
 
 export interface SelectedAddress {
   id?: number;
@@ -53,6 +54,7 @@ export interface AppState {
   scheduledSlotId: number | null;
   isCartOpen: boolean;
   isLocationModalOpen: boolean;
+  locationModalIntent: LocationModalIntent;
 }
 
 export interface AppStateContextValue extends AppState {
@@ -66,7 +68,7 @@ export interface AppStateContextValue extends AppState {
   setScheduledSlot: (slotId: number | null) => void;
   openCart: () => void;
   closeCart: () => void;
-  openLocationModal: () => void;
+  openLocationModal: (intent?: LocationModalIntent) => void;
   closeLocationModal: () => void;
   reset: () => void;
   /** RN-001: sin cobertura confirmada no se debe permitir avanzar al checkout. */
@@ -83,6 +85,7 @@ const INITIAL_STATE: AppState = {
   scheduledSlotId: null,
   isCartOpen: false,
   isLocationModalOpen: false,
+  locationModalIntent: 'manual',
 };
 
 const APP_STATE_KEY = 'verde-bowl:purchase-context:v2';
@@ -205,8 +208,8 @@ export const AppStateProvider = ({ children }: { children: ReactNode }) => {
       setScheduledSlot: (scheduledSlotId) => patch({ scheduledSlotId }),
       openCart: () => patch({ isCartOpen: true }),
       closeCart: () => patch({ isCartOpen: false }),
-      openLocationModal: () => patch({ isLocationModalOpen: true }),
-      closeLocationModal: () => patch({ isLocationModalOpen: false }),
+      openLocationModal: (intent = 'manual') => patch({ isLocationModalOpen: true, locationModalIntent: intent }),
+      closeLocationModal: () => patch({ isLocationModalOpen: false, locationModalIntent: 'manual' }),
       reset,
     }),
     [state, patch, reset],

@@ -38,7 +38,7 @@ const Metric = ({
   value: string;
 }) => (
   <div className="rounded-card border border-brand-100 bg-white/80 p-3">
-    <span className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wide text-ink-muted">
+    <span className="flex items-center gap-1.5 text-label-xs font-extrabold uppercase tracking-wide text-ink-muted">
       <Icon className="size-3.5 text-brand-700" />
       {label}
     </span>
@@ -84,7 +84,7 @@ export const CoverageResultCard = ({
               <CheckCircle2 className="size-5" />
             </span>
             <div className="min-w-0">
-              <p className="text-[11px] font-extrabold uppercase tracking-[.14em] text-brand-100">
+              <p className="text-label font-extrabold uppercase tracking-[.14em] text-brand-100">
                 Dirección confirmada
               </p>
               <h3 className="mt-0.5 text-lg font-black">Te atenderá {result.branch.name}</h3>
@@ -181,7 +181,7 @@ export const CoverageResultCard = ({
           <XCircle className="size-5" />
         </span>
         <div>
-          <p className="text-[11px] font-extrabold uppercase tracking-[.14em] text-amber-800">
+          <p className="text-label font-extrabold uppercase tracking-[.14em] text-amber-800">
             Fuera de la zona de delivery
           </p>
           <h3 className="mt-1 text-base font-black text-ink">

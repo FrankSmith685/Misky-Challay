@@ -65,8 +65,7 @@ export interface PurchaseContextInput {
 }
 
 export interface FoodPreferences {
-  allergens: string[];
-  dietaryTags: string[];
+
   dislikedOptionIds: number[];
 }
 
@@ -137,14 +136,28 @@ export const accountApi = {
     return data.data;
   },
 
-  async notificationFeed(audience: 'CUSTOMER' | 'STAFF' | 'ALL' = 'CUSTOMER', page = 1, pageSize = 15): Promise<{ items: AccountNotification[]; unreadCount: number; newestId: number; totalPages: number }> {
+  async notificationFeed(audience: 'CUSTOMER' | 'STAFF' | 'ALL' = 'CUSTOMER', page = 1, pageSize = 15): Promise<{ items: AccountNotification[]; unreadCount: number; readCount: number; newestId: number; totalPages: number }> {
     const { data } = await api.get('/account/notifications/feed', { params: { audience, page, pageSize } });
-    if (!Array.isArray(data.data?.items) || !Number.isFinite(data.data?.unreadCount)) throw new Error('La respuesta de avisos no es válida. Vuelve a intentarlo.');
+    const feed = data.data;
+    if (!Array.isArray(feed?.items) || !Number.isSafeInteger(feed.unreadCount) || feed.unreadCount < 0
+      || !Number.isSafeInteger(feed.readCount) || feed.readCount < 0
+      || !Number.isSafeInteger(feed.newestId) || feed.newestId < 0
+      || !Number.isSafeInteger(feed.totalPages) || feed.totalPages < 1
+      || (feed.items.length > 0 && feed.newestId === 0)) throw new Error('La respuesta de avisos no es válida. Vuelve a intentarlo.');
     return data.data;
   },
 
   async markNotificationsRead(input: { ids?: number[]; all?: boolean; throughId?: number; audience?: 'CUSTOMER' | 'STAFF' | 'ALL' }): Promise<void> {
     await api.patch(ENDPOINTS.account.notificationsRead, input);
+  },
+
+  async clearReadNotifications(audience: 'CUSTOMER' | 'STAFF' | 'ALL' = 'CUSTOMER'): Promise<number> {
+    const { data } = await api.delete<ApiSuccess<{ dismissedCount: number }>>(ENDPOINTS.account.notificationsReadClear, { params: { audience } });
+    return data.data?.dismissedCount ?? 0;
+  },
+
+  async removeNotification(id: number, audience: 'CUSTOMER' | 'STAFF' | 'ALL' = 'CUSTOMER'): Promise<void> {
+    await api.delete(ENDPOINTS.account.notification(id), { params: { audience } });
   },
 
   async listAddresses(): Promise<Address[]> {

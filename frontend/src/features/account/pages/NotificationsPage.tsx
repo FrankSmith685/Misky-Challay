@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import type { LucideIcon } from 'lucide-react';
 import {
   Bell,
@@ -8,19 +8,23 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleAlert,
+  ChefHat,
   Clock3,
   CreditCard,
-  ExternalLink,
   Gift,
   LockKeyhole,
   PackageCheck,
   RefreshCw,
   SearchCheck,
+  Trash2,
+  Truck,
 } from 'lucide-react';
+import toast from '@components/mui/MuiToast';
 import { PageHeader } from '@components/common/PageHeader';
 import { EmptyState } from '@components/common/EmptyState';
 import { Button } from '@components/ui/Button';
 import { Skeleton } from '@components/ui/Skeleton';
+import { useConfirm } from '@components/ui/ConfirmDialog';
 import { announceDataChanged, useLiveRefresh } from '@services/realtime';
 import { getApiErrorMessage } from '@services/api/client';
 import { formatDate } from '@lib/format';
@@ -36,9 +40,11 @@ import { notificationDestination } from '@lib/notificationDestination';
 
 type NotificationFilter = 'ALL' | 'UNREAD' | NotificationCategory;
 
-const CATEGORY_ORDER: NotificationCategory[] = ['ORDER', 'PAYMENT', 'PLAN', 'COMPLAINT', 'AVAILABILITY', 'SECURITY', 'OTHER'];
+const CATEGORY_ORDER: NotificationCategory[] = ['ORDER', 'PRODUCTION', 'DELIVERY', 'PAYMENT', 'PLAN', 'COMPLAINT', 'AVAILABILITY', 'SECURITY', 'OTHER'];
 const CATEGORY_ICONS: Record<NotificationCategory, LucideIcon> = {
   ORDER: PackageCheck,
+  PRODUCTION: ChefHat,
+  DELIVERY: Truck,
   PAYMENT: CreditCard,
   PLAN: Gift,
   COMPLAINT: SearchCheck,
@@ -53,9 +59,13 @@ const filterLabel = (filter: NotificationFilter) => {
   return notificationCategoryLabel[filter];
 };
 
-const NotificationsPage = () => {
+const NotificationsPage = ({ audience = 'CUSTOMER' }: { audience?: 'CUSTOMER' | 'STAFF' }) => {
+  const navigate = useNavigate();
+  const sequence = useRef(0);
+  const readLock = useRef(false);
   const [items, setItems] = useState<AccountNotification[]>([]);
   const [unread, setUnread] = useState(0);
+  const [readCount, setReadCount] = useState(0);
   const [newestId, setNewestId] = useState(0);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
@@ -63,27 +73,34 @@ const NotificationsPage = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const confirm = useConfirm();
 
   const load = useCallback(async () => {
+    const request = ++sequence.current;
     setRefreshing(true);
     try {
-      const result = await accountApi.notificationFeed('CUSTOMER', page, 30);
+      const result = await accountApi.notificationFeed(audience, page, 30);
+      if (request !== sequence.current) return;
       setItems(result.items);
       setUnread(result.unreadCount);
+      setReadCount(result.readCount);
       setNewestId(result.newestId);
       setPages(result.totalPages);
       setError(null);
     } catch (cause) {
-      setError(getApiErrorMessage(cause));
+      if (request === sequence.current) setError(getApiErrorMessage(cause));
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (request === sequence.current) { setLoading(false); setRefreshing(false); }
     }
-  }, [page]);
+  }, [audience, page]);
 
   useEffect(() => {
     setLoading(true);
     void load();
+    return () => { sequence.current++; };
   }, [load]);
 
   useLiveRefresh(['notifications'], load);
@@ -96,43 +113,130 @@ const NotificationsPage = () => {
 
   const markOneRead = async (id: number) => {
     const item = items.find((entry) => entry.id === id);
-    if (!item || item.readAt) return;
+    if (!item || readLock.current) return false;
+    if (item.readAt) return true;
+    readLock.current = true; setReading(true);
     try {
-      await accountApi.markNotificationsRead({ ids: [id], audience: 'CUSTOMER' });
-      setItems((current) => current.map((entry) => entry.id === id ? { ...entry, readAt: new Date().toISOString() } : entry));
-      setUnread((current) => Math.max(0, current - 1));
+      await accountApi.markNotificationsRead({ ids: [id], audience });
       announceDataChanged(['notifications']);
+      await load();
+      return true;
     } catch (cause) {
       setError(getApiErrorMessage(cause));
-    }
+      return false;
+    } finally { readLock.current = false; setReading(false); }
   };
 
   const markAllRead = async () => {
-    if (!unread) return;
+    if (!unread || !newestId || readLock.current) return;
+    readLock.current = true; setReading(true);
     try {
-      await accountApi.markNotificationsRead({ all: true, throughId: newestId, audience: 'CUSTOMER' });
-      setItems((current) => current.map((item) => item.readAt ? item : { ...item, readAt: new Date().toISOString() }));
-      setUnread(0);
+      await accountApi.markNotificationsRead({ all: true, throughId: newestId, audience });
       announceDataChanged(['notifications']);
+      await load();
     } catch (cause) {
       setError(getApiErrorMessage(cause));
+    } finally { readLock.current = false; setReading(false); }
+  };
+
+  const clearRead = async () => {
+    if (!readCount || clearing || reading) return;
+    const answer = await confirm({
+      title: '¿Limpiar notificaciones leídas?',
+      message: `Se ocultarán ${readCount} ${readCount === 1 ? 'aviso leído' : 'avisos leídos'}. Tus pedidos y pagos seguirán disponibles en su historial.`,
+      confirmLabel: 'Limpiar leídas',
+      tone: 'danger',
+    });
+    if (!answer.confirmed) return;
+
+    setClearing(true);
+    try {
+      const dismissedCount = await accountApi.clearReadNotifications(audience);
+      announceDataChanged(['notifications']);
+      toast.success(`${dismissedCount} ${dismissedCount === 1 ? 'notificación oculta' : 'notificaciones ocultas'}`);
+      if (page === 1) await load();
+      else setPage(1);
+    } catch (cause) {
+      toast.error(getApiErrorMessage(cause));
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  const removeNotification = async (item: AccountNotification) => {
+    if (deletingId !== null) return;
+    const answer = await confirm({
+      title: '¿Ocultar esta notificación?',
+      message: 'Se ocultará de tu bandeja. El historial del pedido o pago seguirá disponible.',
+      confirmLabel: 'Ocultar notificación',
+      tone: 'danger',
+    });
+    if (!answer.confirmed) return;
+
+    setDeletingId(item.id);
+    try {
+      await accountApi.removeNotification(item.id, audience);
+      toast.success('Notificación oculta');
+      await load();
+    } catch (cause) {
+      toast.error(getApiErrorMessage(cause));
+    } finally {
+      setDeletingId(null);
     }
   };
 
   const header = (
+    <>
+      <div className="hidden sm:block">
     <PageHeader
-      eyebrow="Mi cuenta"
+      eyebrow={audience === 'STAFF' ? 'Tu trabajo' : 'Mi cuenta'}
       title="Notificaciones"
-      description="Consulta los avisos de tus pedidos, pagos, planes y cuenta desde un solo lugar."
+      description={audience === 'STAFF' ? 'Avisos de tu trabajo y tus sucursales. El contador indica los que todavía no has leído.' : 'Consulta los avisos de tus pedidos, pagos, planes y cuenta desde un solo lugar.'}
       icon={Bell}
-      crumbs={[{ label: 'Inicio', to: ROUTES.home }, { label: 'Mi cuenta', to: ROUTES.account }, { label: 'Notificaciones' }]}
-      action={
-        <Button variant="outline" size="sm" disabled={!unread || refreshing} onClick={() => void markAllRead()} leftIcon={<CheckCheck className="size-4" />}>
+      crumbs={audience === 'STAFF' ? [{ label: 'Panel', to: ROUTES.admin }, { label: 'Notificaciones' }] : [{ label: 'Inicio', to: ROUTES.home }, { label: 'Mi cuenta', to: ROUTES.account }, { label: 'Notificaciones' }]}
+      action={unread > 0 ? (
+        <Button variant="outline" size="sm" isLoading={reading} disabled={!unread || !newestId || refreshing || reading || Boolean(error)} onClick={() => void markAllRead()} leftIcon={<CheckCheck className="size-4" />}>
           Marcar todo como leído
         </Button>
-      }
+      ) : readCount > 0 ? (
+        <Button variant="outline" size="sm" isLoading={clearing} disabled={refreshing || reading || clearing || Boolean(error)} onClick={() => void clearRead()} leftIcon={<Trash2 className="size-4" />}>
+          Limpiar leídas ({readCount})
+        </Button>
+      ) : undefined}
       className="mb-6"
     />
+      </div>
+      <div className="mb-5 sm:hidden">
+        <p className="text-xs font-semibold text-ink-muted">{audience === 'STAFF' ? 'Tu trabajo' : 'Mi cuenta'}</p>
+        <h1 className="mt-1 text-2xl font-black text-ink">Notificaciones</h1>
+        <p className="mt-2 text-sm leading-5 text-ink-muted">
+          {audience === 'STAFF' ? 'Avisos de tu trabajo y tus sucursales.' : 'Consulta los avisos de tus pedidos, pagos y cuenta.'}
+        </p>
+        {unread > 0 ? <Button
+          variant="outline"
+          size="sm"
+          className="mt-4 w-full"
+          isLoading={reading}
+          disabled={!newestId || refreshing || reading || clearing || Boolean(error)}
+          onClick={() => void markAllRead()}
+          leftIcon={<CheckCheck className="size-4" />}
+        >
+          Marcar todo como leído
+        </Button> : readCount > 0 ? (
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-4 w-full"
+            isLoading={clearing}
+            disabled={refreshing || reading || clearing || Boolean(error)}
+            onClick={() => void clearRead()}
+            leftIcon={<Trash2 className="size-4" />}
+          >
+            Limpiar leídas ({readCount})
+          </Button>
+        ) : null}
+      </div>
+    </>
   );
 
   if (loading) {
@@ -153,7 +257,7 @@ const NotificationsPage = () => {
 
       <section className="mb-5 grid gap-3 sm:grid-cols-3" aria-label="Resumen de notificaciones">
         <div className="rounded-card border border-brand-100 bg-brand-50/65 p-4">
-          <p className="text-xs font-bold uppercase tracking-[.14em] text-brand-700">Pendientes</p>
+          <p className="text-xs font-bold uppercase tracking-[.14em] text-brand-700">Sin leer</p>
           <p className="mt-2 text-2xl font-black text-ink">{unread}</p>
           <p className="mt-1 text-xs text-ink-muted">Avisos sin leer</p>
         </div>
@@ -198,7 +302,7 @@ const NotificationsPage = () => {
           variant="inset"
           icon={filter === 'UNREAD' ? CheckCheck : Bell}
           title={filter === 'UNREAD' ? 'Todo está al día' : 'Todavía no tienes notificaciones'}
-          description={filter === 'UNREAD' ? 'Cuando llegue un aviso nuevo aparecerá aquí.' : 'Aquí aparecerán los avisos importantes de tu cuenta.'}
+          description={filter === 'UNREAD' ? 'Cuando llegue un aviso nuevo aparecerá aquí.' : audience === 'STAFF' ? 'Aquí aparecerán los avisos de tu trabajo y tus sucursales.' : 'Aquí aparecerán los avisos importantes de tu cuenta.'}
           action={filter !== 'ALL' ? <Button variant="outline" onClick={() => setFilter('ALL')}>Ver todas</Button> : undefined}
         />
       ) : (
@@ -212,21 +316,42 @@ const NotificationsPage = () => {
                 <span className={`grid size-10 shrink-0 place-items-center rounded-card ${notificationCategoryTone[category]}`}><Icon className="size-5" aria-hidden="true" /></span>
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-2">
-                    <span className={`text-[10px] font-black uppercase tracking-[.12em] ${item.readAt ? 'text-ink-muted' : 'text-brand-700'}`}>{notificationCategoryLabel[category]}</span>
+                    <span className={`text-label-xs font-black uppercase tracking-[.12em] ${item.readAt ? 'text-ink-muted' : 'text-brand-700'}`}>{notificationCategoryLabel[category]}</span>
                     {!item.readAt && <span className="size-1.5 rounded-full bg-brand-600" aria-label="No leída" />}
                   </span>
                   <strong className={`mt-1 block text-sm leading-5 ${item.readAt ? 'font-semibold text-ink' : 'font-black text-ink'}`}>{item.subject}</strong>
                   {item.body && <span className="mt-1 block text-sm leading-6 text-ink-muted">{item.body}</span>}
                   <span className="mt-2 block text-xs text-ink-muted">{formatDate(item.sentAt ?? item.createdAt)}</span>
                 </span>
-                {destination && <ExternalLink className="size-4 shrink-0 text-brand-600" aria-hidden="true" />}
               </>
             );
             const className = `flex items-start gap-3 rounded-card border p-4 text-left transition sm:p-5 ${item.readAt ? 'border-line bg-white hover:border-brand-200 hover:shadow-e1' : 'border-brand-200 bg-brand-50/45 shadow-e1'}`;
-            return destination ? (
-              <Link key={item.id} to={destination} onClick={() => void markOneRead(item.id)} className={className}>{content}</Link>
+            const card = destination ? (
+              <Link to={destination} aria-disabled={reading || deletingId === item.id || undefined} onClick={async (event) => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                if (await markOneRead(item.id)) navigate(destination);
+              }} className={`${className} pr-14`}>{content}</Link>
             ) : (
-              <button key={item.id} type="button" onClick={() => void markOneRead(item.id)} className={`w-full ${className}`}>{content}</button>
+              <button type="button" disabled={reading || deletingId === item.id} onClick={() => void markOneRead(item.id)} className={`w-full ${className} pr-14`}>{content}</button>
+            );
+            return (
+              <div key={item.id} className="relative">
+                {card}
+                {item.readAt && <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`Eliminar notificación ${item.subject}`}
+                  title="Eliminar notificación"
+                  disabled={reading || deletingId !== null}
+                  onClick={() => void removeNotification(item)}
+                  className="absolute right-2 top-2 min-w-0 rounded-full border border-red-100 bg-white text-red-700 hover:text-red-800"
+                  sx={{ minWidth: 40, px: 1 }}
+                >
+                  <Trash2 className="size-4" />
+                </Button>}
+              </div>
             );
           })}
         </div>

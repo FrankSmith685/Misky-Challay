@@ -35,7 +35,7 @@ export const HomeOrderPrompt = () => {
           type="button"
           size="lg"
           variant={hasPlace ? 'outline' : 'primary'}
-          onClick={openLocationModal}
+          onClick={() => openLocationModal()}
           leftIcon={hasPlace ? <CheckCircle2 className="size-4" aria-hidden="true" /> : <MapPin className="size-4" aria-hidden="true" />}
           className="w-full sm:w-auto"
         >

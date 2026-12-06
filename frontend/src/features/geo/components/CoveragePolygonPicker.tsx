@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MapContainer, Marker, Polygon, TileLayer, useMap, useMapEvents } from 'react-leaflet';
-import { DomEvent, divIcon, type LeafletEvent } from 'leaflet';
+import { DomEvent, divIcon, type LatLngTuple, type LeafletEvent } from 'leaflet';
 import { Download, Hand, Lock, Map, RotateCcw, Trash2, Undo2, Upload } from 'lucide-react';
 import { Button } from '@components/ui/Button';
 import toast from '@components/mui/MuiToast';
@@ -203,11 +203,17 @@ export const CoveragePolygonPicker = ({ value, onChange }: { value: PolygonPoint
         </div>
       </div>
     )}
-    <div role="application" aria-label="Mapa para dibujar el área de cobertura" className="relative h-[360px] overflow-hidden rounded-2xl border border-line bg-surface-muted ring-1 ring-black/[.02]">
+    <div role="application" aria-label="Mapa para dibujar el área de cobertura" className="relative isolate h-[260px] overflow-hidden rounded-card border border-line bg-surface-muted sm:h-[clamp(260px,46dvh,420px)]">
       {/* `scrollWheelZoom` desactivado: dentro de un dialogo que ya scrollea, la
           rueda quedaba atrapada en el mapa y la pagina no bajaba. Se acerca con
           los botones +/- de Leaflet o con pinza. */}
-      <MapContainer center={[-12.0464, -77.0428]} zoom={11} scrollWheelZoom={false} className="h-full w-full">
+      <MapContainer
+        {...(value.length >= 3
+          ? { bounds: value.map(({ lat, lng }): LatLngTuple => [lat, lng]), boundsOptions: { padding: [24, 24], maxZoom: 15 } }
+          : { center: [-12.0464, -77.0428] as LatLngTuple, zoom: 11 })}
+        scrollWheelZoom={false}
+        className="h-full w-full"
+      >
         <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" />
         <MapGestureLock />
         <DrawPolygon points={value} selected={selected} onChange={onChange} onSelect={setSelected} />

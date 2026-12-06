@@ -1,7 +1,7 @@
 import { api } from '@services/api/client';
 import { ENDPOINTS } from '@services/api/endpoints';
 import type { ApiSuccess } from '@/types/api';
-import type { AddressSuggestion, City, CoverageResult, District, Branch, DeliverySlot, PeruDepartment, PeruDistrict, PeruProvince } from '../types';
+import type { AddressSuggestion, City, CoverageResult, District, Branch, DeliverySlot, DeliverySlotsMeta, PeruDepartment, PeruDistrict, PeruProvince } from '../types';
 
 export const geoApi = {
   async getCities(): Promise<City[]> {
@@ -97,6 +97,13 @@ export const geoApi = {
   async getSlots(branchId: number, days = 7, vehicleType?: 'CAR'): Promise<DeliverySlot[]> {
     const { data } = await api.get<ApiSuccess<DeliverySlot[]>>(ENDPOINTS.locations.slots, {
       params: { branchId, days, vehicleType },
+    });
+    return data.data;
+  },
+
+  async getSlotsWithMeta(branchId: number, days = 7, vehicleType?: 'CAR'): Promise<DeliverySlotsMeta> {
+    const { data } = await api.get<ApiSuccess<DeliverySlotsMeta>>(ENDPOINTS.locations.slots, {
+      params: { branchId, days, vehicleType, includeMeta: true },
     });
     return data.data;
   },

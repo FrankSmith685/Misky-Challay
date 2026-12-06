@@ -5,7 +5,6 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import {
-  Apple,
   Camera,
   Check,
   ChevronRight,
@@ -31,19 +30,10 @@ import { getApiErrorMessage } from '@services/api/client';
 import { useAppDispatch } from '@app/hooks';
 import { fetchCurrentUser } from '@features/auth/authSlice';
 import { ROUTES } from '@constants/routes';
-import { cn } from '@lib/cn';
-import { accountApi, type FoodPreferences, type Profile } from '../services/account.service';
-import { catalogApi } from '@features/catalog/services/catalog.service';
+import { accountApi, type Profile } from '../services/account.service';
 import { PasswordStrength } from '@features/auth/components/PasswordStrength';
 import { PasswordMatchStatus } from '@features/auth/components/PasswordMatchStatus';
-import type { Allergen, DietaryTag } from '@features/catalog/types';
 import { AccountLoadError, AccountSectionCard } from '../components/AccountSectionCard';
-
-const EMPTY_PREFERENCES: FoodPreferences = {
-  allergens: [],
-  dietaryTags: [],
-  dislikedOptionIds: [],
-};
 
 const profileSchema = z.object({
   firstName: z.string().min(2, 'Nombre demasiado corto'),
@@ -88,12 +78,6 @@ const ProfilePage = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
-  const [preferences, setPreferences] = useState<FoodPreferences>(EMPTY_PREFERENCES);
-  const [allergens, setAllergens] = useState<Allergen[]>([]);
-  const [dietaryTags, setDietaryTags] = useState<DietaryTag[]>([]);
-  const [savingPreferences, setSavingPreferences] = useState(false);
-  const [preferencesError, setPreferencesError] = useState(false);
-  const [preferencesDirty, setPreferencesDirty] = useState(false);
   const [showPasswords, setShowPasswords] = useState(false);
   const [savingAvatar, setSavingAvatar] = useState(false);
   const avatarInput = useRef<HTMLInputElement>(null);
@@ -125,18 +109,6 @@ const ProfilePage = () => {
       // El formulario en blanco pasaria por "no tienes datos": mejor decir que fallo.
       .catch((error) => setLoadError(getApiErrorMessage(error)))
       .finally(() => setIsLoading(false));
-    Promise.all([
-      catalogApi.getAllergens(),
-      catalogApi.getDietaryTags(),
-      accountApi.getFoodPreferences(),
-    ])
-      .then(([allergenRows, tagRows, saved]) => {
-        setAllergens(allergenRows);
-        setDietaryTags(tagRows);
-        setPreferences(saved); setPreferencesError(false);
-        setPreferencesDirty(false);
-      })
-      .catch(() => setPreferencesError(true));
     // Solo el reintento explicito vuelve a cargar la pantalla.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [retryNonce]);
@@ -217,32 +189,11 @@ const ProfilePage = () => {
     }
   };
 
-  const togglePreference = (key: 'allergens' | 'dietaryTags', code: string) => {
-    setPreferencesDirty(true);
-    setPreferences((current) => ({
-      ...current,
-      [key]: current[key].includes(code)
-        ? current[key].filter((item) => item !== code)
-        : [...current[key], code],
-    }));
-  };
-
-  const savePreferences = async () => {
-    setSavingPreferences(true);
-    try {
-      setPreferences(await accountApi.updateFoodPreferences(preferences));
-      setPreferencesDirty(false);
-      toast.success('Preferencias alimentarias guardadas');
-    } catch (error) {
-      toast.error(getApiErrorMessage(error));
-    } finally {
-      setSavingPreferences(false);
-    }
-  };
-
   /* Titulo y migas visibles tambien mientras carga y si falla: la pagina ya no
    * desaparece entera detras del spinner y el contenido deja de saltar al resolver. */
   const header = (
+    <>
+      <div className="hidden sm:block">
     <PageHeader
       eyebrow="Mi cuenta"
       title="Mi perfil"
@@ -251,6 +202,13 @@ const ProfilePage = () => {
       crumbs={[{ label: 'Inicio', to: '/' }, { label: 'Mi cuenta' }, { label: 'Perfil' }]}
       className="mb-6"
     />
+      </div>
+      <div className="mb-5 sm:hidden">
+        <p className="text-xs font-semibold text-ink-muted">Mi cuenta</p>
+        <h1 className="mt-1 text-2xl font-black text-ink">Mi perfil</h1>
+        <p className="mt-2 text-sm leading-5 text-ink-muted">Administra tus datos, preferencias y seguridad.</p>
+      </div>
+    </>
   );
 
   if (isLoading) {
@@ -286,7 +244,6 @@ const ProfilePage = () => {
       .join('')
       .slice(0, 2)
       .toUpperCase() || 'VB';
-  const selectedPreferenceCount = preferences.allergens.length + preferences.dietaryTags.length;
   const completedProfileFields = [
     profile?.firstName,
     profile?.lastName,
@@ -356,16 +313,10 @@ const ProfilePage = () => {
               </div>
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-2 text-center sm:w-[250px]">
-            <div className="rounded-card border border-white/10 bg-white/[.07] p-3">
-              <p className="text-xl font-black">{selectedPreferenceCount}</p>
-              <p className="mt-0.5 text-[10px] uppercase tracking-wide text-brand-200">
-                Preferencias
-              </p>
-            </div>
+          <div className="grid gap-2 text-center sm:w-[125px]">
             <div className="rounded-card border border-white/10 bg-white/[.07] p-3">
               <p className="text-xl font-black">{completedProfileFields}/4</p>
-              <p className="mt-0.5 text-[10px] uppercase tracking-wide text-brand-200">
+              <p className="mt-0.5 text-label-xs uppercase tracking-wide text-brand-200">
                 Datos listos
               </p>
             </div>
@@ -382,7 +333,6 @@ const ProfilePage = () => {
       >
         {[
           { href: '#datos-personales', icon: User2, label: 'Datos personales' },
-          { href: '#perfil-alimentario', icon: Apple, label: 'Preferencias' },
           { href: '#seguridad', icon: ShieldCheck, label: 'Seguridad' },
         ].map(({ href, icon: Icon, label }) => (
           <a
@@ -466,99 +416,7 @@ const ProfilePage = () => {
             </form>
           </AccountSectionCard>
 
-          <AccountSectionCard
-            id="perfil-alimentario"
-            icon={Apple}
-            title="Perfil alimentario"
-            description="Personaliza las alertas y recomendaciones que verás en el menú y al armar tu bowl."
-            className="border-brand-100"
-            bodyClassName="grid gap-6"
-            action={
-              <span className="inline-flex items-center gap-1.5 rounded-pill border border-brand-100 bg-white px-3 py-1.5 text-xs font-extrabold text-brand-700">
-                <Apple className="size-3.5" /> {selectedPreferenceCount} seleccionadas
-              </span>
-            }
-          >
-            <div className="grid gap-5 lg:grid-cols-2">
-              <fieldset className="rounded-card border border-line bg-white p-4 sm:p-5">
-                <legend className="text-sm font-extrabold text-ink">
-                  Alérgenos que necesito evitar
-                </legend>
-                <p className="mt-1 text-xs leading-5 text-ink-muted">
-                  Te mostraremos advertencias; esto no sustituye consultar al local ante una alergia
-                  severa.
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {allergens.map((item) => {
-                    const selected = preferences.allergens.includes(item.code);
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => togglePreference('allergens', item.code)}
-                        className={cn(
-                          'inline-flex items-center gap-1.5 rounded-field border px-3 py-2 text-sm font-semibold transition',
-                          selected
-                            ? 'border-red-300 bg-red-50 text-red-700 shadow-sm'
-                            : 'border-line bg-white text-ink-muted hover:border-red-200',
-                        )}
-                      >
-                        {selected && <Check className="size-3.5" />} {item.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </fieldset>
 
-              <fieldset className="rounded-card border border-line bg-white p-4 sm:p-5">
-                <legend className="text-sm font-extrabold text-ink">
-                  Mi estilo de alimentación
-                </legend>
-                <p className="mt-1 text-xs leading-5 text-ink-muted">
-                  Ajustaremos las recomendaciones según el tipo de alimentación que prefieres.
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {dietaryTags.map((item) => {
-                    const selected = preferences.dietaryTags.includes(item.code);
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => togglePreference('dietaryTags', item.code)}
-                        className={cn(
-                          'inline-flex items-center gap-1.5 rounded-field border px-3 py-2 text-sm font-semibold transition',
-                          selected
-                            ? 'border-brand-400 bg-brand-50 text-brand-700 shadow-sm'
-                            : 'border-line bg-white text-ink-muted hover:border-brand-300',
-                        )}
-                      >
-                        {selected && <Check className="size-3.5" />} {item.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </fieldset>
-            </div>
-
-            <div className="flex flex-col-reverse gap-3 border-t border-line pt-5 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-xs leading-5 text-ink-muted">
-                Estas preferencias sirven como guía y puedes modificarlas cuando quieras.
-              </p>
-              {preferencesError && <p role="alert">No pudimos cargar tus preferencias. Recarga antes de modificarlas.</p>}
-              <Button
-                type="button"
-                className="w-full sm:w-auto"
-                disabled={!preferencesDirty || preferencesError}
-                onClick={savePreferences}
-                isLoading={savingPreferences}
-                leftIcon={<Save className="size-4" />}
-              >
-                Guardar preferencias
-              </Button>
-            </div>
-          </AccountSectionCard>
         </div>
 
         <div className="grid gap-6">
