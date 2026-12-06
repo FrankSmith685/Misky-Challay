@@ -49,7 +49,7 @@ const CONFIRM_WORD = 'ELIMINAR';
 const REMOVED_ITEMS = [
   'Tu nombre, correo electronico y telefono.',
   'Tus direcciones de entrega y sus referencias.',
-  'Tus bowls guardados, favoritos, preferencias alimentarias y alergenos.',
+  'Tus favoritos, las personalizaciones que hayas guardado, tus preferencias alimentarias y alergenos.',
   'Tus avisos de disponibilidad y el registro de tus dispositivos moviles.',
   'Tu suscripcion al boletin y el destinatario de los correos que te enviamos.',
 ];

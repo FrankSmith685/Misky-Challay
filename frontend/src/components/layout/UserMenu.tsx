@@ -104,9 +104,7 @@ export const UserMenu = () => {
         </Stack>
         <Divider />
         {isStaff && item(staffAccess.to, staffAccess.menuLabel, LayoutDashboard, { highlight: true })}
-        {/* Mismo orden y mismas etiquetas que la navegacion de /cuenta: actividad
-          * primero, datos despues. Favoritos, bowls y direcciones dejan de existir
-          * solo dentro de /cuenta. */}
+        {/* Mantiene el orden de Mi cuenta: actividad y datos personales. */}
         {item(ROUTES.account, 'Inicio de mi cuenta', Home)}
         {item(ROUTES.accountNotifications, 'Notificaciones', Bell)}
         {item(ROUTES.accountOrders, 'Mis pedidos', ClipboardList)}

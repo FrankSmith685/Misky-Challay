@@ -63,7 +63,6 @@ export const ROUTES = {
   accountWallet: '/cuenta/saldo',
   accountSubscriptions: '/cuenta/suscripciones',
   accountFavorites: '/cuenta/favoritos',
-  accountSavedBowls: '/cuenta/bowls-guardados',
   accountReviews: '/cuenta/opiniones',
   accountProfile: '/cuenta/perfil',
 

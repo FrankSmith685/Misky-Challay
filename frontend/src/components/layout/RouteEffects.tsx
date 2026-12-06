@@ -59,7 +59,6 @@ const EXACT_TITLES: Record<string, string> = {
   [ROUTES.accountWallet]: 'Mi saldo',
   [ROUTES.accountAddresses]: 'Mis direcciones',
   [ROUTES.accountFavorites]: 'Mis favoritos',
-  [ROUTES.accountSavedBowls]: 'Recetas guardadas',
 };
 
 /**

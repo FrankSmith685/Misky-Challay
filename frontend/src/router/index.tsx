@@ -89,7 +89,6 @@ const OrderDetailPage = lazy(() => import('@features/orders/pages/OrderDetailPag
 const ProfilePage = lazy(() => import('@features/account/pages/ProfilePage'));
 const AddressesPage = lazy(() => import('@features/account/pages/AddressesPage'));
 const FavoritesPage = lazy(() => import('@features/favorites/pages/FavoritesPage'));
-const SavedBowlsPage = lazy(() => import('@features/account/pages/SavedBowlsPage'));
 const ReviewsPage = lazy(() => import('@features/reviews/pages/ReviewsPage'));
 const WalletPage = lazy(() => import('@features/plans/pages/WalletPage'));
 const PanelHome = lazy(() => import('@features/admin/pages/PanelHome'));
@@ -324,7 +323,7 @@ export const router = createBrowserRouter([
       { path: 'suscripciones', element: withSuspense(<AccountSubscriptionsPage />) },
       { path: 'direcciones', element: withSuspense(<AddressesPage />) },
       { path: 'favoritos', element: withSuspense(<FavoritesPage />) },
-      { path: 'bowls-guardados', element: withSuspense(<SavedBowlsPage />) },
+      { path: 'bowls-guardados', element: <Navigate to={ROUTES.designRequests} replace /> },
       { path: 'opiniones', element: withSuspense(<ReviewsPage />) },
       { path: 'disenos', element: withSuspense(<DesignRequestsPage />) },
     ],

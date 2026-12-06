@@ -105,7 +105,7 @@ const routes = {
     '/privacidad', '/terminos', '/cookies', '/eliminar-cuenta', '/libro-de-reclamaciones', '/no-existe'],
   account: ['/cuenta', '/cuenta/perfil', '/cuenta/pedidos', '/cuenta/saldo',
     '/cuenta/suscripciones', '/cuenta/direcciones', '/cuenta/favoritos',
-    '/cuenta/bowls-guardados', '/cuenta/opiniones', '/cuenta/disenos'],
+    '/cuenta/opiniones', '/cuenta/disenos'],
   admin: ['/admin/resumen', '/admin/pedidos', '/admin/caja', '/admin/pagos-directos',
     '/admin/comunicaciones', '/admin/comunicaciones?tab=settings', '/admin/comunicaciones?tab=history',
     '/admin/comunicaciones?tab=tests', '/admin/punto-venta', '/admin/salon', '/admin/cocina',

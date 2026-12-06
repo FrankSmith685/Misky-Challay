@@ -87,7 +87,6 @@ test('todas las secciones de cuenta comparten navegación y diseño responsive',
     ['/cuenta/pedidos', 'Mis pedidos'],
     ['/cuenta/saldo', 'Mi saldo'],
     ['/cuenta/favoritos', 'Mis favoritos'],
-    ['/cuenta/bowls-guardados', 'Bowls guardados'],
   ] as const;
 
   for (const [route, title] of routes) {
